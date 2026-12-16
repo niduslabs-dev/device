@@ -158,6 +158,8 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 	case "hide-keyboard":
 		_, err := a.helper.input(ctx, "hide-keyboard")
 		return protocol.Result{}, err
+	case "install":
+		return a.install(ctx, r.Path)
 	case "screenshot":
 		return a.screenshot(ctx, r.Path)
 	case "logs":

@@ -219,6 +219,10 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("record start requires a path")
 		}
+	case "install":
+		if strings.TrimSpace(r.Path) == "" {
+			return errors.New("install requires a path")
+		}
 	case "see", "back", "hide-keyboard", "relaunch", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
@@ -340,6 +344,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
 	case "record-start", "record-stop":
 		return e.record(ctx, request)
+	case "install":
+		return e.install(ctx, request.Path)
 	case "logs":
 		logsCtx, cancel := context.WithTimeout(ctx, logsTimeout)
 		defer cancel()

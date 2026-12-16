@@ -350,6 +350,8 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return b.stopRecording()
 	case "perf":
 		return b.perf(ctx)
+	case "install":
+		return b.install(ctx, request.Path)
 	case "react":
 		name, err := b.simctl(ctx, "getenv", b.device, "SIMULATOR_DEVICE_NAME").Output()
 		if err != nil {

@@ -30,6 +30,7 @@ device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
 device <id> scroll up|down
 device <id> swipe left|right [<ref>]
+device <id> install <path>       a .app on the simulator, an .apk on the emulator
 device <id> back
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
@@ -238,6 +239,10 @@ func parse(args []string) (command, error) {
 		default:
 			err = usageError("usage: device <id> record start, or record stop [path]")
 		}
+	case "install":
+		if err = want(1, "install <path>"); err == nil {
+			request.Path = rest[0]
+		}
 	case "back", "hide-keyboard", "see", "done", "perf":
 		err = want(0, parsed.verb)
 	case "shot":
@@ -354,7 +359,7 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		request.Path, err = outputPath(request.Path, "device-shot-", ".png", time.Now())
 	case request.Op == "record-start":
 		request.Path, err = outputPath("", "device-record-", ".mp4", time.Now())
-	case request.Op == "record-stop" && request.Path != "":
+	case (request.Op == "record-stop" || request.Op == "install") && request.Path != "":
 		request.Path, err = filepath.Abs(request.Path)
 	}
 	if err != nil {

@@ -55,6 +55,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> swipe left|right [<ref>]` swipes across the ref, or across the middle of the screen.
 - `device <id> back`
 - `device <id> hide-keyboard` closes the software keyboard and prints the screen. It doesn't press Return or go back. With no keyboard up it says so and sends nothing. On iOS the keyboard stays away until the field loses focus or the next `type`; on Android it is a Back that the keyboard takes for itself.
+- `device <id> install <path>` installs a `.app` built for the simulator, or an `.apk`. An app that is already there is replaced and keeps its data. A build that doesn't fit, or an APK signed with another key, is refused with the reason. It never uninstalls anything.
 - `device <id> relaunch [app]` stops and starts the app opened in this session, or the one named, and prints the screen.
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
 - `device <id> see` reads the screen again and prints all of it.
@@ -97,6 +98,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `expect_already_visible`: the label was on screen before the tap, so nothing was sent.
 - `expect_not_seen`: the tap was sent and the label never appeared. The screen is printed.
 - `wait_timeout`: the label never appeared. The screen is printed.
+- `install_failed`: the build was refused and nothing was installed. The message says why.
 - `not_sent`: the action was refused before it reached the device.
 - `outcome_unknown`: the action may or may not have reached the device. Run `see` before retrying.
 - `screen_unread`: the action was sent and the new screen couldn't be read.
