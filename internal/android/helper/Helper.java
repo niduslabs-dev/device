@@ -321,11 +321,7 @@ public final class Helper {
     private static boolean takesInput(AccessibilityNodeInfo node, int x, int y, int depth) {
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
-        if (bounds.contains(x, y)
-                && (node.isClickable()
-                        || node.isLongClickable()
-                        || node.isCheckable()
-                        || node.isEditable())) {
+        if (bounds.contains(x, y) && takesTouch(node)) {
             return true;
         }
         int count = depth < MAX_DEPTH ? node.getChildCount() : 0;
@@ -379,8 +375,12 @@ public final class Helper {
         attribute(xml, "resource-id", node.getViewIdResourceName());
         attribute(xml, "class", node.getClassName());
         attribute(xml, "content-desc", node.getContentDescription());
-        xml.append(" bounds=\"[").append(bounds.left).append(',').append(bounds.top);
-        xml.append("][").append(bounds.right).append(',').append(bounds.bottom).append("]\">");
+        if (takesTouch(node)) {
+            xml.append(" takes=\"true\"");
+        }
+        xml.append(" drawing-order=\"").append(node.getDrawingOrder()).append('"');
+        bounds(xml, bounds);
+        xml.append('>');
         int count = depth < MAX_DEPTH ? node.getChildCount() : 0;
         for (int i = 0; i < count; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
@@ -389,6 +389,18 @@ public final class Helper {
             }
         }
         xml.append("</node>");
+    }
+
+    private static void bounds(StringBuilder xml, Rect bounds) {
+        xml.append(" bounds=\"[").append(bounds.left).append(',').append(bounds.top);
+        xml.append("][").append(bounds.right).append(',').append(bounds.bottom).append("]\"");
+    }
+
+    private static boolean takesTouch(AccessibilityNodeInfo node) {
+        return node.isClickable()
+                || node.isLongClickable()
+                || node.isCheckable()
+                || node.isEditable();
     }
 
     private static void attribute(StringBuilder xml, String name, CharSequence value) {

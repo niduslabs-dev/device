@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strings"
 	"time"
 )
@@ -83,6 +82,11 @@ type Element struct {
 	Y      int    `json:"y"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	// Order is the element's place in paint order and End the last place inside it. Blocks is set
+	// on elements that take a touch. Backends fill them in and published elements leave them out.
+	Order  int  `json:"order,omitempty"`
+	End    int  `json:"end,omitempty"`
+	Blocks bool `json:"blocks,omitempty"`
 }
 
 type Result struct {
@@ -188,7 +192,11 @@ func (e *Executor) publish(screen Result) Result {
 		elements[index].Ref = fmt.Sprintf("e%d", e.lastRef)
 	}
 	e.screen, e.published = screen, elements
-	return Result{Elements: elements, FrameUnit: screen.FrameUnit}
+	shown := make([]Element, len(elements))
+	for index, element := range elements {
+		shown[index] = element.visible()
+	}
+	return Result{Elements: shown, FrameUnit: screen.FrameUnit}
 }
 
 func (e *Executor) forget() { e.screen, e.published = Result{}, nil }
@@ -235,8 +243,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if request.Expect != "" && hasVisibleLabel(e.screen, request.Expect) {
 			return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect)
 		}
-		command.X = element.X + element.Width/2
-		command.Y = element.Y + element.Height/2
+		x, y, cover, clear := aim(e.screen.Elements, element, aimMargins[e.screen.FrameUnit])
+		if !clear {
+			return coveredFailure(e.screen.Elements, element, cover)
+		}
+		command.X, command.Y = x, y
 		if request.Op == "type" {
 			command.Op = "fill"
 		}
@@ -316,7 +327,7 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 				match = Result{}
 			case !quick:
 				return Response{Result: e.publish(screen)}
-			case match.Elements != nil && slices.Equal(visibleLabels(screen, expected), visibleLabels(match, expected)):
+			case match.Elements != nil && sameElements(visibleLabels(screen, expected), visibleLabels(match, expected)):
 				if time.Since(sameSince) >= expectQuiet {
 					return Response{Result: e.publish(screen)}
 				}
@@ -368,11 +379,11 @@ func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Dur
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
 		switch {
 		case err == nil:
-			if !read || !slices.Equal(screen.Elements, last.Elements) {
+			if !read || !sameElements(screen.Elements, last.Elements) {
 				last, read, sameSince = screen, true, time.Now()
 				break
 			}
-			changed := !slices.Equal(screen.Elements, before.Elements)
+			changed := !sameElements(screen.Elements, before.Elements)
 			if readStart.Sub(sameSince) >= settleQuiet && (changed || time.Since(start) >= unchanged) {
 				return Response{Result: e.publish(screen)}
 			}

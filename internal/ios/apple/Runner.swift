@@ -21,6 +21,9 @@ private struct Element: Encodable {
     let y: Int
     let width: Int
     let height: Int
+    var order = 0
+    var end = 0
+    let blocks: Bool
 
     var isField: Bool { ["text-field", "secure-text-field", "text-view", "search-field"].contains(role) }
 
@@ -61,6 +64,11 @@ private struct Element: Encodable {
         case .textField, .secureTextField, .textView, .searchField, .switch:
             (snapshot.value as? String).flatMap { $0.isEmpty || $0 == snapshot.placeholderValue ? nil : $0 }
         default: nil
+        }
+        blocks = switch snapshot.elementType {
+        case .button, .link, .switch, .cell, .tab, .key, .textField, .secureTextField, .textView, .searchField,
+             .slider, .segmentedControl: true
+        default: false
         }
         x = Int(frame.minX)
         y = Int(frame.minY)
@@ -320,7 +328,8 @@ private final class Session {
     private func read(_ app: XCUIApplication) throws -> [Element] {
         let snapshot = try app.snapshot()
         var elements: [Element] = []
-        appendChildren(of: snapshot, on: snapshot.frame, to: &elements)
+        var order = 0
+        appendChildren(of: snapshot, on: snapshot.frame, order: &order, to: &elements)
         return elements
     }
 
@@ -333,13 +342,19 @@ private final class Session {
     }
 
     private func appendChildren(
-        of parent: any XCUIElementSnapshot, on screen: CGRect, to elements: inout [Element]
+        of parent: any XCUIElementSnapshot, on screen: CGRect, order: inout Int, to elements: inout [Element]
     ) {
         for child in parent.children {
-            if let element = Element(child, on: screen), !element.label.isEmpty || !element.id.isEmpty || element.isField {
+            order += 1
+            var index: Int?
+            if var element = Element(child, on: screen),
+               !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks {
+                element.order = order
+                index = elements.count
                 elements.append(element)
             }
-            appendChildren(of: child, on: screen, to: &elements)
+            appendChildren(of: child, on: screen, order: &order, to: &elements)
+            if let index { elements[index].end = order }
         }
     }
 }

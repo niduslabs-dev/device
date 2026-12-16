@@ -69,7 +69,7 @@ func TestAndroidSnapshotComesFromHelper(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := protocol.Element{Label: label, Role: "android.widget.TextView", X: 10, Y: 20, Width: 100, Height: 50}
+		want := protocol.Element{Label: label, Role: "android.widget.TextView", X: 10, Y: 20, Width: 100, Height: 50, Order: 2, End: 2}
 		if result.FrameUnit != "px" || len(result.Elements) != 1 || result.Elements[0] != want {
 			t.Fatalf("unexpected snapshot: %+v", result)
 		}

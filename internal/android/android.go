@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -190,9 +191,19 @@ func (a *androidBackend) snapshot(ctx context.Context, quick bool) (protocol.Res
 	return protocol.Result{Elements: els, FrameUnit: "px"}, nil
 }
 
+// xmlNode is one node of the helper's tree while its paint order is worked out.
+type xmlNode struct {
+	// index is the node's place in the returned elements, or -1 if it isn't one.
+	index    int
+	drawing  int
+	children []*xmlNode
+}
+
 func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 	var out []protocol.Element
 	dec := xml.NewDecoder(bytes.NewReader(data))
+	root := &xmlNode{index: -1}
+	open := []*xmlNode{root}
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -200,6 +211,10 @@ func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 				break
 			}
 			return nil, err
+		}
+		if end, ok := tok.(xml.EndElement); ok && end.Name.Local == "node" {
+			open = open[:len(open)-1]
+			continue
 		}
 		start, ok := tok.(xml.StartElement)
 		if !ok || start.Name.Local != "node" {
@@ -209,26 +224,56 @@ func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 		for _, attr := range start.Attr {
 			attrs[attr.Name.Local] = attr.Value
 		}
-		bb := strings.FieldsFunc(attrs["bounds"], func(r rune) bool { return r == '[' || r == ']' || r == ',' })
-		if len(bb) != 4 {
-			continue
+		node := &xmlNode{index: -1}
+		node.drawing, _ = strconv.Atoi(attrs["drawing-order"])
+		parent := open[len(open)-1]
+		parent.children = append(parent.children, node)
+		open = append(open, node)
+		if element, ok := androidElement(attrs); ok {
+			node.index = len(out)
+			out = append(out, element)
 		}
-		x1, e1 := strconv.Atoi(bb[0])
-		y1, e2 := strconv.Atoi(bb[1])
-		x2, e3 := strconv.Atoi(bb[2])
-		y2, e4 := strconv.Atoi(bb[3])
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			continue
-		}
-		label := attrs["content-desc"]
-		if label == "" {
-			label = attrs["text"]
-		}
-		role := attrs["class"]
-		if label == "" && attrs["resource-id"] == "" && role == "" {
-			continue
-		}
-		out = append(out, protocol.Element{Label: label, ID: attrs["resource-id"], Role: role, X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1})
 	}
+	paint := 0
+	var number func(node *xmlNode)
+	number = func(node *xmlNode) {
+		paint++
+		order := paint
+		slices.SortStableFunc(node.children, func(a, b *xmlNode) int { return a.drawing - b.drawing })
+		for _, child := range node.children {
+			number(child)
+		}
+		if node.index >= 0 {
+			out[node.index].Order, out[node.index].End = order, paint
+		}
+	}
+	number(root)
 	return out, nil
+}
+
+func androidElement(attrs map[string]string) (protocol.Element, bool) {
+	bb := strings.FieldsFunc(attrs["bounds"], func(r rune) bool { return r == '[' || r == ']' || r == ',' })
+	if len(bb) != 4 {
+		return protocol.Element{}, false
+	}
+	var edges [4]int
+	for index, text := range bb {
+		value, err := strconv.Atoi(text)
+		if err != nil {
+			return protocol.Element{}, false
+		}
+		edges[index] = value
+	}
+	label := attrs["content-desc"]
+	if label == "" {
+		label = attrs["text"]
+	}
+	role := attrs["class"]
+	if label == "" && attrs["resource-id"] == "" && role == "" {
+		return protocol.Element{}, false
+	}
+	return protocol.Element{
+		Label: label, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
+		X: edges[0], Y: edges[1], Width: edges[2] - edges[0], Height: edges[3] - edges[1],
+	}, true
 }

@@ -32,7 +32,7 @@ On Android, use `android` and `com.android.settings`.
 - `device` shows who has what.
 - `device use ios|android --as <name>` reserves the device and prints a short id once it's ready. If several are running, it lists them: pass `ios:<udid>` or `android:<serial>`. Exits with code 3 if the device is taken, and says by whom, for how long and when they last acted.
 - `device <id> open <app>` takes a bundle id or package name.
-- `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet.
+- `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet. If another control covers the ref, it taps a clear part of the ref or sends nothing and says what is on top.
 - `device <id> type <ref> <text>` replaces a field's text. iOS only for now. Put `--` before text that starts with `--`.
 - `device <id> scroll up|down`
 - `device <id> back`
@@ -68,7 +68,7 @@ On Android, use `android` and `com.android.settings`.
 
 ## Limits
 
-- XCTest can include elements covered by another view or by the keyboard. A tap on one goes to whatever covers it.
+- Covered refs are found from the last printed screen's tree, counting controls painted after the ref. A view on top that isn't a control isn't detected, and neither is the keyboard.
 - On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
 - iOS text replacement needs a clear control in the field, labelled `Clear text`. iOS `back` needs a single Back button.
 - Android has no `type` yet.
