@@ -4,9 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +76,100 @@ func TestRunnerArchiveRejectsOutsidePaths(t *testing.T) {
 	compressed.Close()
 	if err := unpackRunner(data.Bytes(), t.TempDir()); err == nil {
 		t.Fatal("accepted a path outside the target")
+	}
+}
+
+const xctestrunFixture = `<dict>
+	<key>TestingEnvironmentVariables</key>
+	<dict>
+		<key>DYLD_FRAMEWORK_PATH</key>
+		<string>__TESTROOT__/Debug-iphonesimulator:__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks</string>
+		<key>DYLD_LIBRARY_PATH</key>
+		<string>__TESTROOT__/Debug-iphonesimulator:__PLATFORMS__/iPhoneSimulator.platform/Developer/usr/lib</string>
+		<key>__XPC_DYLD_LIBRARY_PATH</key>
+		<string>__TESTROOT__/Debug-iphonesimulator</string>
+	</dict>
+	<key>UITargetAppEnvironmentVariables</key>
+	<dict>
+		<key>DYLD_FRAMEWORK_PATH</key>
+		<string>__TESTROOT__/Debug-iphonesimulator</string>
+		<key>DYLD_LIBRARY_PATH</key>
+		<string>__TESTROOT__/Debug-iphonesimulator</string>
+	</dict>
+</dict>`
+
+func TestFallbackSearchPaths(t *testing.T) {
+	want := strings.Replace(xctestrunFixture, "<key>DYLD_FRAMEWORK_PATH</key>", "<key>DYLD_FALLBACK_FRAMEWORK_PATH</key>", 1)
+	want = strings.Replace(want, "<key>DYLD_LIBRARY_PATH</key>", "<key>DYLD_FALLBACK_LIBRARY_PATH</key>", 1)
+	got, ok := withFallbackSearchPaths([]byte(xctestrunFixture))
+	if !ok || string(got) != want {
+		t.Fatalf("rewritten %v:\n%s", ok, got)
+	}
+}
+
+func TestFallbackSearchPathsLeaveUnexpectedFilesAlone(t *testing.T) {
+	change := func(old, new string) string { return strings.Replace(xctestrunFixture, old, new, 1) }
+	for name, input := range map[string]string{
+		"empty":                   "",
+		"binary plist":            "bplist00",
+		"no testing environment":  change("TestingEnvironmentVariables", "OtherVariables"),
+		"two test targets":        xctestrunFixture + xctestrunFixture,
+		"no framework path":       change("DYLD_FRAMEWORK_PATH", "SOMETHING_ELSE"),
+		"one directory":           change(":__PLATFORMS__/iPhoneSimulator.platform/Developer/usr/lib", ""),
+		"three directories":       change("Developer/usr/lib</string>", "Developer/usr/lib:/more</string>"),
+		"another platform":        change("iPhoneSimulator.platform", "Other.platform"),
+		"fallback already in use": change("__XPC_DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := withFallbackSearchPaths([]byte(input))
+			if ok || string(got) != input {
+				t.Fatalf("rewritten %v:\n%s", ok, got)
+			}
+		})
+	}
+}
+
+func TestStartRunnerOrder(t *testing.T) {
+	failed := errors.New("did not start")
+	for _, test := range []struct {
+		name         string
+		embedded     bool
+		unexpected   bool
+		results      []error
+		want         []bool
+		cacheRemoved bool
+	}{
+		{name: "embedded starts", embedded: true, results: []error{nil}, want: []bool{true}},
+		{name: "embedded fails", embedded: true, results: []error{failed, nil}, want: []bool{true, true}},
+		{name: "embedded still alive", embedded: true, results: []error{errAttemptAlive}, want: []bool{true}},
+		{name: "no archive", results: []error{nil}, want: []bool{true}},
+		{name: "rewritten build fails", results: []error{failed, nil}, want: []bool{true, false}},
+		{name: "rewritten build still alive", results: []error{errAttemptAlive}, want: []bool{true}},
+		{name: "nothing starts", results: []error{failed, failed}, want: []bool{true, false}, cacheRemoved: true},
+		{name: "unexpected xctestrun is not tried twice", unexpected: true, results: []error{failed}, want: []bool{true}, cacheRemoved: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cached := t.TempDir()
+			var embedded func(string) error
+			if test.embedded {
+				embedded = func(string) error { return nil }
+			}
+			var calls []bool
+			err := startRunner(embedded, func() (string, error) { return cached, nil },
+				func(_ func(string) error, fallbackPaths bool) (bool, error) {
+					calls = append(calls, fallbackPaths)
+					return fallbackPaths && !test.unexpected, test.results[len(calls)-1]
+				})
+			if !slices.Equal(calls, test.want) {
+				t.Fatalf("attempts with fallback paths %v, want %v", calls, test.want)
+			}
+			if last := test.results[len(test.results)-1]; !errors.Is(err, last) {
+				t.Fatalf("error %v, want %v", err, last)
+			}
+			_, statErr := os.Stat(cached)
+			if removed := errors.Is(statErr, os.ErrNotExist); removed != test.cacheRemoved {
+				t.Fatalf("cache removed %v", removed)
+			}
+		})
 	}
 }

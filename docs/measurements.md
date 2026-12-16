@@ -210,9 +210,19 @@ Throwaway experiments on the xctestrun file, 5 launches each:
 
 - The fallback paths, built into a throwaway binary and run as `device use ios`, interleaved with HEAD: 2964 and 2951 ms before, 2477 and 2456 ms after (5 runs each). `see`, verified taps and 20/20 round trips worked on it.
 
-Options, none implemented:
+**Fallback search paths are in.** Measured as built, `device use ios` interleaved with the commit before it, 7 runs each, embedded runner:
 
-- **Fallback search paths.** About 0.49 s off `use` (17%). A few lines where the runner products are prepared. Risk: relies on the shape of Xcode's xctestrun file and on XCTest's libraries not existing in the simulator runtime, so re-check on each Xcode; `type` wasn't run on it.
+| | Median | Range |
+| --- | ---: | ---: |
+| Before | 2955 ms | 2759 to 3036 |
+| With fallback paths | 2462 ms | 2348 to 2707 |
+
+- About 0.49 s (17%). The cached runner starts in the same 2.45 s (2 runs), and the cached xctestrun file is left as Xcode wrote it.
+- `type` and 20/20 back-to-back verified taps work on it.
+- What to recheck on a new Xcode is in [AGENTS.md](../AGENTS.md).
+
+Options, not implemented:
+
 - **Leave the runner installed between sessions.** At most 0.1 s, plus some of the 0.29 s uninstall in `done`. Costs the current guarantee that a released simulator has nothing of ours on it.
 - **Drop xcodebuild.** Already measured as no faster (see "Tried and not kept"), and it adds private launch details.
 - **Keep accessibility on.** Up to 0.37 s, but it's a persistent simulator setting that changes how apps under test run.

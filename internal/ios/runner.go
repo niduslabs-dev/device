@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -192,4 +193,56 @@ func cachedRunner() (string, error) {
 		return "", err
 	}
 	return target, nil
+}
+
+var testingEnvironment = regexp.MustCompile(`(?s)<key>TestingEnvironmentVariables</key>\s*<dict>.*?</dict>`)
+
+// searchPaths are the variables Xcode sets so that the runner finds XCTest, each with the value
+// expected for it: the products directory, then a directory of the simulator platform.
+var searchPaths = []struct {
+	name, fallback string
+	value          *regexp.Regexp
+}{
+	{"DYLD_FRAMEWORK_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", searchPathValue("DYLD_FRAMEWORK_PATH", "Library/Frameworks")},
+	{"DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", searchPathValue("DYLD_LIBRARY_PATH", "usr/lib")},
+}
+
+func searchPathValue(name, directory string) *regexp.Regexp {
+	return regexp.MustCompile(`<key>` + name + `</key>(\s*<string>__TESTROOT__/[^:<]+:__PLATFORMS__/iPhoneSimulator\.platform/Developer/` + regexp.QuoteMeta(directory) + `</string>)`)
+}
+
+// withFallbackSearchPaths moves the runner's two library search paths in an xctestrun file to
+// their DYLD_FALLBACK_ variables. dyld tries the first kind before the normal location of every
+// library and the second kind after it, which makes the runner start about half a second sooner.
+// It reports false, and changes nothing, unless the file has exactly the expected shape.
+func withFallbackSearchPaths(xctestrun []byte) ([]byte, bool) {
+	blocks := testingEnvironment.FindAllIndex(xctestrun, -1)
+	if len(blocks) != 1 {
+		return xctestrun, false
+	}
+	start, end := blocks[0][0], blocks[0][1]
+	block := xctestrun[start:end]
+	if bytes.Contains(block, []byte("DYLD_FALLBACK_")) {
+		return xctestrun, false
+	}
+	for _, path := range searchPaths {
+		if bytes.Count(block, []byte("<key>"+path.name+"</key>")) != 1 || !path.value.Match(block) {
+			return xctestrun, false
+		}
+		block = path.value.ReplaceAll(block, []byte("<key>"+path.fallback+"</key>${1}"))
+	}
+	return bytes.Join([][]byte{xctestrun[:start], block, xctestrun[end:]}, nil), true
+}
+
+// useFallbackSearchPaths rewrites the xctestrun file at path when it has the expected shape.
+func useFallbackSearchPaths(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	rewritten, ok := withFallbackSearchPaths(data)
+	if !ok {
+		return false, nil
+	}
+	return true, os.WriteFile(path, rewritten, 0600)
 }

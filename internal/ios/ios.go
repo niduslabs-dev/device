@@ -73,20 +73,37 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 	return session, nil
 }
 
-// start launches the runner and returns once it accepts requests. The embedded runner is tried
-// first, then one built on this Mac.
+// start launches the runner and returns once it accepts requests.
 func (b *iosBackend) start() error {
+	var embedded func(string) error
 	if archive, ok := prebuiltRunner(); ok {
-		err := b.attempt(func(directory string) error { return unpackRunner(archive, directory) })
-		if err == nil || errors.Is(err, errAttemptAlive) {
+		embedded = func(directory string) error { return unpackRunner(archive, directory) }
+	}
+	return startRunner(embedded, cachedRunner, b.attempt)
+}
+
+// startRunner tries the embedded runner if there is one, then one built on this Mac, both with
+// fallback search paths, and last the built one exactly as Xcode wrote it. It stops at the first
+// that starts, and at a failed one that may still be running.
+func startRunner(
+	embedded func(directory string) error,
+	cache func() (string, error),
+	attempt func(install func(directory string) error, fallbackPaths bool) (rewritten bool, err error),
+) error {
+	if embedded != nil {
+		if _, err := attempt(embedded, true); err == nil || errors.Is(err, errAttemptAlive) {
 			return err
 		}
 	}
-	cached, err := cachedRunner()
+	cached, err := cache()
 	if err != nil {
 		return err
 	}
-	err = b.attempt(func(directory string) error { return os.CopyFS(directory, os.DirFS(cached)) })
+	install := func(directory string) error { return os.CopyFS(directory, os.DirFS(cached)) }
+	rewritten, err := attempt(install, true)
+	if err != nil && rewritten && !errors.Is(err, errAttemptAlive) {
+		_, err = attempt(install, false)
+	}
 	if err != nil && !errors.Is(err, errAttemptAlive) {
 		// A cached build that cannot start is rebuilt next time.
 		err = errors.Join(err, os.RemoveAll(cached))
@@ -98,37 +115,42 @@ var errAttemptAlive = errors.New("the failed iOS runner could not be stopped and
 
 // attempt starts test-without-building on the products that install writes. When it returns an
 // error other than errAttemptAlive, the runner has exited and is uninstalled.
-func (b *iosBackend) attempt(install func(directory string) error) error {
+func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths bool) (rewritten bool, err error) {
 	dir, err := os.MkdirTemp(b.reservation, "session-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	b.dir = dir
 	b.stopped, b.stopHeartbeat = make(chan struct{}), make(chan struct{})
 	products := filepath.Join(dir, "products")
 	if err := os.Mkdir(products, 0700); err != nil {
-		return err
+		return rewritten, err
 	}
 	if err := install(products); err != nil {
-		return err
+		return rewritten, err
 	}
 	runs, err := filepath.Glob(filepath.Join(products, "*.xctestrun"))
 	if err != nil || len(runs) != 1 {
-		return errors.New("iOS runner products have no single xctestrun file")
+		return rewritten, errors.New("iOS runner products have no single xctestrun file")
+	}
+	if fallbackPaths {
+		if rewritten, err = useFallbackSearchPaths(runs[0]); err != nil {
+			return false, err
+		}
 	}
 	heartbeat := filepath.Join(dir, "heartbeat")
 	if err := os.WriteFile(heartbeat, nil, 0600); err != nil {
-		return err
+		return rewritten, err
 	}
 	listener, err := b.listen()
 	if err != nil {
-		return err
+		return rewritten, err
 	}
 	// Closing the listener removes the socket. The runner connects once.
 	defer listener.Close()
 	log, err := os.Create(filepath.Join(dir, "xcodebuild.log"))
 	if err != nil {
-		return err
+		return rewritten, err
 	}
 	command := exec.Command("xcodebuild", "test-without-building",
 		"-xctestrun", runs[0],
@@ -143,7 +165,7 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 	err = command.Start()
 	log.Close()
 	if err != nil {
-		return fmt.Errorf("start iOS XCTest runner: %w", err)
+		return rewritten, fmt.Errorf("start iOS XCTest runner: %w", err)
 	}
 	stopped, stopHeartbeat := b.stopped, b.stopHeartbeat
 	go func() {
@@ -171,7 +193,7 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 	defer cancel()
 	readyErr := b.accept(ctx, listener)
 	if readyErr == nil {
-		return nil
+		return rewritten, nil
 	}
 	if errors.Is(readyErr, context.DeadlineExceeded) {
 		readyErr = fmt.Errorf("iOS XCTest runner was not ready after %s", iosReadyTimeout)
@@ -188,14 +210,14 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 		select {
 		case <-stopped:
 		case <-time.After(iosStopTimeout):
-			return errors.Join(readyErr, errAttemptAlive)
+			return rewritten, errors.Join(readyErr, errAttemptAlive)
 		}
 	}
 	// Killing xcodebuild leaves the app on the simulator running. Uninstalling ends it.
 	if err := b.uninstallRunner(); err != nil {
-		return errors.Join(readyErr, err, errAttemptAlive)
+		return rewritten, errors.Join(readyErr, err, errAttemptAlive)
 	}
-	return errors.Join(readyErr, os.RemoveAll(dir))
+	return rewritten, errors.Join(readyErr, os.RemoveAll(dir))
 }
 
 // socketPath is short, because a Unix socket path holds about 100 bytes.
