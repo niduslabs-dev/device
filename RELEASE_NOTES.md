@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.4.0
+
+- New: `hide-keyboard` puts the software keyboard away. On iOS it closes the field's edit menu too.
+- New: `install` installs an app on the reserved device.
+- On iOS the runner stays warm for 2 minutes after `done`, so the next `use ios` is near instant.
+- `open` and `relaunch` wait for the app's own screen before printing it.
+- Taps on a permission dialog land on the right button while it is still sliding in.
+- An Android recording is kept when its session is killed.
+- Tabs print as tabs, with the open one marked as selected.
+- iOS switches print once.
+- Fewer refs change when something beside an element changes.
+
 ## 0.3.0
 
 - After an action on the same screen, only the changed rows are printed, or `no change` when nothing changed. `see` prints everything.
