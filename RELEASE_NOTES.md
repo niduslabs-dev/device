@@ -1,8 +1,9 @@
 # Release notes
 
-## Unreleased
+## 0.3.0
 
-- After an action on the same screen, only what changed is printed. Refs stay the same while the element does.
+- After an action on the same screen, only the changed rows are printed, or `no change` when nothing changed. `see` prints everything.
+- Refs stay the same while the element does.
 - Switches, checkboxes and radio buttons show `on` or `off`, on Android too.
 
 ## 0.2.0
