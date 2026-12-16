@@ -438,6 +438,8 @@ private final class Session {
                 index = elements.count
                 elements.append(element)
             }
+            // The control inside a switch that is off screen reports a frame at the top of the screen.
+            if child.elementType == .switch, Element(child, on: screen) == nil { continue }
             appendChildren(of: child, on: screen, order: &order, to: &elements)
             if let index { elements[index].end = order }
         }

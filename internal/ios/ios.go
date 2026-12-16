@@ -424,6 +424,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	case "swipe":
 		reply.Inert = true
 	case "snapshot":
+		reply.Elements = mergeSwitches(reply.Elements)
 		b.screen = reply.Elements
 	case "tap":
 		reply.Inert = !mightReact(b.screen, request.X, request.Y)
@@ -562,6 +563,56 @@ func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {
 			return iosReply{}, ctx.Err()
 		}
 	}
+}
+
+// mergeSwitches makes one element of a switch that XCTest lists twice, as the row and as the
+// control inside it. The row keeps its label, id and state and takes the control's frame, which is
+// where a touch toggles it. A switch with anything else to touch inside it is left as it is.
+func mergeSwitches(elements []protocol.Element) []protocol.Element {
+	merged := make([]protocol.Element, 0, len(elements))
+next:
+	for index := 0; index < len(elements); index++ {
+		row := elements[index]
+		merged = append(merged, row)
+		if row.Role != "switch" || row.Order == 0 || (row.Label == "" && row.ID == "") {
+			continue
+		}
+		control, outer := -1, row
+		for inside := index + 1; inside < len(elements) && elements[inside].Order <= row.End; inside++ {
+			element := elements[inside]
+			if element.Order <= row.Order || !element.Blocks || isTitleOf(element, row) {
+				continue
+			}
+			same := element.Role == "switch" && element.Value == row.Value &&
+				element.Order > outer.Order && element.Order <= outer.End
+			if !same {
+				continue next
+			}
+			control, outer = inside, element
+		}
+		if control < 0 {
+			continue
+		}
+		place := &merged[len(merged)-1]
+		place.X, place.Y, place.Width, place.Height = outer.X, outer.Y, outer.Width, outer.Height
+		for inside := index + 1; inside < len(elements) && elements[inside].Order <= row.End; inside++ {
+			if !elements[inside].Blocks {
+				merged = append(merged, elements[inside])
+			}
+		}
+		for index+1 < len(elements) && elements[index+1].Order <= row.End {
+			index++
+		}
+	}
+	return merged
+}
+
+// isTitleOf reports whether element is the button XCTest makes of a switch row's own label.
+func isTitleOf(element, row protocol.Element) bool {
+	if element.Role != "button" || element.ID != row.ID || element.Label == "" {
+		return false
+	}
+	return element.Label == row.Label || row.ID != "" && strings.HasPrefix(row.Label, element.Label)
 }
 
 // staticRoles are the roles of elements that usually do nothing when tapped.
