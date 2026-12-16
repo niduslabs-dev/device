@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,74 +11,227 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
+
+	"niduslabs.dev/device/internal/protocol"
 )
 
-const maxResponseBytes = 8 << 20
+const (
+	maxResponseBytes = 8 << 20
+	useTimeout       = 6 * time.Minute
+	doneTimeout      = 30 * time.Second
+	orphanWait       = 20 * time.Second
+	orphanPoll       = 200 * time.Millisecond
+)
 
-// Call sends one JSON request from in to the device's runner and writes the response to out.
-func Call(rawDevice, token string, in io.Reader, out io.Writer) error {
-	_, sock, _, err := locate(rawDevice)
+// Error is a failure with a stable code for --json and a message for people.
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Use reserves a device in a detached runner process and returns the session id once it is ready.
+func Use(target, owner string) (id, device string, err error) {
+	if strings.TrimSpace(owner) == "" {
+		return "", "", &Error{Code: "usage", Message: "Say who is using the device: device use ios|android --as <name>"}
+	}
+	if device, err = resolveTarget(target); err != nil {
+		return "", "", err
+	}
+	dir, err := stateDir()
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	body, err := io.ReadAll(io.LimitReader(in, maxRequestBytes+1))
+	pruneRecords(time.Now())
+	if id, err = newID(); err != nil {
+		return "", "", err
+	}
+	config, err := json.Marshal(launch{Device: device, Owner: owner, ID: id, Token: rand.Text()})
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	if len(body) > maxRequestBytes {
-		return errors.New("request exceeds size limit")
+	executable, err := os.Executable()
+	if err != nil {
+		return "", "", err
 	}
-	status, data, err := send(sock, "POST", "/call", token, body, responseTimeout)
+	_, lockpath, err := paths(device)
+	if err != nil {
+		return "", "", err
+	}
+	logPath := strings.TrimSuffix(lockpath, ".lock") + ".log"
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return "", "", err
+	}
+	defer log.Close()
+	readEnd, writeEnd, err := os.Pipe()
+	if err != nil {
+		return "", "", err
+	}
+	defer readEnd.Close()
+
+	command := exec.Command(executable, RunnerArgument)
+	command.Dir = dir
+	command.Stdin = bytes.NewReader(config)
+	command.Stdout, command.Stderr = log, log
+	command.ExtraFiles = []*os.File{writeEnd}
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = command.Start()
+	writeEnd.Close()
+	if err != nil {
+		return "", "", fmt.Errorf("start the session runner: %w", err)
+	}
+
+	readEnd.SetReadDeadline(time.Now().Add(useTimeout))
+	var message readiness
+	if err := json.NewDecoder(readEnd).Decode(&message); err != nil {
+		command.Process.Signal(syscall.SIGTERM)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return "", "", &Error{Code: "use_failed", Message: fmt.Sprintf("%s was not ready after %s. Log: %s", device, span(useTimeout), logPath)}
+		}
+		return "", "", &Error{Code: "use_failed", Message: "The session runner exited before it was ready. Log: " + logPath}
+	}
+	if message.Code != "" {
+		command.Wait()
+		return "", "", &Error{Code: message.Code, Message: message.Error}
+	}
+	return id, device, command.Process.Release()
+}
+
+// Call runs one request in a session. A failed action comes back in the response; the error is
+// for everything that kept the request from being answered.
+func Call(id string, request protocol.Request) (protocol.Response, error) {
+	if err := request.Validate(); err != nil {
+		return protocol.Response{}, &Error{Code: "usage", Message: err.Error()}
+	}
+	session, sock, err := open(id)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	status, data, err := send(sock, "POST", "/call", session.Token, body, responseTimeout)
 	if err != nil {
 		if unreachable(err) {
-			return err
+			return protocol.Response{}, endedError(id)
 		}
-		return fmt.Errorf("call outcome unknown: %w", err)
+		if request.Op == "see" || request.Op == "shot" {
+			return protocol.Response{}, &Error{Code: "read_failed", Message: "The runner did not answer."}
+		}
+		return protocol.Response{}, &Error{Code: "outcome_unknown", Message: fmt.Sprintf("%s may or may not have reached the device: the runner did not answer.\nRun see before trying again.", request.Op)}
 	}
-	return report(out, status, data)
+	if status == http.StatusUnauthorized {
+		return protocol.Response{}, endedError(id)
+	}
+	var response protocol.Response
+	if len(data) > maxResponseBytes || json.Unmarshal(data, &response) != nil {
+		return protocol.Response{}, errors.New("the runner's response is invalid or too large")
+	}
+	// The runner refuses calls once release has begun, which is also how a call meets an expiry.
+	if status == http.StatusConflict {
+		if current, err := readRecord(id); err == nil && current.Ended != "" {
+			return protocol.Response{}, errEnded(id, current.Ended, idleTimeout())
+		}
+	}
+	return response, nil
 }
 
-// Status writes who holds the device. It needs no token.
-func Status(rawDevice string, out io.Writer) error {
-	device, sock, lockpath, err := locate(rawDevice)
+// Done ends a session and waits until the device is free again.
+func Done(id string) (device string, err error) {
+	session, sock, err := open(id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	status, data, err := send(sock, "GET", "/status", "", nil, readTimeout)
-	if unreachable(err) {
-		view, err := statusWithoutSocket(device, lockpath)
+	status, _, err := send(sock, "POST", "/release", session.Token, nil, readTimeout)
+	if unreachable(err) || status == http.StatusUnauthorized {
+		return "", endedError(id)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, lockpath, err := paths(session.Device)
+	if err != nil {
+		return "", err
+	}
+	for deadline := time.Now().Add(doneTimeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		held, err := lockHeld(lockpath)
 		if err != nil {
-			return err
+			return "", err
 		}
-		return json.NewEncoder(out).Encode(view)
+		if !held {
+			return session.Device, nil
+		}
 	}
-	if err != nil {
-		return err
-	}
-	return report(out, status, data)
+	return "", &Error{Code: "cleanup_slow", Message: fmt.Sprintf("Session %s is ending, but %s is still cleaning up after %s. Run device to see when it is free.", id, session.Device, span(doneTimeout))}
 }
 
-// Release asks the device's runner to finish its active call and exit.
-func Release(rawDevice, token string, out io.Writer) error {
-	_, sock, _, err := locate(rawDevice)
+func open(id string) (record, string, error) {
+	session, err := readRecord(id)
 	if err != nil {
-		return err
+		return record{}, "", err
 	}
-	status, data, err := send(sock, "POST", "/release", token, nil, readTimeout)
-	if err != nil {
-		return err
+	if session.Ended != "" {
+		return record{}, "", errEnded(id, session.Ended, idleTimeout())
 	}
-	return report(out, status, data)
+	sock, _, err := paths(session.Device)
+	return session, sock, err
 }
 
-func locate(rawDevice string) (device, sock, lockpath string, err error) {
-	if device, err = normalizeDevice(rawDevice); err != nil {
-		return
+// endedError explains a session whose runner no longer answers to it.
+func endedError(id string) error {
+	if current, err := readRecord(id); err == nil && current.Ended != "" {
+		return errEnded(id, current.Ended, idleTimeout())
 	}
-	sock, lockpath, err = paths(device)
-	return
+	return errEnded(id, endedStopped, 0)
+}
+
+// List returns the devices that are reserved now.
+func List() ([]Status, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return nil, err
+	}
+	records, err := filepath.Glob(filepath.Join(dir, "*.lock.owner"))
+	if err != nil {
+		return nil, err
+	}
+	var reserved []Status
+	for _, path := range records {
+		lockpath := strings.TrimSuffix(path, ".owner")
+		data, err := os.ReadFile(path)
+		var recorded Status
+		if err != nil || json.Unmarshal(data, &recorded) != nil || recorded.Device == "" {
+			continue
+		}
+		view, err := statusOf(recorded.Device, strings.TrimSuffix(lockpath, ".lock")+".sock", lockpath)
+		if err != nil {
+			return nil, err
+		}
+		if view.Reserved {
+			reserved = append(reserved, view)
+		}
+	}
+	return reserved, nil
+}
+
+// statusOf asks the device's runner who holds it, and falls back to the lock and owner record.
+func statusOf(device, sock, lockpath string) (Status, error) {
+	status, data, err := send(sock, "GET", "/status", "", nil, readTimeout)
+	if err == nil && status == http.StatusOK {
+		var view Status
+		if json.Unmarshal(data, &view) == nil {
+			return view, nil
+		}
+	}
+	return statusWithoutSocket(device, lockpath)
 }
 
 // unreachable reports that no runner accepted the connection, so nothing was sent.
@@ -108,20 +262,4 @@ func send(sock, method, path, token string, body []byte, timeout time.Duration) 
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	return resp.StatusCode, data, err
-}
-
-func report(out io.Writer, status int, data []byte) error {
-	if len(data) > maxResponseBytes || !json.Valid(data) {
-		return errors.New("runner response is invalid or too large")
-	}
-	if _, err := out.Write(data); err != nil {
-		return err
-	}
-	if status == http.StatusConflict {
-		return ErrBusy
-	}
-	if status >= http.StatusBadRequest {
-		return fmt.Errorf("runner returned %d %s", status, http.StatusText(status))
-	}
-	return nil
 }

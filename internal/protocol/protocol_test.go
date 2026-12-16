@@ -10,117 +10,202 @@ import (
 )
 
 type fakeBackend struct {
-	call func(context.Context, Request) (Result, error)
+	call func(context.Context, Command) (Result, error)
 }
 
-func (b fakeBackend) Call(ctx context.Context, request Request) (Result, error) {
-	return b.call(ctx, request)
+func (b fakeBackend) Call(ctx context.Context, command Command) (Result, error) {
+	return b.call(ctx, command)
 }
 
 func (b fakeBackend) Close() error { return nil }
 
-func TestUnsupportedMutation(t *testing.T) {
-	r := &Executor{Backend: fakeBackend{call: func(context.Context, Request) (Result, error) {
-		return Result{}, fmt.Errorf("fill: %w", ErrUnsupported)
-	}}}
-	_, failed := r.Execute(context.Background(), Request{Op: "fill"})
-	if failed == nil || failed.Code != "unsupported" {
-		t.Fatalf("expected an unsupported operation, got %v", failed)
-	}
-}
-
-func fakeSnapshot(label string) Result {
+func fakeScreen(label string) Result {
 	return Result{FrameUnit: "px", Elements: []Element{
 		{Label: label, X: 10, Y: 20, Width: 20, Height: 20},
 	}}
 }
 
-func TestVerifiedTapPublishesOnlyFreshRefs(t *testing.T) {
-	var operations []string
-	r := &Executor{Backend: fakeBackend{call: func(_ context.Context, request Request) (Result, error) {
-		operations = append(operations, request.Op)
-		switch request.Op {
-		case "snapshot":
-			if len(operations) < 4 {
-				return fakeSnapshot("Open"), nil
-			}
-			return fakeSnapshot("Details"), nil
-		case "tap":
-			if request.X != 20 || request.Y != 30 || request.Ref != "" || request.Expect != "" {
-				t.Fatalf("unexpected dispatched tap: %#v", request)
-			}
-			return Result{}, nil
-		default:
-			t.Fatalf("unexpected operation: %s", request.Op)
-			return Result{}, nil
+func see(t *testing.T, e *Executor) []Element {
+	t.Helper()
+	response := e.Execute(context.Background(), Request{Op: "see"})
+	if response.Failure != nil {
+		t.Fatal(response.Failure)
+	}
+	return response.Elements
+}
+
+func TestRefsBelongToTheLastPrintedScreen(t *testing.T) {
+	actions := 0
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		if command.Op != "snapshot" {
+			actions++
 		}
+		return fakeScreen("Open"), nil
 	}}}
-	ctx := context.Background()
-	first, failed := r.Execute(ctx, Request{Op: "snapshot"})
-	if failed != nil {
-		t.Fatal(failed)
+	first := see(t, e)
+	second := see(t, e)
+	if first[0].Ref != "e1" || second[0].Ref != "e2" {
+		t.Fatalf("refs were reused: %v, %v", first, second)
 	}
-	baseline, failed := r.Execute(ctx, Request{Op: "snapshot"})
-	if failed != nil {
-		t.Fatal(failed)
-	}
-	_, failed = r.Execute(ctx, Request{Op: "tap", Ref: first.Elements[0].Ref, Expect: "Details"})
-	if failed == nil || failed.Code != "stale_ref" || len(operations) != 2 {
-		t.Fatalf("old reference reached backend: %v, %v", failed, operations)
-	}
-	_, failed = r.Execute(ctx, Request{Op: "tap", Ref: baseline.Elements[0].Ref, Expect: "Open"})
-	if failed == nil || failed.Code != "expect_already_visible" || len(operations) != 2 {
-		t.Fatalf("expected label was already visible: %v, %v", failed, operations)
-	}
-	after, failed := r.Execute(ctx, Request{Op: "tap", Ref: baseline.Elements[0].Ref, Expect: "Details"})
-	if failed != nil {
-		t.Fatal(failed)
-	}
-	if len(operations) != 4 || after.Elements[0].Label != "Details" || after.Elements[0].Ref == baseline.Elements[0].Ref {
-		t.Fatalf("unexpected tap result: %#v, %v", after, operations)
+	for _, request := range []Request{{Op: "tap", Ref: "e1"}, {Op: "type", Ref: "e1", Text: "x"}, {Op: "tap", Ref: "e99"}} {
+		response := e.Execute(context.Background(), request)
+		if response.Failure == nil || response.Failure.Code != "stale_ref" || actions != 0 {
+			t.Fatalf("stale %s reached the backend: %+v", request.Op, response)
+		}
 	}
 }
 
-func TestVerifiedTapNeverDispatchesTwice(t *testing.T) {
+func TestVerifiedTap(t *testing.T) {
+	var operations []string
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		operations = append(operations, command.Op)
+		if command.Op == "tap" {
+			if command.X != 20 || command.Y != 30 {
+				t.Fatalf("unexpected tap: %+v", command)
+			}
+			return Result{}, nil
+		}
+		if len(operations) < 3 {
+			return fakeScreen("Open"), nil
+		}
+		return fakeScreen("Details"), nil
+	}}}
+	ref := see(t, e)[0].Ref
+	response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Open"})
+	if response.Failure == nil || response.Failure.Code != "expect_already_visible" || len(operations) != 1 {
+		t.Fatalf("expected label was already visible: %+v, %v", response, operations)
+	}
+	response = e.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Details"})
+	if response.Failure != nil || response.Elements[0].Label != "Details" || response.Elements[0].Ref == ref {
+		t.Fatalf("unexpected tap result: %+v, %v", response, operations)
+	}
+}
+
+func TestMutationsDispatchOnce(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		tapError error
-		code     string
+		name      string
+		request   Request
+		err       error
+		code      string
+		keepsRefs bool
 	}{
-		{name: "dispatch lost", tapError: errors.New("lost response"), code: "outcome_unknown"},
-		{name: "label missing", code: "result_unseen"},
+		{name: "tap lost", request: Request{Op: "tap"}, err: errors.New("lost response"), code: "outcome_unknown"},
+		{name: "type lost", request: Request{Op: "type", Text: "secret"}, err: errors.New("lost response"), code: "outcome_unknown"},
+		{name: "scroll lost", request: Request{Op: "scroll", Direction: "down"}, err: errors.New("lost response"), code: "outcome_unknown"},
+		{name: "back withheld", request: Request{Op: "back"}, err: fmt.Errorf("%w: no Back button", ErrNotSent), code: "not_sent", keepsRefs: true},
+		{name: "type unsupported", request: Request{Op: "type"}, err: ErrUnsupported, code: "unsupported", keepsRefs: true},
+		{name: "backend stopped", request: Request{Op: "open", App: "a"}, err: ErrBackendStopped, code: "backend_stopped"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var taps int
-			r := &Executor{Backend: fakeBackend{call: func(ctx context.Context, request Request) (Result, error) {
-				if request.Op == "tap" {
-					taps++
-					return Result{}, test.tapError
-				}
-				<-ctx.Done()
-				return Result{}, ctx.Err()
+			calls := 0
+			e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+				calls++
+				return Result{}, test.err
 			}}}
-			ref := r.publish(fakeSnapshot("Open")).Elements[0].Ref
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
-			defer cancel()
-			_, failed := r.Execute(ctx, Request{Op: "tap", Ref: ref, Expect: "Details"})
-			if taps != 1 || failed == nil || failed.Code != test.code {
-				t.Fatalf("got %d taps and %v", taps, failed)
+			ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+			request := test.request
+			if request.Op == "tap" || request.Op == "type" {
+				request.Ref = ref
 			}
-			_, failed = r.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Details"})
-			if taps != 1 || failed == nil || failed.Code != "stale_ref" {
-				t.Fatalf("reference survived the mutation: got %d taps and %v", taps, failed)
+			response := e.Execute(context.Background(), request)
+			if calls != 1 || response.Failure == nil || response.Failure.Code != test.code {
+				t.Fatalf("got %d calls and %+v", calls, response.Failure)
+			}
+			if strings.Contains(response.Failure.Message, "secret") {
+				t.Fatal("failure repeats typed text")
+			}
+			if _, ok := e.resolve(ref); ok != test.keepsRefs {
+				t.Fatalf("ref valid after %s: %v", test.name, ok)
 			}
 		})
 	}
 }
 
-func TestDecodeRequestKeepsZeroCoordinates(t *testing.T) {
-	request, err := DecodeRequest(strings.NewReader(`{"op":"tap","x":0,"y":5}`))
-	if err != nil || request.X != 0 || request.Y != 5 {
-		t.Fatalf("got %#v, %v", request, err)
+func TestMissingLabelReturnsTheScreen(t *testing.T) {
+	taps := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		if command.Op == "tap" {
+			taps++
+			return Result{}, nil
+		}
+		return fakeScreen("Loading"), nil
+	}}}
+	ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+	response := e.Execute(ctx, Request{Op: "tap", Ref: ref, Expect: "Details"})
+	if taps != 1 || response.Failure == nil || response.Failure.Code != "expect_not_seen" {
+		t.Fatalf("got %d taps and %+v", taps, response.Failure)
 	}
-	if _, err = DecodeRequest(strings.NewReader(`{"op":"tap","x":0,"y":5} {}`)); err == nil {
-		t.Fatal("accepted a second JSON request")
+	if len(response.Elements) != 1 || response.Elements[0].Label != "Loading" || response.Elements[0].Ref == "" {
+		t.Fatalf("screen after a missed label: %+v", response.Elements)
+	}
+}
+
+func TestSettleWaitsForTheChangeToStop(t *testing.T) {
+	screens := []string{"Open", "Open", "Half", "Done", "Done"}
+	reads := 0
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		if command.Op != "snapshot" {
+			return Result{}, nil
+		}
+		screen := fakeScreen(screens[min(reads, len(screens)-1)])
+		reads++
+		return screen, nil
+	}}}
+	e.publish(fakeScreen("Open"))
+	response := e.Execute(context.Background(), Request{Op: "back"})
+	if response.Failure != nil || response.Elements[0].Label != "Done" || reads != 5 {
+		t.Fatalf("got %+v after %d reads", response, reads)
+	}
+}
+
+func TestSettleAcceptsAnUnchangedScreenLate(t *testing.T) {
+	e := &Executor{Backend: fakeBackend{call: func(context.Context, Command) (Result, error) {
+		return fakeScreen("Open"), nil
+	}}}
+	e.publish(fakeScreen("Open"))
+	start := time.Now()
+	response := e.Execute(context.Background(), Request{Op: "scroll", Direction: "up"})
+	if response.Failure != nil || time.Since(start) < unchangedWait {
+		t.Fatalf("got %+v after %s", response, time.Since(start))
+	}
+}
+
+func TestCompact(t *testing.T) {
+	got := compact([]Element{
+		{Role: "window", Label: "App", Width: 400, Height: 800},
+		{Role: "cell", Label: "General", Y: 100, Width: 400, Height: 50},
+		{Role: "text", Label: "General", X: 20, Y: 110, Width: 80, Height: 20},
+		{Role: "other", ID: "container", Width: 400, Height: 800},
+		{Role: "other", Label: "Vertical scroll bar, 2 pages", Width: 10, Height: 800},
+		{Role: "switch", ID: "wifi", Y: 200, Width: 50, Height: 30},
+		{Role: "android.widget.TextView", Label: "Network\n& internet", Y: 300, Width: 100, Height: 30},
+		{Role: "button", Label: "Offscreen"},
+	})
+	want := []string{"cell|General", "switch|", "text|Network & internet"}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for index, element := range got {
+		if element.Role+"|"+element.Label != want[index] {
+			t.Fatalf("element %d: got %+v, want %s", index, element, want[index])
+		}
+	}
+}
+
+func TestDecodeRequest(t *testing.T) {
+	for input, valid := range map[string]bool{
+		`{"op":"see"}`:                          true,
+		`{"op":"tap","ref":"e1","expect":"Hi"}`: true,
+		`{"op":"tap"}`:                          false,
+		`{"op":"scroll","direction":"left"}`:    false,
+		`{"op":"back","expect":"Hi"}`:           false,
+		`{"op":"see"} {}`:                       false,
+		`{"op":"release"}`:                      false,
+	} {
+		if _, err := DecodeRequest(strings.NewReader(input)); (err == nil) != valid {
+			t.Errorf("%s: %v", input, err)
+		}
 	}
 }

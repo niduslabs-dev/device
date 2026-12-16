@@ -2,12 +2,12 @@ package protocol
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,124 +16,120 @@ const (
 	actionTimeout   = 10 * time.Second
 	snapshotTimeout = 15 * time.Second
 	OpenTimeout     = 60 * time.Second
-	settleTimeout   = 10 * time.Second
-	settleInterval  = 150 * time.Millisecond
+	expectTimeout   = 10 * time.Second
+	settleTimeout   = 5 * time.Second
+	pollInterval    = 150 * time.Millisecond
+	// unchangedWait is how long a screen must look like it did before an action to count as settled.
+	unchangedWait = time.Second
 )
 
 var (
-	ErrUnsupported    = errors.New("unsupported operation")
-	ErrBackendStopped = errors.New("release this reservation and reserve again")
+	ErrUnsupported    = errors.New("not supported yet")
+	ErrNotSent        = errors.New("nothing was sent")
+	ErrBackendStopped = errors.New("end this session with done and reserve again")
 )
 
 type Failure struct {
-	Code  string `json:"code"`
-	Error string `json:"error"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
-// Executor runs requests against a backend and owns the refs of the last published snapshot.
-// Calls must be serialized.
-type Executor struct {
-	Backend  Backend
-	baseline Result
-}
-
+// Request is one call from the CLI to a session's runner.
 type Request struct {
-	Op     string `json:"op"`
-	App    string `json:"app,omitempty"`
-	X      int    `json:"x,omitempty"`
-	Y      int    `json:"y,omitempty"`
-	Text   string `json:"text,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Ref    string `json:"ref,omitempty"`
-	Expect string `json:"expect,omitempty"`
+	Op        string `json:"op"`
+	App       string `json:"app,omitempty"`
+	Ref       string `json:"ref,omitempty"`
+	Expect    string `json:"expect,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Path      string `json:"path,omitempty"`
+}
+
+// Command is one operation for a backend: open, tap, fill, scroll, back, snapshot or screenshot.
+// Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
+type Command struct {
+	Op        string `json:"op"`
+	App       string `json:"app,omitempty"`
+	X         int    `json:"x"`
+	Y         int    `json:"y"`
+	Text      string `json:"text,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Path      string `json:"path,omitempty"`
 }
 
 type Element struct {
-	Label  string `json:"label"`
-	ID     string `json:"id"`
+	Ref    string `json:"ref,omitempty"`
 	Role   string `json:"role"`
+	Label  string `json:"label"`
+	Value  string `json:"value,omitempty"`
+	ID     string `json:"id,omitempty"`
 	X      int    `json:"x"`
 	Y      int    `json:"y"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
-	Ref    string `json:"ref,omitempty"`
 }
 
 type Result struct {
-	Elements  []Element `json:"elements"`
-	FrameUnit string    `json:"frame_unit"`
+	Elements  []Element `json:"elements,omitempty"`
+	FrameUnit string    `json:"frame_unit,omitempty"`
 	Path      string    `json:"path,omitempty"`
 }
 
+// Response is the answer to a Request. A failure can come with the screen as it was last read.
+type Response struct {
+	Result
+	Failure *Failure `json:"error,omitempty"`
+}
+
 type Backend interface {
-	Call(context.Context, Request) (Result, error)
+	Call(context.Context, Command) (Result, error)
 	Close() error
 }
 
 func DecodeRequest(reader io.Reader) (Request, error) {
-	var input struct {
-		Request
-		X *int `json:"x"`
-		Y *int `json:"y"`
-	}
+	var request Request
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return Request{}, fmt.Errorf("invalid JSON request: %w", err)
+	if err := decoder.Decode(&request); err != nil {
+		return Request{}, errors.New("invalid JSON request")
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		return Request{}, errors.New("send exactly one JSON request")
 	}
-	request := input.Request
-	switch request.Op {
+	return request, request.Validate()
+}
+
+func (r Request) Validate() error {
+	switch r.Op {
 	case "open":
-		if strings.TrimSpace(request.App) == "" {
-			return Request{}, errors.New("open requires an app identifier")
+		if strings.TrimSpace(r.App) == "" {
+			return errors.New("open requires an app identifier")
 		}
-	case "tap", "fill":
-		if request.Ref == "" {
-			if input.X == nil || input.Y == nil || *input.X < 0 || *input.Y < 0 {
-				return Request{}, errors.New("a coordinate action requires non-negative x and y")
-			}
-			request.X, request.Y = *input.X, *input.Y
-		} else if input.X != nil || input.Y != nil {
-			return Request{}, errors.New("a reference action takes only the ref for its location")
+	case "tap", "type":
+		if r.Ref == "" {
+			return fmt.Errorf("%s requires a ref", r.Op)
 		}
-		if request.Op == "tap" && request.Ref != "" && strings.TrimSpace(request.Expect) == "" {
-			return Request{}, errors.New("a reference tap requires an exact expected label")
+	case "scroll":
+		if r.Direction != "up" && r.Direction != "down" {
+			return errors.New("scroll takes up or down")
 		}
-	case "screenshot":
-		if strings.TrimSpace(request.Path) == "" {
-			return Request{}, errors.New("screenshot requires a path")
+	case "shot":
+		if strings.TrimSpace(r.Path) == "" {
+			return errors.New("shot requires a path")
 		}
-	case "snapshot", "back":
+	case "see", "back":
 	default:
-		return Request{}, fmt.Errorf("unknown operation %q", request.Op)
+		return fmt.Errorf("unknown operation %q", r.Op)
 	}
-	if request.Expect != "" && (request.Op != "tap" || request.Ref == "") {
-		return Request{}, errors.New("expect is only supported for a reference tap")
+	if r.Expect != "" && r.Op != "tap" {
+		return errors.New("--expect is only supported for tap")
 	}
-	if request.Ref != "" && request.Op != "tap" && request.Op != "fill" {
-		return Request{}, errors.New("ref is only supported for tap and fill")
-	}
-	return request, nil
+	return nil
 }
 
 func (e Element) hasVisibleRect() bool {
 	return e.X >= 0 && e.Y >= 0 && e.Width > 0 && e.Height > 0 &&
 		e.X <= math.MaxInt-e.Width && e.Y <= math.MaxInt-e.Height
-}
-
-func (r *Executor) publish(result Result) Result {
-	generation := rand.Text()
-	for index, element := range result.Elements {
-		result.Elements[index].Ref = ""
-		if element.hasVisibleRect() {
-			result.Elements[index].Ref = fmt.Sprintf("%s-%d", generation, index+1)
-		}
-	}
-	r.baseline = result
-	return result
 }
 
 func hasVisibleLabel(result Result, label string) bool {
@@ -145,88 +141,186 @@ func hasVisibleLabel(result Result, label string) bool {
 	return false
 }
 
-func (r *Executor) resolve(ref string) (Element, bool) {
-	for _, element := range r.baseline.Elements {
-		if element.Ref == ref && element.hasVisibleRect() {
+// Executor runs requests against a backend and owns the refs of the last published screen.
+// Calls must be serialized.
+type Executor struct {
+	Backend Backend
+	// screen is the last published screen as the backend read it, and published the elements shown with refs.
+	screen    Result
+	published []Element
+	lastRef   int
+}
+
+// publish gives the useful elements of a screen new refs. Ref numbers are never reused in a session.
+func (e *Executor) publish(screen Result) Result {
+	elements := compact(screen.Elements)
+	for index := range elements {
+		e.lastRef++
+		elements[index].Ref = fmt.Sprintf("e%d", e.lastRef)
+	}
+	e.screen, e.published = screen, elements
+	return Result{Elements: elements, FrameUnit: screen.FrameUnit}
+}
+
+func (e *Executor) forget() { e.screen, e.published = Result{}, nil }
+
+func (e *Executor) resolve(ref string) (Element, bool) {
+	for _, element := range e.published {
+		if element.Ref == ref {
 			return element, true
 		}
 	}
 	return Element{}, false
 }
 
-func (r *Executor) Execute(ctx context.Context, request Request) (Result, *Failure) {
-	if request.Ref != "" {
-		element, ok := r.resolve(request.Ref)
+func failure(code, format string, args ...any) Response {
+	return Response{Failure: &Failure{Code: code, Message: fmt.Sprintf(format, args...)}}
+}
+
+func (e *Executor) Execute(ctx context.Context, request Request) Response {
+	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path}
+	switch request.Op {
+	case "see":
+		e.forget()
+		readCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+		defer cancel()
+		screen, err := e.Backend.Call(readCtx, Command{Op: "snapshot"})
+		if err != nil {
+			return readFailure(err)
+		}
+		return Response{Result: e.publish(screen)}
+	case "shot":
+		command.Op = "screenshot"
+		shotCtx, cancel := context.WithTimeout(ctx, actionTimeout)
+		defer cancel()
+		result, err := e.Backend.Call(shotCtx, command)
+		if err != nil {
+			return readFailure(err)
+		}
+		return Response{Result: result}
+	case "tap", "type":
+		element, ok := e.resolve(request.Ref)
 		if !ok {
-			return Result{}, &Failure{"stale_ref", "reference is stale or has no visible rectangle; take a fresh snapshot"}
+			return failure("stale_ref", "%s is not on the last printed screen, so nothing was sent. Run see for current refs.", request.Ref)
 		}
-		if request.Expect != "" && hasVisibleLabel(r.baseline, request.Expect) {
-			return Result{}, &Failure{"expect_already_visible", "expected label is already visible in the baseline snapshot; tap was withheld"}
+		if request.Expect != "" && hasVisibleLabel(e.screen, request.Expect) {
+			return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect)
 		}
-		request.X = element.X + element.Width/2
-		request.Y = element.Y + element.Height/2
+		command.X = element.X + element.Width/2
+		command.Y = element.Y + element.Height/2
+		if request.Op == "type" {
+			command.Op = "fill"
+		}
 	}
 
 	timeout := actionTimeout
-	switch request.Op {
-	case "snapshot":
-		timeout = snapshotTimeout
-	case "open":
+	if request.Op == "open" {
 		timeout = OpenTimeout
 	}
-	mutation := request.Op != "snapshot" && request.Op != "screenshot"
-	if mutation || request.Op == "snapshot" {
-		r.baseline = Result{}
-	}
-	backendRequest := request
-	backendRequest.Ref, backendRequest.Expect = "", ""
+	before := e.screen
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
-	result, err := r.Backend.Call(actionCtx, backendRequest)
+	_, err := e.Backend.Call(actionCtx, command)
 	cancel()
-	if err != nil {
-		if errors.Is(err, ErrUnsupported) {
-			return Result{}, &Failure{"unsupported", err.Error()}
-		}
-		if errors.Is(err, ErrBackendStopped) {
-			return Result{}, &Failure{"backend_stopped", err.Error()}
-		}
-		if mutation {
-			return Result{}, &Failure{"outcome_unknown", fmt.Sprintf("%s outcome unknown: %v", request.Op, err)}
-		}
-		return Result{}, &Failure{"backend_error", err.Error()}
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrUnsupported):
+		return failure("unsupported", "%s is not supported yet on this platform. Nothing was sent.", request.Op)
+	case errors.Is(err, ErrBackendStopped):
+		e.forget()
+		return failure("backend_stopped", "%v", err)
+	case errors.Is(err, ErrNotSent):
+		return failure("not_sent", "%v", err)
+	default:
+		e.forget()
+		return failure("outcome_unknown", "%s may or may not have reached the device: %v\nRun see before trying again.", request.Op, err)
 	}
-	if request.Op == "snapshot" {
-		return r.publish(result), nil
+	e.forget()
+	if request.Expect != "" {
+		return e.awaitLabel(ctx, request.Expect)
 	}
-	if request.Expect == "" {
-		return result, nil
-	}
-	return r.observeTap(ctx, request.Expect)
+	return e.settle(ctx, before)
 }
 
-func (r *Executor) observeTap(ctx context.Context, expected string) (Result, *Failure) {
+func readFailure(err error) Response {
+	switch {
+	case errors.Is(err, ErrBackendStopped):
+		return failure("backend_stopped", "%v", err)
+	default:
+		return failure("read_failed", "%v", err)
+	}
+}
+
+func pause(ctx context.Context) {
+	timer := time.NewTimer(pollInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
+	ctx, cancel := context.WithTimeout(ctx, expectTimeout)
+	defer cancel()
+	var last Result
+	var readErr error
+	read := false
+	for ctx.Err() == nil {
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		if err == nil {
+			if hasVisibleLabel(screen, expected) {
+				return Response{Result: e.publish(screen)}
+			}
+			last, read = screen, true
+		} else if ctx.Err() == nil {
+			readErr = err
+			if errors.Is(err, ErrBackendStopped) {
+				break
+			}
+		}
+		pause(ctx)
+	}
+	response := failure("expect_not_seen", "The tap was sent, but %q did not appear.", expected)
+	if read {
+		response.Result = e.publish(last)
+	} else if readErr != nil {
+		response.Failure.Message += fmt.Sprintf(" The screen could not be read: %v", readErr)
+	}
+	return response
+}
+
+// settle reads the screen until two reads in a row match. A screen that still matches the one
+// from before the action counts only after unchangedWait, because the action may not have shown yet.
+func (e *Executor) settle(ctx context.Context, before Result) Response {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
-	var snapshotErr error
+	start := time.Now()
+	var last Result
+	var readErr error
+	read := false
 	for ctx.Err() == nil {
-		snapshot, err := r.Backend.Call(ctx, Request{Op: "snapshot"})
-		if err == nil && hasVisibleLabel(snapshot, expected) {
-			return r.publish(snapshot), nil
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		switch {
+		case err == nil:
+			stable := read && slices.Equal(screen.Elements, last.Elements)
+			changed := !slices.Equal(screen.Elements, before.Elements)
+			last, read = screen, true
+			if stable && (changed || time.Since(start) >= unchangedWait) {
+				return Response{Result: e.publish(screen)}
+			}
+		case ctx.Err() == nil:
+			readErr = err
 		}
-		snapshotErr = err
 		if errors.Is(err, ErrBackendStopped) {
 			break
 		}
-		timer := time.NewTimer(settleInterval)
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-		}
-		timer.Stop()
+		pause(ctx)
 	}
-	message := fmt.Sprintf("tap sent; expected label %q was not observed", expected)
-	if snapshotErr != nil {
-		message += fmt.Sprintf(" (last snapshot: %v)", snapshotErr)
+	if read {
+		return Response{Result: e.publish(last)}
 	}
-	return Result{}, &Failure{"result_unseen", message}
+	if readErr == nil {
+		readErr = ctx.Err()
+	}
+	return failure("screen_unread", "The action was sent, but the new screen could not be read: %v\nRun see.", readErr)
 }

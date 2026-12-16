@@ -40,7 +40,7 @@ func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := backend.Call(ctx, protocol.Request{Op: "tap"}); err != nil {
+		if _, err := backend.Call(ctx, protocol.Command{Op: "tap"}); err != nil {
 			t.Fatal(err)
 		}
 		return

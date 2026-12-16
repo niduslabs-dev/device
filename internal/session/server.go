@@ -16,17 +16,21 @@ import (
 const (
 	maxRequestBytes = 1 << 20
 	readTimeout     = 3 * time.Second
-	responseTimeout = readTimeout + protocol.OpenTimeout + 5*time.Second
+	responseTimeout = protocol.OpenTimeout + 30*time.Second
 	shutdownTimeout = responseTimeout + 5*time.Second
+	idleCheckLimit  = time.Second
 )
 
 type runner struct {
 	opMu     sync.Mutex
 	viewMu   sync.Mutex
-	view     statusView
+	view     Status
 	executor protocol.Executor
 	token    string
+	idle     time.Duration
 	release  chan struct{}
+	// ended is called once, with how the session ended, when release begins.
+	ended func(how string)
 }
 
 func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string) error {
@@ -40,6 +44,7 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(ln) }()
+	go r.expireWhenIdle()
 	var serveErr error
 	serverStopped := false
 	select {
@@ -48,7 +53,7 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 	case serveErr = <-served:
 		serverStopped = true
 	}
-	view := r.beginRelease()
+	view := r.beginRelease(endedStopped)
 	recordErr := writeOwner(ownerRecord, view)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -68,9 +73,29 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 	return errors.Join(serveErr, recordErr, shutdownErr)
 }
 
+func (r *runner) expireWhenIdle() {
+	if r.idle <= 0 {
+		return
+	}
+	ticker := time.NewTicker(min(idleCheckLimit, r.idle/10))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.release:
+			return
+		case now := <-ticker.C:
+			r.viewMu.Lock()
+			if !r.view.Busy && now.Round(0).Sub(r.view.Acted) >= r.idle {
+				r.beginReleaseLocked(endedExpired)
+			}
+			r.viewMu.Unlock()
+		}
+	}
+}
+
 func (r *runner) authorized(w http.ResponseWriter, q *http.Request) bool {
 	if subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+r.token)) != 1 {
-		writeJSON(w, http.StatusUnauthorized, protocol.Failure{Code: "unauthorized", Error: "invalid NIDUS_DEVICE_TOKEN"})
+		writeJSON(w, http.StatusUnauthorized, failed("unauthorized", "this session does not own the device"))
 		return false
 	}
 	return true
@@ -80,19 +105,27 @@ func (r *runner) releaseHandler(w http.ResponseWriter, q *http.Request) {
 	if !r.authorized(w, q) {
 		return
 	}
-	r.beginRelease()
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+	r.beginRelease(endedDone)
+	writeJSON(w, http.StatusAccepted, protocol.Response{})
 }
 
 // beginRelease stops new calls from starting and tells serve to shut down.
-func (r *runner) beginRelease() statusView {
+func (r *runner) beginRelease(how string) Status {
 	r.viewMu.Lock()
 	defer r.viewMu.Unlock()
-	if r.view.Op != "releasing" {
-		r.view.Op = "releasing"
-		close(r.release)
-	}
+	r.beginReleaseLocked(how)
 	return r.view
+}
+
+func (r *runner) beginReleaseLocked(how string) {
+	if r.view.Op == opReleasing {
+		return
+	}
+	r.view.Op = opReleasing
+	if r.ended != nil {
+		r.ended(how)
+	}
+	close(r.release)
 }
 
 func (r *runner) status(w http.ResponseWriter, _ *http.Request) {
@@ -106,20 +139,20 @@ func (r *runner) status(w http.ResponseWriter, _ *http.Request) {
 func (r *runner) startOperation(op string) bool {
 	r.viewMu.Lock()
 	defer r.viewMu.Unlock()
-	if r.view.Op == "releasing" || !r.opMu.TryLock() {
+	if r.view.Op == opReleasing || !r.opMu.TryLock() {
 		return false
 	}
-	r.view.Op, r.view.Busy = op, true
+	r.view.Op, r.view.Busy, r.view.Acted = op, true, time.Now().Round(0)
 	return true
 }
 
 func (r *runner) finishOperation() {
 	r.viewMu.Lock()
 	defer r.viewMu.Unlock()
-	if r.view.Op != "releasing" {
-		r.view.Op = "ready"
+	if r.view.Op != opReleasing {
+		r.view.Op = opReady
 	}
-	r.view.Busy = false
+	r.view.Busy, r.view.Acted = false, time.Now().Round(0)
 	r.opMu.Unlock()
 }
 
@@ -129,20 +162,25 @@ func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 	}
 	req, err := protocol.DecodeRequest(http.MaxBytesReader(w, q.Body, maxRequestBytes))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, protocol.Failure{Code: "invalid_request", Error: err.Error()})
+		writeJSON(w, http.StatusBadRequest, failed("invalid_request", err.Error()))
 		return
 	}
 	if !r.startOperation(req.Op) {
-		writeJSON(w, http.StatusConflict, protocol.Failure{Code: "busy", Error: ErrBusy.Error()})
+		writeJSON(w, http.StatusConflict, failed("call_running", "Another call in this session is still running. Nothing was sent."))
 		return
 	}
 	defer r.finishOperation()
-	result, failed := r.executor.Execute(q.Context(), req)
-	if failed != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, failed)
-		return
+	// A caller that goes away does not interrupt an action halfway.
+	response := r.executor.Execute(context.WithoutCancel(q.Context()), req)
+	status := http.StatusOK
+	if response.Failure != nil {
+		status = http.StatusUnprocessableEntity
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, status, response)
+}
+
+func failed(code, message string) protocol.Response {
+	return protocol.Response{Failure: &protocol.Failure{Code: code, Message: message}}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

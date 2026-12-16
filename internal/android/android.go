@@ -21,6 +21,7 @@ import (
 
 const (
 	actionTimeout        = 10 * time.Second
+	scrollDuration       = 400 * time.Millisecond
 	maxUIXML             = 4 << 20
 	maxAndroidScreenshot = 32 << 20
 )
@@ -88,17 +89,20 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (a *androidBackend) Call(ctx context.Context, r protocol.Request) (protocol.Result, error) {
+func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol.Result, error) {
 	switch r.Op {
 	case "open":
 		if !androidPackageName.MatchString(r.App) {
-			return protocol.Result{}, errors.New("open requires a package name")
+			return protocol.Result{}, fmt.Errorf("%w: open takes a package name, such as com.android.settings", protocol.ErrNotSent)
+		}
+		if _, err := a.run(ctx, "shell", "pm", "path", r.App); err != nil {
+			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, r.App, a.serial)
 		}
 		_, err := a.run(ctx, "shell", "monkey", "-p", r.App, "-c", "android.intent.category.LAUNCHER", "1")
 		return protocol.Result{}, err
 	case "tap":
 		if r.X < 0 || r.Y < 0 {
-			return protocol.Result{}, errors.New("tap coordinates must be non-negative")
+			return protocol.Result{}, fmt.Errorf("%w: tap coordinates must be non-negative", protocol.ErrNotSent)
 		}
 		if !a.helper.alive() {
 			return protocol.Result{}, a.helper.stoppedError()
@@ -106,7 +110,9 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Request) (protocol
 		_, err := a.run(ctx, "shell", "input", "tap", strconv.Itoa(r.X), strconv.Itoa(r.Y))
 		return protocol.Result{}, err
 	case "fill":
-		return protocol.Result{}, fmt.Errorf("%w: Android fill cannot reliably replace existing text", protocol.ErrUnsupported)
+		return protocol.Result{}, protocol.ErrUnsupported
+	case "scroll":
+		return protocol.Result{}, a.scroll(ctx, r.Direction)
 	case "back":
 		if !a.helper.alive() {
 			return protocol.Result{}, a.helper.stoppedError()
@@ -120,6 +126,24 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Request) (protocol
 	default:
 		return protocol.Result{}, fmt.Errorf("unsupported Android operation %q", r.Op)
 	}
+}
+
+func (a *androidBackend) scroll(ctx context.Context, direction string) error {
+	screen, err := a.snapshot(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+	}
+	var width, height int
+	for _, element := range screen.Elements {
+		width, height = max(width, element.X+element.Width), max(height, element.Y+element.Height)
+	}
+	from, to := height*7/10, height*3/10
+	if direction == "up" {
+		from, to = to, from
+	}
+	x := strconv.Itoa(width / 2)
+	_, err = a.run(ctx, "shell", "input", "swipe", x, strconv.Itoa(from), x, strconv.Itoa(to), strconv.FormatInt(scrollDuration.Milliseconds(), 10))
+	return err
 }
 
 func (a *androidBackend) screenshot(ctx context.Context, path string) (protocol.Result, error) {

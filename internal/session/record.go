@@ -1,0 +1,148 @@
+package session
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+)
+
+const (
+	idAlphabet      = "abcdefghjkmnpqrstvwxyz23456789"
+	idLength        = 8
+	sessionsDirName = "sessions"
+	endedRecordLife = 7 * 24 * time.Hour
+)
+
+var idPattern = regexp.MustCompile(`^[a-hj-kmnp-tv-z2-9]{8}$`)
+
+// Ways a session ends.
+const (
+	endedDone    = "done"
+	endedExpired = "expired"
+	endedStopped = "stopped"
+)
+
+// record is what a session id stands for. It is stored in a file only the user can read.
+type record struct {
+	Device string `json:"device"`
+	Token  string `json:"token,omitempty"`
+	Ended  string `json:"ended,omitempty"`
+}
+
+// IsID reports whether s has the shape of a session id.
+func IsID(s string) bool { return idPattern.MatchString(s) }
+
+func newID() (string, error) {
+	id := make([]byte, idLength)
+	for index := range id {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(idAlphabet))))
+		if err != nil {
+			return "", err
+		}
+		id[index] = idAlphabet[n.Int64()]
+	}
+	return string(id), nil
+}
+
+func recordPath(id string) (string, error) {
+	if !IsID(id) {
+		return "", errUnknown(id)
+	}
+	dir, err := stateDir()
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(dir, sessionsDirName)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, id+".json"), nil
+}
+
+func writeRecord(id string, value record) error {
+	path, err := recordPath(id)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomically(path, data)
+}
+
+func readRecord(id string) (record, error) {
+	path, err := recordPath(id)
+	if err != nil {
+		return record{}, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return record{}, errUnknown(id)
+	}
+	if err != nil {
+		return record{}, err
+	}
+	var value record
+	if err := json.Unmarshal(data, &value); err != nil {
+		return record{}, fmt.Errorf("session %s has an unreadable record", id)
+	}
+	return value, nil
+}
+
+// pruneRecords removes sessions that ended long ago.
+func pruneRecords(now time.Time) {
+	dir, err := stateDir()
+	if err != nil {
+		return
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, sessionsDirName, "*.json"))
+	if err != nil {
+		return
+	}
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil || now.Sub(info.ModTime()) < endedRecordLife {
+			continue
+		}
+		var value record
+		if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &value) == nil && value.Ended != "" {
+			os.Remove(path)
+		}
+	}
+}
+
+// writeFileAtomically replaces path with data, readable only by the user.
+func writeFileAtomically(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func errUnknown(id string) error {
+	return &Error{Code: "unknown_session", Message: fmt.Sprintf("There is no session %q. Reserve a device with: device use ios|android --as <name>", id)}
+}
+
+func errEnded(id, how string, idle time.Duration) error {
+	switch how {
+	case endedExpired:
+		return &Error{Code: "session_expired", Message: fmt.Sprintf("Session %s expired after %s idle. Nothing was sent. Reserve again with: device use ios|android --as <name>", id, span(idle))}
+	case endedDone:
+		return &Error{Code: "session_done", Message: fmt.Sprintf("Session %s was ended with done. Nothing was sent.", id)}
+	default:
+		return &Error{Code: "session_stopped", Message: fmt.Sprintf("Session %s ended because its runner stopped. Nothing was sent. Reserve again with: device use ios|android --as <name>", id)}
+	}
+}

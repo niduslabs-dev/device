@@ -1,0 +1,293 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/session"
+)
+
+const usage = `device                           who has what
+device use ios|android --as <name>   reserve a device, prints a short id
+device <id> open <app>           bundle id or package name
+device <id> tap <ref> [--expect <label>]
+device <id> type <ref> <text>    replace a field's text (iOS)
+device <id> scroll up|down
+device <id> back
+device <id> see                  read the screen again
+device <id> shot [path]
+device <id> done
+
+Add --json for machine-readable output.`
+
+// command is one parsed invocation. verb is list, help, use, done or a protocol operation.
+type command struct {
+	verb    string
+	id      string
+	json    bool
+	target  string
+	owner   string
+	request protocol.Request
+}
+
+func usageError(message string) error {
+	return &session.Error{Code: "usage", Message: message}
+}
+
+func parse(args []string) (command, error) {
+	var parsed command
+	var words []string
+	var expect, owner string
+	var hasExpect, hasOwner bool
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		name, value, inline := strings.Cut(argument, "=")
+		switch {
+		case argument == "--":
+			words = append(words, args[index+1:]...)
+			index = len(args)
+		case argument == "--json":
+			parsed.json = true
+		case name == "--expect" || name == "--as":
+			if !inline {
+				if index+1 == len(args) {
+					return parsed, usageError(name + " needs a value")
+				}
+				index++
+				value = args[index]
+			}
+			if strings.TrimSpace(value) == "" {
+				return parsed, usageError(name + " needs a value")
+			}
+			if name == "--as" {
+				owner, hasOwner = value, true
+			} else {
+				expect, hasExpect = value, true
+			}
+		case argument == "--help" || argument == "-h":
+			return command{verb: "help"}, nil
+		case strings.HasPrefix(argument, "--"):
+			// The argument itself is left out of the message, because it could be text meant for a field.
+			return parsed, usageError("unknown flag. Put -- before text that starts with --")
+		default:
+			words = append(words, argument)
+		}
+	}
+	if len(words) == 0 {
+		parsed.verb = "list"
+		if hasExpect || hasOwner {
+			return parsed, usageError(usage)
+		}
+		return parsed, nil
+	}
+	if words[0] == "help" {
+		return command{verb: "help"}, nil
+	}
+	if words[0] == "use" {
+		if len(words) != 2 || !hasOwner || hasExpect {
+			return parsed, usageError("usage: device use ios|android --as <name>")
+		}
+		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
+		return parsed, nil
+	}
+	if len(words) < 2 || hasOwner {
+		return parsed, usageError(usage)
+	}
+	parsed.id, parsed.verb = words[0], words[1]
+	rest := words[2:]
+	want := func(count int, form string) error {
+		if len(rest) != count {
+			return usageError("usage: device <id> " + form)
+		}
+		return nil
+	}
+	request := protocol.Request{Op: parsed.verb, Expect: expect}
+	var err error
+	switch parsed.verb {
+	case "open":
+		if err = want(1, "open <app>"); err == nil {
+			request.App = rest[0]
+		}
+	case "tap":
+		if err = want(1, "tap <ref> [--expect <label>]"); err == nil {
+			request.Ref = rest[0]
+		}
+	case "type":
+		if err = want(2, "type <ref> <text>"); err == nil {
+			request.Ref, request.Text = rest[0], rest[1]
+		}
+	case "scroll":
+		if err = want(1, "scroll up|down"); err == nil {
+			request.Direction = rest[0]
+		}
+	case "back", "see", "done":
+		err = want(0, parsed.verb)
+	case "shot":
+		if len(rest) > 1 {
+			err = usageError("usage: device <id> shot [path]")
+		} else if len(rest) == 1 {
+			request.Path = rest[0]
+		}
+	default:
+		return parsed, usageError(usage)
+	}
+	if err == nil && hasExpect && parsed.verb != "tap" {
+		err = usageError("--expect is only supported for tap")
+	}
+	parsed.request = request
+	return parsed, err
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	parsed, err := parse(args)
+	if err == nil {
+		err = execute(parsed, stdout, stderr)
+	}
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, errReported) {
+		return exitFailed
+	}
+	code, message := "error", err.Error()
+	var coded *session.Error
+	if errors.As(err, &coded) {
+		code = coded.Code
+	}
+	if slices.Contains(args, "--json") {
+		writeJSON(stdout, protocol.Response{Failure: &protocol.Failure{Code: code, Message: message}})
+	} else {
+		fmt.Fprintln(stderr, message)
+	}
+	if code == "busy" {
+		return exitBusy
+	}
+	return exitFailed
+}
+
+// errReported marks a failure that has already been printed.
+var errReported = errors.New("failure already printed")
+
+func execute(parsed command, stdout, stderr io.Writer) error {
+	switch parsed.verb {
+	case "help":
+		fmt.Fprintln(stdout, usage)
+		return nil
+	case "list":
+		reserved, err := session.List()
+		if err != nil {
+			return err
+		}
+		if parsed.json {
+			if reserved == nil {
+				reserved = []session.Status{}
+			}
+			return writeJSON(stdout, reserved)
+		}
+		if len(reserved) == 0 {
+			fmt.Fprintln(stdout, "No devices are reserved.")
+		}
+		for _, status := range reserved {
+			fmt.Fprintln(stdout, status.Describe(time.Now()))
+		}
+		return nil
+	case "use":
+		id, device, err := session.Use(parsed.target, parsed.owner)
+		if err != nil {
+			return err
+		}
+		if parsed.json {
+			return writeJSON(stdout, map[string]string{"id": id, "device": device})
+		}
+		fmt.Fprintln(stdout, id)
+		return nil
+	case "done":
+		device, err := session.Done(parsed.id)
+		if err != nil {
+			return err
+		}
+		if parsed.json {
+			return writeJSON(stdout, map[string]string{"released": device})
+		}
+		fmt.Fprintln(stdout, "Released", device)
+		return nil
+	}
+	request := parsed.request
+	if request.Op == "shot" {
+		path, err := shotPath(request.Path, time.Now())
+		if err != nil {
+			return err
+		}
+		request.Path = path
+	}
+	response, err := session.Call(parsed.id, request)
+	if err != nil {
+		return err
+	}
+	if parsed.json {
+		if err := writeJSON(stdout, response); err != nil {
+			return err
+		}
+	} else {
+		printResponse(response, stdout, stderr)
+	}
+	if response.Failure != nil {
+		return errReported
+	}
+	return nil
+}
+
+// shotPath makes the path absolute here, because the runner has its own working directory.
+func shotPath(path string, now time.Time) (string, error) {
+	if path == "" {
+		return filepath.Join(os.TempDir(), "device-shot-"+now.Format("20060102-150405.000")+".png"), nil
+	}
+	return filepath.Abs(path)
+}
+
+func printResponse(response protocol.Response, stdout, stderr io.Writer) {
+	if response.Failure != nil {
+		fmt.Fprintln(stderr, response.Failure.Message)
+		if len(response.Elements) == 0 {
+			return
+		}
+	}
+	if response.Path != "" {
+		fmt.Fprintln(stdout, response.Path)
+		return
+	}
+	if len(response.Elements) == 0 {
+		fmt.Fprintln(stdout, "(nothing readable on screen)")
+	}
+	for _, element := range response.Elements {
+		fmt.Fprintln(stdout, elementLine(element))
+	}
+}
+
+func elementLine(element protocol.Element) string {
+	line := element.Ref + "  " + element.Role
+	switch {
+	case element.Label != "":
+		line += fmt.Sprintf("  %q", element.Label)
+	case element.ID != "":
+		line += "  #" + element.ID
+	}
+	if element.Value != "" {
+		line += fmt.Sprintf("  = %q", element.Value)
+	}
+	return line
+}
+
+func writeJSON(out io.Writer, value any) error {
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
+}

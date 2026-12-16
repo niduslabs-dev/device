@@ -7,12 +7,14 @@ private struct Command: Decodable {
     let x: Int?
     let y: Int?
     let text: String?
+    let direction: String?
 }
 
 private struct Element: Encodable {
     let label: String
     let id: String
     let role: String
+    let value: String?
     let x: Int
     let y: Int
     let width: Int
@@ -45,6 +47,11 @@ private struct Element: Encodable {
         case .other: "other"
         default: "xctest-\(snapshot.elementType.rawValue)"
         }
+        value = switch snapshot.elementType {
+        case .textField, .secureTextField, .textView, .searchField, .switch:
+            (snapshot.value as? String).flatMap { $0.isEmpty || $0 == snapshot.placeholderValue ? nil : $0 }
+        default: nil
+        }
         x = Int(frame.minX)
         y = Int(frame.minY)
         width = Int(frame.width)
@@ -56,6 +63,9 @@ private struct Reply: Encodable {
     var elements: [Element] = []
     var frame_unit = "point"
     var error: String?
+    var not_sent = false
+
+    static func notSent(_ error: String) -> Reply { Reply(error: error, not_sent: true) }
 }
 
 private struct Lease {
@@ -125,7 +135,7 @@ private final class Session {
         try lease.check()
         if command.op == "open" {
             guard let bundle = command.app, !bundle.isEmpty else {
-                return Reply(error: "open requires an app bundle identifier")
+                return .notSent("open requires an app bundle identifier")
             }
             let target = XCUIApplication(bundleIdentifier: bundle)
             try lease.check()
@@ -133,9 +143,9 @@ private final class Session {
             app = target
             return Reply()
         }
-        guard let app else { return Reply(error: "open an app first") }
+        guard let app else { return .notSent("open an app first") }
         guard app.state == .runningForeground else {
-            return Reply(error: "the selected app is outside the foreground")
+            return .notSent("the app opened in this session is not in the foreground")
         }
 
         switch command.op {
@@ -146,7 +156,7 @@ private final class Session {
             return Reply(elements: elements)
         case "tap", "fill":
             guard let x = command.x, let y = command.y else {
-                return Reply(error: "\(command.op) requires x and y")
+                return .notSent("\(command.op) requires x and y")
             }
             let point = CGPoint(x: x, y: y)
             if command.op == "fill" {
@@ -154,7 +164,7 @@ private final class Session {
             }
             let frame = app.frame
             guard frame.contains(point) else {
-                return Reply(error: "coordinates are outside the selected app")
+                return .notSent("the element is outside the app")
             }
             let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             try lease.check()
@@ -165,10 +175,17 @@ private final class Session {
                 NSPredicate(format: "identifier == %@ OR label == %@", "BackButton", "Back")
             ).allElementsBoundByIndex.filter(\.isHittable)
             guard candidates.count == 1, let button = candidates.first else {
-                return Reply(error: "no unique accessible Back button found; tap a snapshot reference")
+                return .notSent("there is no single Back button on this screen. Tap a ref instead.")
             }
             try lease.check()
             button.tap()
+            return Reply()
+        case "scroll":
+            let down = command.direction == "down"
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.7 : 0.3))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.3 : 0.7))
+            try lease.check()
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.2)
             return Reply()
         default:
             return Reply(error: "unsupported iOS operation: \(command.op)")
@@ -180,7 +197,7 @@ private final class Session {
         let fields = editableTypes.flatMap { app.descendants(matching: $0).allElementsBoundByIndex }
         let hits = fields.filter { $0.frame.contains(point) && $0.isHittable && $0.isEnabled }
         guard hits.count == 1, let field = hits.first else {
-            return Reply(error: "fill requires one accessible editable element at the coordinates")
+            return .notSent("that ref is not one editable field")
         }
         try lease.check()
         field.tap()

@@ -35,7 +35,7 @@ func TestAndroidScreenshotPublishesOnlyPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := androidBackend{serial: "emulator-5554"}
-	request := protocol.Request{Op: "screenshot", Path: path}
+	request := protocol.Command{Op: "screenshot", Path: path}
 	if _, err := backend.Call(context.Background(), request); err == nil {
 		t.Fatal("invalid screenshot was accepted")
 	}

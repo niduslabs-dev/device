@@ -210,7 +210,7 @@ func iosEnvironment(extra ...string) []string {
 	return append(environment, extra...)
 }
 
-func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protocol.Result, error) {
+func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protocol.Result, error) {
 	if request.Op == "screenshot" {
 		output, err := b.simctl(ctx, "io", b.device, "screenshot", request.Path).CombinedOutput()
 		if err != nil {
@@ -219,18 +219,18 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protoc
 		return protocol.Result{Path: request.Path}, nil
 	}
 	if b.aborted {
-		return protocol.Result{}, errors.New("the iOS XCTest session timed out and must be restarted")
+		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
 	if request.Op == "open" {
 		if request.App == "" || strings.HasPrefix(request.App, "-") {
-			return protocol.Result{}, errors.New("open requires an app bundle identifier")
+			return protocol.Result{}, fmt.Errorf("%w: open takes a bundle id, such as com.apple.Preferences", protocol.ErrNotSent)
 		}
 		err := b.simctl(ctx, "get_app_container", b.device, request.App, "app").Run()
 		if err != nil {
 			if ctx.Err() != nil {
 				return protocol.Result{}, ctx.Err()
 			}
-			return protocol.Result{}, fmt.Errorf("app %q is unavailable on simulator %s", request.App, b.device)
+			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on simulator %s", protocol.ErrNotSent, request.App, b.device)
 		}
 	}
 	if _, err := b.waitForFile(ctx, filepath.Join(b.dir, "ready")); err != nil {
@@ -239,11 +239,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protoc
 	if err := ctx.Err(); err != nil {
 		return protocol.Result{}, err
 	}
-	payload, err := json.Marshal(struct {
-		protocol.Request
-		X int `json:"x"`
-		Y int `json:"y"`
-	}{request, request.X, request.Y})
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return protocol.Result{}, err
 	}
@@ -270,12 +266,16 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protoc
 	os.Remove(response)
 	var reply struct {
 		protocol.Result
-		Error string `json:"error"`
+		Error   string `json:"error"`
+		NotSent bool   `json:"not_sent"`
 	}
 	if err := json.Unmarshal(data, &reply); err != nil {
 		return protocol.Result{}, fmt.Errorf("decode iOS XCTest response: %w", err)
 	}
 	if reply.Error != "" {
+		if reply.NotSent {
+			return protocol.Result{}, fmt.Errorf("%w: %s", protocol.ErrNotSent, reply.Error)
+		}
 		return protocol.Result{}, errors.New(reply.Error)
 	}
 	return reply.Result, nil

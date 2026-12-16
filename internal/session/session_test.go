@@ -19,11 +19,11 @@ import (
 )
 
 type fakeBackend struct {
-	call  func(context.Context, protocol.Request) (protocol.Result, error)
+	call  func(context.Context, protocol.Command) (protocol.Result, error)
 	close func() error
 }
 
-func (b fakeBackend) Call(ctx context.Context, request protocol.Request) (protocol.Result, error) {
+func (b fakeBackend) Call(ctx context.Context, request protocol.Command) (protocol.Result, error) {
 	return b.call(ctx, request)
 }
 
@@ -39,9 +39,9 @@ func TestStatusWhileTapWaits(t *testing.T) {
 	verifyRelease := make(chan struct{})
 	tapped := false
 	r := &runner{
-		view:  statusView{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true},
+		view:  Status{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true},
 		token: "test",
-		executor: protocol.Executor{Backend: fakeBackend{call: func(ctx context.Context, request protocol.Request) (protocol.Result, error) {
+		executor: protocol.Executor{Backend: fakeBackend{call: func(ctx context.Context, request protocol.Command) (protocol.Result, error) {
 			if request.Op == "tap" {
 				tapped = true
 				return protocol.Result{}, nil
@@ -59,9 +59,9 @@ func TestStatusWhileTapWaits(t *testing.T) {
 		}}},
 	}
 	defer close(verifyRelease)
-	opening, failed := r.executor.Execute(context.Background(), protocol.Request{Op: "snapshot"})
-	if failed != nil {
-		t.Fatal(failed)
+	opening := r.executor.Execute(context.Background(), protocol.Request{Op: "see"})
+	if opening.Failure != nil {
+		t.Fatal(opening.Failure)
 	}
 	ref := opening.Elements[0].Ref
 	tap := httptest.NewRequest("POST", "/call", strings.NewReader(`{"op":"tap","ref":"`+ref+`","expect":"Details"}`))
@@ -105,7 +105,7 @@ func TestStatusAfterRunnerIsKilled(t *testing.T) {
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeOwner(ownerPath(lockpath), statusView{Device: device, Owner: "test", Op: "ready", Reserved: true}); err != nil {
+		if err := writeOwner(ownerPath(lockpath), Status{Device: device, Owner: "test", Op: "ready", Reserved: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(directory, "pid.tmp"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
@@ -165,7 +165,7 @@ func TestStatusAfterRunnerIsKilled(t *testing.T) {
 	}
 	owner.Wait()
 
-	held := statusView{Device: device, Owner: "test", Op: "unavailable", Reserved: true}
+	held := Status{Device: device, Owner: "test", Op: "unavailable", Reserved: true}
 	if status, err := statusWithoutSocket(device, lockpath); err != nil || status != held {
 		t.Fatalf("with a child holding the lock: %+v, %v", status, err)
 	}
@@ -173,7 +173,7 @@ func TestStatusAfterRunnerIsKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	alive = false
-	free := statusView{Device: device, Op: "unreserved"}
+	free := Status{Device: device, Op: "unreserved"}
 	for {
 		status, err := statusWithoutSocket(device, lockpath)
 		if err == nil && status == free {
@@ -232,9 +232,9 @@ func TestReleaseDrainsActiveCall(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	finish := make(chan struct{})
-	view := statusView{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true}
+	view := Status{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true}
 	r := &runner{view: view, token: "test", release: make(chan struct{}),
-		executor: protocol.Executor{Backend: fakeBackend{call: func(ctx context.Context, _ protocol.Request) (protocol.Result, error) {
+		executor: protocol.Executor{Backend: fakeBackend{call: func(ctx context.Context, _ protocol.Command) (protocol.Result, error) {
 			close(started)
 			select {
 			case <-finish:
@@ -277,7 +277,7 @@ func TestReleaseDrainsActiveCall(t *testing.T) {
 	}
 	callDone := make(chan error, 1)
 	go func() {
-		code, err := post("/call", "test", `{"op":"snapshot"}`)
+		code, err := post("/call", "test", `{"op":"see"}`)
 		if err == nil && code != http.StatusOK {
 			err = fmt.Errorf("call returned %d", code)
 		}
@@ -311,7 +311,7 @@ func TestReleaseDrainsActiveCall(t *testing.T) {
 		t.Fatal("call did not complete")
 	}
 
-	request := httptest.NewRequest("POST", "/call", strings.NewReader(`{"op":"snapshot"}`))
+	request := httptest.NewRequest("POST", "/call", strings.NewReader(`{"op":"see"}`))
 	request.Header.Set("Authorization", "Bearer test")
 	response := httptest.NewRecorder()
 	r.call(response, request)
@@ -334,7 +334,7 @@ func TestReleaseDrainsActiveCall(t *testing.T) {
 
 func TestFailedBackendCloseKeepsReservation(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "device.lock.owner")
-	if err := writeOwner(record, statusView{Owner: "test", Reserved: true}); err != nil {
+	if err := writeOwner(record, Status{Owner: "test", Reserved: true}); err != nil {
 		t.Fatal(err)
 	}
 	closeErr := errors.New("cleanup failed")

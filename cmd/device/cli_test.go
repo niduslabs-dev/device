@@ -1,0 +1,58 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"niduslabs.dev/device/internal/protocol"
+)
+
+func TestParse(t *testing.T) {
+	for _, test := range []struct {
+		args    string
+		verb    string
+		request protocol.Request
+	}{
+		{args: "", verb: "list"},
+		{args: "--json", verb: "list"},
+		{args: "use ios --as QA", verb: "use"},
+		{args: "use --as=QA android", verb: "use"},
+		{args: "abcd2345 open com.android.settings", verb: "open", request: protocol.Request{Op: "open", App: "com.android.settings"}},
+		{args: "abcd2345 tap e3 --expect Account", verb: "tap", request: protocol.Request{Op: "tap", Ref: "e3", Expect: "Account"}},
+		{args: "abcd2345 type e3 -5", verb: "type", request: protocol.Request{Op: "type", Ref: "e3", Text: "-5"}},
+		{args: "abcd2345 type e3 -- --json", verb: "type", request: protocol.Request{Op: "type", Ref: "e3", Text: "--json"}},
+		{args: "abcd2345 scroll down --json", verb: "scroll", request: protocol.Request{Op: "scroll", Direction: "down"}},
+		{args: "abcd2345 shot", verb: "shot", request: protocol.Request{Op: "shot"}},
+		{args: "abcd2345 done", verb: "done", request: protocol.Request{Op: "done"}},
+	} {
+		parsed, err := parse(strings.Fields(test.args))
+		if err != nil || parsed.verb != test.verb || parsed.request != test.request {
+			t.Errorf("%q: %+v, %v", test.args, parsed, err)
+		}
+	}
+	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 serve", "abcd2345 tap e1 --expect", "abcd2345 type e1 --hunter2"} {
+		_, err := parse(strings.Fields(args))
+		if err == nil {
+			t.Errorf("%q was accepted", args)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q: the error repeats typed text", args)
+		}
+	}
+}
+
+func TestPrintResponse(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	printResponse(protocol.Response{
+		Result: protocol.Result{Elements: []protocol.Element{
+			{Ref: "e3", Role: "button", Label: "Account"},
+			{Ref: "e4", Role: "search-field", Label: "Search", Value: "wifi"},
+			{Ref: "e5", Role: "switch", ID: "wifi_toggle"},
+		}},
+		Failure: &protocol.Failure{Code: "expect_not_seen", Message: "not seen"},
+	}, &stdout, &stderr)
+	want := "e3  button  \"Account\"\ne4  search-field  \"Search\"  = \"wifi\"\ne5  switch  #wifi_toggle\n"
+	if stdout.String() != want || stderr.String() != "not seen\n" {
+		t.Fatalf("got\n%s\nand %q", stdout.String(), stderr.String())
+	}
+}

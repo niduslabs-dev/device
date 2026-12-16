@@ -2,69 +2,119 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"niduslabs.dev/device/internal/android"
 	"niduslabs.dev/device/internal/ios"
 	"niduslabs.dev/device/internal/protocol"
 )
 
-// Serve reserves a device and answers calls for it until it is released or signalled.
-func Serve(rawDevice, owner, token string) (err error) {
-	device, err := normalizeDevice(rawDevice)
+const (
+	// RunnerArgument is the hidden first argument that makes the binary a session's runner.
+	RunnerArgument = "__run"
+	reportFD       = 3
+	defaultIdle    = 10 * time.Minute
+)
+
+// launch is what `use` hands its runner over stdin. The token travels only here.
+type launch struct {
+	Device string `json:"device"`
+	Owner  string `json:"owner"`
+	ID     string `json:"id"`
+	Token  string `json:"token"`
+}
+
+// readiness is the runner's one message back to `use`. An empty error means ready.
+type readiness struct {
+	Code  string `json:"code,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func idleTimeout() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("NIDUS_DEVICE_TEST_IDLE")); err == nil && d > 0 {
+		return d
+	}
+	return defaultIdle
+}
+
+func newBackend(device string, lock *os.File) (protocol.Backend, error) {
+	platform, id, _ := strings.Cut(device, ":")
+	if platform == "ios" {
+		return ios.New(id, lock)
+	}
+	return android.New(id, lock)
+}
+
+// RunDetached is the body of a session's runner process. It reports readiness on reportFD,
+// then answers calls until the session is done, expires or is signalled.
+func RunDetached() error {
+	return runDetached(newBackend)
+}
+
+func runDetached(open func(string, *os.File) (protocol.Backend, error)) error {
+	// Without this, every process the runner starts would inherit the pipe, adb's server included.
+	syscall.CloseOnExec(reportFD)
+	pipe := os.NewFile(reportFD, "readiness")
+	var reported bool
+	report := func(message readiness) error {
+		if reported {
+			return nil
+		}
+		reported = true
+		return errors.Join(json.NewEncoder(pipe).Encode(message), pipe.Close())
+	}
+	var config launch
+	if err := json.NewDecoder(os.Stdin).Decode(&config); err != nil {
+		return errors.New("read session configuration")
+	}
+	err := serve(config, open, report)
+	if err != nil {
+		var coded *Error
+		message := readiness{Code: "use_failed", Error: err.Error()}
+		if errors.As(err, &coded) {
+			message = readiness{Code: coded.Code, Error: coded.Message}
+		}
+		report(message)
+	}
+	return err
+}
+
+func serve(config launch, open func(string, *os.File) (protocol.Backend, error), report func(readiness) error) (err error) {
+	device, err := normalizeDevice(config.Device)
 	if err != nil {
 		return err
 	}
-	if token == "" || strings.TrimSpace(owner) == "" {
-		return errors.New("--owner and NIDUS_DEVICE_TOKEN required")
+	if config.Token == "" || strings.TrimSpace(config.Owner) == "" || !IsID(config.ID) {
+		return errors.New("incomplete session configuration")
 	}
-
 	sock, lockpath, err := paths(device)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(sock), 0700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(lockpath, os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := acquire(device, sock, lockpath)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := flock(lock); err != nil {
-		return err
-	}
+
 	ownerRecord := ownerPath(lockpath)
-	view := statusView{Device: device, Owner: owner, Op: "starting", Reserved: true}
-	previousOwner, err := os.ReadFile(ownerRecord)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	view := Status{Device: device, Owner: config.Owner, Op: opStarting, Reserved: true, Since: time.Now().Round(0)}
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var b protocol.Backend
-	platform, id, _ := strings.Cut(device, ":")
-	if platform == "ios" {
-		b, err = ios.New(id, lock)
-	} else {
-		b, err = android.New(id, lock)
-	}
+	b, err := open(device, lock)
 	if err != nil {
-		if previousOwner != nil {
-			return errors.Join(err, writeOwnerRecord(ownerRecord, previousOwner))
-		}
-		view.Op = "unavailable"
-		return errors.Join(err, writeOwner(ownerRecord, view))
+		os.Remove(ownerRecord)
+		return err
 	}
 	defer func() { err = errors.Join(err, closeReservation(b, ownerRecord)) }()
 	if ctx.Err() != nil {
@@ -82,10 +132,50 @@ func Serve(rawDevice, owner, token string) (err error) {
 	if err := os.Chmod(sock, 0600); err != nil {
 		return err
 	}
-	view.Op = "ready"
+	view.Op, view.Since = opReady, time.Now().Round(0)
+	view.Acted = view.Since
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
-	r := &runner{executor: protocol.Executor{Backend: b}, token: token, view: view, release: make(chan struct{})}
+	if err := writeRecord(config.ID, record{Device: device, Token: config.Token}); err != nil {
+		return err
+	}
+	mark := func(how string) { writeRecord(config.ID, record{Device: device, Ended: how}) }
+	if err := report(readiness{}); err != nil {
+		// Nobody is waiting for the id, so nobody could use or end this session.
+		mark(endedStopped)
+		return nil
+	}
+	r := &runner{
+		executor: protocol.Executor{Backend: b}, token: config.Token, view: view,
+		idle: idleTimeout(), release: make(chan struct{}), ended: mark,
+	}
 	return r.serve(ctx, ln, ownerRecord)
+}
+
+// acquire takes the device lock. A lock left behind by a killed runner frees itself once the
+// runner's children have stopped, so that case is waited out; a live owner is reported at once.
+func acquire(device, sock, lockpath string) (*os.File, error) {
+	lock, err := os.OpenFile(lockpath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(orphanWait)
+	for {
+		err := flock(lock)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, ErrBusy) {
+			lock.Close()
+			return nil, err
+		}
+		view, statusErr := statusOf(device, sock, lockpath)
+		orphaned := statusErr == nil && (view.Op == opUnavailable || view.Op == opReleasing || view.Op == opUnreserved)
+		if !orphaned || time.Now().After(deadline) {
+			lock.Close()
+			return nil, &Error{Code: "busy", Message: view.Describe(time.Now())}
+		}
+		time.Sleep(orphanPoll)
+	}
 }
