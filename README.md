@@ -54,6 +54,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> scroll up|down`
 - `device <id> swipe left|right [<ref>]` swipes across the ref, or across the middle of the screen.
 - `device <id> back`
+- `device <id> hide-keyboard` closes the software keyboard and prints the screen. It doesn't press Return or go back. With no keyboard up it says so and sends nothing. On iOS the keyboard stays away until the field loses focus or the next `type`; on Android it is a Back that the keyboard takes for itself.
 - `device <id> relaunch [app]` stops and starts the app opened in this session, or the one named, and prints the screen.
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
 - `device <id> see` reads the screen again and prints all of it.

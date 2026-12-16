@@ -72,7 +72,10 @@ type Request struct {
 	Port   int    `json:"port,omitempty"`
 }
 
-// Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back,
+// noKeyboard is what a backend says, as ErrNotSent, when hide-keyboard finds no keyboard up.
+const noKeyboard = "no keyboard is up"
+
+// Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back, hide-keyboard,
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe with no points goes across the middle of the screen.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
@@ -216,7 +219,7 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("record start requires a path")
 		}
-	case "see", "back", "relaunch", "record-stop", "perf":
+	case "see", "back", "hide-keyboard", "relaunch", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
@@ -443,6 +446,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	case errors.Is(err, ErrBackendStopped):
 		e.forget()
 		return failure("backend_stopped", "%v", err)
+	case errors.Is(err, ErrNotSent) && request.Op == "hide-keyboard" && strings.HasSuffix(err.Error(), noKeyboard):
+		return Response{Result: Result{Text: "No keyboard is up, so nothing was sent."}}
 	case errors.Is(err, ErrNotSent):
 		return failure("not_sent", "%v", err)
 	default:

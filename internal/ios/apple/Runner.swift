@@ -180,6 +180,45 @@ private final class Connection {
     }
 }
 
+/// Tells the simulator that a hardware keyboard is attached, which is what moves the software
+/// keyboard off the screen. It comes back when this is undone while a field still has focus.
+private final class SoftwareKeyboard {
+    private typealias SetAttached = @convention(c) (Bool, UInt8) -> Void
+    private let setAttached: SetAttached? = {
+        let library = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_NOW)
+        return dlsym(library, "GSEventSetHardwareKeyboardAttached").map { unsafeBitCast($0, to: SetAttached.self) }
+    }()
+    private let wait: TimeInterval = 2
+    private(set) var hidden = false
+
+    func isUp(in app: XCUIApplication) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        return keyboard.exists && keyboard.frame.intersects(app.frame)
+    }
+
+    func hide(in app: XCUIApplication) -> Reply {
+        guard isUp(in: app) else { return .notSent("no keyboard is up") }
+        guard let setAttached else { return .notSent("this Xcode has no way to hide the keyboard") }
+        setAttached(true, 0)
+        hidden = true
+        let deadline = Date().addingTimeInterval(wait)
+        while isUp(in: app) {
+            if Date() > deadline {
+                show()
+                return .notSent("the keyboard did not go away")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return Reply()
+    }
+
+    func show() {
+        guard hidden else { return }
+        setAttached?(false, 0)
+        hidden = false
+    }
+}
+
 private struct Lease {
     let root: URL
     let connection: Connection
@@ -212,6 +251,7 @@ nonisolated final class NidusDeviceRunner: XCTestCase {
         let connection = try XCTUnwrap(Connection(path: socket))
         let lease = Lease(root: root, connection: connection)
         let session = Session(lease: lease)
+        defer { session.keyboard.show() }
         while lease.isActive {
             guard let line = connection.readLine(timeout: leaseCheckInterval) else {
                 await Task.yield()
@@ -238,6 +278,7 @@ private final class Session {
     /// An idle check that takes longer than this waited for something.
     private let idleThreshold: TimeInterval = 0.05
     private var app: XCUIApplication?
+    let keyboard = SoftwareKeyboard()
     /// System alerts, such as permission prompts, belong to SpringBoard and are not in the app's tree.
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// Whether the last snapshot was of a system dialog, which is what a tap's point refers to.
@@ -255,6 +296,7 @@ private final class Session {
             }
             let target = XCUIApplication(bundleIdentifier: bundle)
             try lease.check()
+            keyboard.show()
             target.activate()
             app = target
             return Reply()
@@ -285,6 +327,8 @@ private final class Session {
 
         switch command.op {
         case "snapshot":
+            // With no field focused there is no keyboard to keep hidden.
+            if keyboard.hidden, app.keyboards.count == 0 { keyboard.show() }
             var elements = try read(app)
             if command.idle == true {
                 // XCTest's wait after an event can end before the animation it causes has begun.
@@ -302,6 +346,7 @@ private final class Session {
             }
             let point = CGPoint(x: x, y: y)
             if command.op == "fill" {
+                keyboard.show()
                 return try fill(command.text ?? "", at: point, in: app)
             }
             let target = dialog == nil ? app : springboard
@@ -318,6 +363,9 @@ private final class Session {
                 place.tap()
             }
             return Reply()
+        case "hide-keyboard":
+            try lease.check()
+            return keyboard.hide(in: app)
         case "swipe":
             let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let frame = app.frame

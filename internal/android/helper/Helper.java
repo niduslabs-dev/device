@@ -48,6 +48,7 @@ import java.util.concurrent.TimeoutException;
  *   <li>text X Y TEXT: replaces the text of the field at that point. TEXT is base64 of UTF-8, or -
  *       for none
  *   <li>back
+ *   <li>hide-keyboard: Back, only while a keyboard is up
  *   <li>swipe X1 Y1 X2 Y2 MS
  * </ul>
  *
@@ -209,6 +210,9 @@ public final class Helper {
             case "back":
                 back();
                 return "";
+            case "hide-keyboard":
+                hideKeyboard();
+                return "";
             case "swipe":
                 swipe(
                         Integer.parseInt(fields[2]),
@@ -327,6 +331,24 @@ public final class Helper {
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
         return node.isEditable() && bounds.contains(x, y) ? node : null;
+    }
+
+    /** A keyboard that is up takes Back for itself, so the app sees nothing. */
+    private void hideKeyboard() throws Exception {
+        boolean up = false;
+        try {
+            idle();
+            root();
+            for (AccessibilityWindowInfo window : automation.getWindows()) {
+                up |= window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+            }
+        } catch (Exception error) {
+            throw new Unsent(String.valueOf(error));
+        }
+        if (!up) {
+            throw new Unsent("no keyboard is up");
+        }
+        back();
     }
 
     private void back() throws Exception {
