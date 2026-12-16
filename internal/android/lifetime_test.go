@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -14,14 +13,6 @@ import (
 )
 
 var errBusy = errors.New("device busy")
-
-func flock(file *os.File) error {
-	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return errBusy
-	}
-	return err
-}
 
 func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 	const processFixture = "NIDUS_DEVICE_ADB_PROCESS_FIXTURE"

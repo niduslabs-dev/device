@@ -82,3 +82,19 @@ func TestParseWait(t *testing.T) {
 		}
 	}
 }
+
+func TestIOSNeedsAMac(t *testing.T) {
+	for _, target := range []string{"ios", "IOS:ABC"} {
+		if err := checkHost("linux", target); err == nil || strings.Contains(err.Error(), "\n") {
+			t.Fatalf("%s on linux: %v", target, err)
+		}
+		if err := checkHost("darwin", target); err != nil {
+			t.Fatalf("%s on darwin: %v", target, err)
+		}
+	}
+	for _, target := range []string{"android", "android:emulator-5554"} {
+		if err := checkHost("linux", target); err != nil {
+			t.Fatalf("%s on linux: %v", target, err)
+		}
+	}
+}

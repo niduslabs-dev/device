@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -332,6 +333,9 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		}
 		return nil
 	case "use":
+		if err := checkHost(runtime.GOOS, parsed.target); err != nil {
+			return err
+		}
 		id, device, err := session.Use(parsed.target, parsed.owner)
 		if err != nil {
 			return err
@@ -382,6 +386,15 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	}
 	if response.Failure != nil {
 		return errReported
+	}
+	return nil
+}
+
+// checkHost refuses a target that this operating system can't drive.
+func checkHost(goos, target string) error {
+	platform, _, _ := strings.Cut(target, ":")
+	if goos != "darwin" && strings.EqualFold(platform, "ios") {
+		return &session.Error{Code: "unsupported", Message: "iOS simulators need a Mac. On Linux, use an Android emulator: device use android --as <name>"}
 	}
 	return nil
 }
