@@ -230,7 +230,8 @@ func TestStatusNeverFailsAReservation(t *testing.T) {
 }
 
 func TestReleaseDrainsActiveCall(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// The server's shutdown waits up to 5 s for a connection the client dialed and never used.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	started := make(chan struct{})
 	finish := make(chan struct{})
