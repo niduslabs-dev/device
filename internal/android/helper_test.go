@@ -3,6 +3,7 @@ package android
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -196,5 +197,30 @@ func TestReadHelperResponseRejectsBadFrames(t *testing.T) {
 		if _, err := readHelperResponse(bufio.NewReader(strings.NewReader(input))); err == nil {
 			t.Fatalf("accepted %q", input)
 		}
+	}
+}
+
+func TestAndroidTextGoesOverStdin(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "requests")
+	t.Setenv("NIDUS_TEST_REQUESTS", log)
+	fakeADB(t, `echo "ready 1"
+while read line; do
+printf '%s\n' "$line" >>"$NIDUS_TEST_REQUESTS"
+id=${line%% *}
+printf 'ok %s 0\n' "$id"
+done`)
+	a := openFakeAndroid(t)
+	for _, text := range []string{"दाल ₹90", ""} {
+		if _, err := a.Call(context.Background(), protocol.Command{Op: "fill", X: 4, Y: 5, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requests, err := os.ReadFile(log)
+	want := "1 text 4 5 " + base64.StdEncoding.EncodeToString([]byte("दाल ₹90")) + "\n2 text 4 5 -\n"
+	if err != nil || string(requests) != want {
+		t.Fatalf("requests were %q, %v", requests, err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

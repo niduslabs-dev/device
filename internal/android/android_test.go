@@ -88,3 +88,16 @@ func TestAndroidTreeFollowsDrawingOrder(t *testing.T) {
 		t.Fatalf("got  %+v\nwant %+v", elements, want)
 	}
 }
+
+func TestAndroidFieldIsNamedByPlaceholder(t *testing.T) {
+	for _, test := range []struct{ attrs, label, value string }{
+		{`text="Search" hint="Search" showing-hint="true"`, "Search", ""},
+		{`text="दाल ₹90" hint="Search"`, "Search", "दाल ₹90"},
+		{`text="12" content-desc="Amount"`, "Amount", "12"},
+	} {
+		elements, err := parseAndroidXML([]byte(`<node class="android.widget.EditText" editable="true" ` + test.attrs + ` bounds="[0,0][10,10]"></node>`))
+		if err != nil || len(elements) != 1 || elements[0].Label != test.label || elements[0].Value != test.value {
+			t.Fatalf("%s: %+v, %v", test.attrs, elements, err)
+		}
+	}
+}

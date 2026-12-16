@@ -6,10 +6,12 @@ import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.graphics.RegionIterator;
+import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.InputEvent;
@@ -42,6 +44,8 @@ import java.util.concurrent.TimeoutException;
  *   <li>peek: the screen as it is now
  *   <li>wait MS: returns at the first accessibility event since the last read began, or after MS
  *   <li>tap X Y: answers "inert" if nothing at that point takes input
+ *   <li>text X Y TEXT: replaces the text of the field at that point. TEXT is base64 of UTF-8, or -
+ *       for none
  *   <li>back
  *   <li>swipe X1 Y1 X2 Y2 MS
  * </ul>
@@ -190,6 +194,9 @@ public final class Helper {
                 return "";
             case "tap":
                 return tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]));
+            case "text":
+                setText(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), fields[4]);
+                return "";
             case "back":
                 back();
                 return "";
@@ -241,6 +248,47 @@ public final class Helper {
             throw new IllegalStateException("the end of the touch was not accepted");
         }
         return inert ? "inert" : "";
+    }
+
+    private void setText(int x, int y, String encoded) throws Exception {
+        AccessibilityNodeInfo field;
+        Bundle arguments = new Bundle();
+        try {
+            String text = "";
+            if (!encoded.equals("-")) {
+                text = new String(Base64.decode(encoded, Base64.DEFAULT), StandardCharsets.UTF_8);
+            }
+            arguments.putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            idle();
+            field = editableAt(root(), x, y, 0);
+        } catch (Exception error) {
+            throw new Unsent("the field could not be read");
+        }
+        if (field == null || !field.isEnabled()) {
+            throw new Unsent("that ref is not one editable field");
+        }
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+            throw new IllegalStateException("the field did not confirm the new text");
+        }
+    }
+
+    /** The deepest editable node at the point. */
+    private static AccessibilityNodeInfo editableAt(
+            AccessibilityNodeInfo node, int x, int y, int depth) {
+        int count = depth < MAX_DEPTH ? node.getChildCount() : 0;
+        for (int i = count - 1; i >= 0; i--) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null && child.isVisibleToUser()) {
+                AccessibilityNodeInfo found = editableAt(child, x, y, depth + 1);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        return node.isEditable() && bounds.contains(x, y) ? node : null;
     }
 
     private void back() throws Exception {
@@ -396,6 +444,13 @@ public final class Helper {
         attribute(xml, "resource-id", node.getViewIdResourceName());
         attribute(xml, "class", node.getClassName());
         attribute(xml, "content-desc", node.getContentDescription());
+        if (node.isEditable()) {
+            xml.append(" editable=\"true\"");
+            attribute(xml, "hint", node.getHintText());
+            if (node.isShowingHintText()) {
+                xml.append(" showing-hint=\"true\"");
+            }
+        }
         if (takesTouch(node)) {
             xml.append(" takes=\"true\"");
         }

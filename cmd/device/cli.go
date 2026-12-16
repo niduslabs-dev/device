@@ -19,7 +19,7 @@ const usage = `device                           who has what
 device use ios|android --as <name>   reserve a device, prints a short id
 device <id> open <app>           bundle id or package name
 device <id> tap <ref> [--expect <label>]
-device <id> type <ref> <text>    replace a field's text (iOS)
+device <id> type <ref> <text>    replace a field's text
 device <id> scroll up|down
 device <id> back
 device <id> see                  read the screen again

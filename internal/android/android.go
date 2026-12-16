@@ -3,6 +3,7 @@ package android
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -108,7 +109,16 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		answer, err := a.helper.input(ctx, fmt.Sprintf("tap %d %d", r.X, r.Y))
 		return protocol.Result{Inert: string(answer) == "inert"}, err
 	case "fill":
-		return protocol.Result{}, protocol.ErrUnsupported
+		if r.X < 0 || r.Y < 0 {
+			return protocol.Result{}, fmt.Errorf("%w: field coordinates must be non-negative", protocol.ErrNotSent)
+		}
+		// The text goes over the helper's stdin, never in a command line.
+		text := "-"
+		if r.Text != "" {
+			text = base64.StdEncoding.EncodeToString([]byte(r.Text))
+		}
+		_, err := a.helper.input(ctx, fmt.Sprintf("text %d %d %s", r.X, r.Y, text))
+		return protocol.Result{}, err
 	case "scroll":
 		err := a.scroll(ctx, r.Direction)
 		return protocol.Result{Inert: err == nil}, err
@@ -264,8 +274,17 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 		}
 		edges[index] = value
 	}
-	label := attrs["content-desc"]
-	if label == "" {
+	label, value := attrs["content-desc"], ""
+	switch {
+	case attrs["editable"] == "true":
+		// A field is named like on iOS: by its description or placeholder, with its text as the value.
+		if label == "" {
+			label = attrs["hint"]
+		}
+		if attrs["showing-hint"] != "true" {
+			value = attrs["text"]
+		}
+	case label == "":
 		label = attrs["text"]
 	}
 	role := attrs["class"]
@@ -273,7 +292,7 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 		return protocol.Element{}, false
 	}
 	return protocol.Element{
-		Label: label, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
+		Label: label, Value: value, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
 		X: edges[0], Y: edges[1], Width: edges[2] - edges[0], Height: edges[3] - edges[1],
 	}, true
 }
