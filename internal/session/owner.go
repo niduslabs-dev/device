@@ -52,9 +52,14 @@ func closeReservation(b protocol.Backend, ownerRecord string) error {
 	return nil
 }
 
-// statusWithoutSocket describes a device whose runner is not answering.
+// statusWithoutSocket describes a device whose runner is not answering. The owner record counts
+// only while the lock is held, because a killed runner leaves its record behind.
 func statusWithoutSocket(device, lockpath string) (statusView, error) {
-	view := statusView{Device: device, Op: "unreserved"}
+	held, err := lockHeld(lockpath)
+	if err != nil || !held {
+		return statusView{Device: device, Op: "unreserved"}, err
+	}
+	view := statusView{Device: device, Op: "unavailable", Reserved: true}
 	data, err := os.ReadFile(ownerPath(lockpath))
 	if errors.Is(err, os.ErrNotExist) {
 		return view, nil

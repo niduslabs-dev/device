@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,22 +88,142 @@ func TestStatusWhileTapWaits(t *testing.T) {
 	}
 }
 
-func TestStatusFallbackDoesNotOpenLock(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "device.lock")
-	// This path cannot be opened as a lock file.
-	if err := os.Symlink("device.lock", path); err != nil {
-		t.Fatal(err)
-	}
+func TestStatusAfterRunnerIsKilled(t *testing.T) {
+	const fixture = "NIDUS_DEVICE_STATUS_FIXTURE"
 	device := "android:emulator-5554"
-	if status, err := statusWithoutSocket(device, path); err != nil || status.Reserved {
-		t.Fatalf("missing reservation: %#v, %v", status, err)
+	if directory := os.Getenv(fixture); directory != "" {
+		lockpath := filepath.Join(directory, "device.lock")
+		lock, err := os.OpenFile(lockpath, os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := flock(lock); err != nil {
+			t.Fatal(err)
+		}
+		child := exec.Command("/bin/sleep", "30")
+		child.ExtraFiles = []*os.File{lock}
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeOwner(ownerPath(lockpath), statusView{Device: device, Owner: "test", Op: "ready", Reserved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "pid.tmp"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(directory, "pid.tmp"), filepath.Join(directory, "pid")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Second)
+		return
 	}
-	record := path + ".owner"
-	if err := writeOwner(record, statusView{Device: device, Owner: "test", Op: "starting", Reserved: true}); err != nil {
+
+	directory := t.TempDir()
+	lockpath := filepath.Join(directory, "device.lock")
+	if err := os.WriteFile(lockpath, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if status, err := statusWithoutSocket(device, path); err != nil || !status.Reserved || status.Owner != "test" || status.Op != "starting" {
-		t.Fatalf("starting reservation: %#v, %v", status, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	owner := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStatusAfterRunnerIsKilled$")
+	owner.Env = append(os.Environ(), fixture+"="+directory)
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if owner.ProcessState == nil {
+			owner.Process.Kill()
+			owner.Wait()
+		}
+	})
+	var child *os.Process
+	for child == nil {
+		data, err := os.ReadFile(filepath.Join(directory, "pid"))
+		if err == nil {
+			pid, err := strconv.Atoi(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if child, err = os.FindProcess(pid); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("owner did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	alive := true
+	t.Cleanup(func() {
+		if alive {
+			child.Kill()
+		}
+	})
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	owner.Wait()
+
+	held := statusView{Device: device, Owner: "test", Op: "unavailable", Reserved: true}
+	if status, err := statusWithoutSocket(device, lockpath); err != nil || status != held {
+		t.Fatalf("with a child holding the lock: %+v, %v", status, err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	alive = false
+	free := statusView{Device: device, Op: "unreserved"}
+	for {
+		status, err := statusWithoutSocket(device, lockpath)
+		if err == nil && status == free {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("with the lock free: %+v, %v", status, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ownerPath(lockpath)); err != nil {
+		t.Fatalf("status changed the owner record: %v", err)
+	}
+}
+
+func TestStatusNeverFailsAReservation(t *testing.T) {
+	lockpath := filepath.Join(t.TempDir(), "device.lock")
+	if err := os.WriteFile(lockpath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	stopped := make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-done:
+				stopped <- nil
+				return
+			default:
+			}
+			if _, err := statusWithoutSocket("android:emulator-5554", lockpath); err != nil {
+				stopped <- err
+				return
+			}
+		}
+	}()
+	for attempt := range 5000 {
+		lock, err := os.OpenFile(lockpath, os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = flock(lock)
+		lock.Close()
+		if err != nil {
+			t.Fatalf("reservation %d failed during status checks: %v", attempt, err)
+		}
+	}
+	close(done)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
 	}
 }
 
