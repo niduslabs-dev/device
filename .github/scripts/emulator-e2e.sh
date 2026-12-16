@@ -50,7 +50,7 @@ step "see and diff"
 adb -s "$serial" shell am start -W -a android.settings.DATE_SETTINGS >/dev/null
 out=$(d see)
 echo "$out"
-switch=$(ref '(.value == "on" or .value == "off") and (.role | test("Switch"))')
+switch=$(ref '(.value == "on" or .value == "off") and .role == "switch"')
 out=$(d tap "$switch")
 echo "$out"
 has "(on → off|off → on)" "$out"
@@ -60,7 +60,7 @@ step "type"
 adb -s "$serial" shell am force-stop com.android.settings
 adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
 for _ in $(seq 15); do
-    field=$(ref '.role | test("EditText|AutoComplete")') && break
+    field=$(ref '.role == "text-field" or .role == "search-field"') && break
     field=
     sleep 1
 done
