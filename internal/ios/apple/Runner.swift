@@ -191,6 +191,7 @@ private final class SoftwareKeyboard {
         return dlsym(library, "GSEventSetHardwareKeyboardAttached").map { unsafeBitCast($0, to: SetAttached.self) }
     }()
     private let wait: TimeInterval = 2
+    private let menuWait: TimeInterval = 1
     private(set) var hidden = false
 
     func isUp(in app: XCUIApplication) -> Bool {
@@ -201,6 +202,7 @@ private final class SoftwareKeyboard {
     func hide(in app: XCUIApplication) -> Reply {
         guard isUp(in: app) else { return .notSent("no keyboard is up") }
         guard let setAttached else { return .notSent("this Xcode has no way to hide the keyboard") }
+        dismissEditMenu(in: app)
         setAttached(true, 0)
         hidden = true
         let deadline = Date().addingTimeInterval(wait)
@@ -212,6 +214,24 @@ private final class SoftwareKeyboard {
             Thread.sleep(forTimeInterval: 0.05)
         }
         return Reply()
+    }
+
+    /// A field's edit menu (Paste, AutoFill) outlives its keyboard. A tap in the field closes it.
+    private func dismissEditMenu(in app: XCUIApplication) {
+        let item = app.menuItems.firstMatch
+        guard item.exists else { return }
+        let focused = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        let fields: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+        guard focused.exists, fields.contains(focused.elementType), focused.isHittable else { return }
+        let frame = focused.frame
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        guard !app.menuItems.allElementsBoundByIndex.contains(where: { $0.frame.contains(middle) }) else { return }
+        focused.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let deadline = Date().addingTimeInterval(menuWait)
+        while item.exists, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
     }
 
     func show() {

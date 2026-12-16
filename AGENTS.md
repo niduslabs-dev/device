@@ -37,7 +37,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 - Recheck switches on a new Xcode: in Settings > General > Keyboard each switch must print on one line, and tapping its ref must print `off → on`. XCTest lists a switch row, a button for its title and the control inside it, and `mergeSwitches` in `internal/ios/ios.go` relies on that shape.
 
-- Recheck `hide-keyboard` on a new Xcode. It calls the private `GSEventSetHardwareKeyboardAttached` from the runner, and the flag belongs to the whole simulator, so the runner clears it when the field loses focus, before a `type` and on exit. After `hide-keyboard` then `done`, tapping a field in a new session must bring the keyboard up.
+- Recheck `hide-keyboard` on a new Xcode. It calls the private `GSEventSetHardwareKeyboardAttached` from the runner, and the flag belongs to the whole simulator, so the runner clears it when the field loses focus, before a `type` and on exit. After `hide-keyboard` then `done`, tapping a field in a new session must bring the keyboard up. With a field's edit menu open (tap the focused, empty field again), `hide-keyboard` must leave no Paste or AutoFill on the printed screen. Don't send it key presses with `typeKey`: after one while the flag is set, the software keyboard can stay away for good.
 
 - Recheck system dialogs on a new Xcode: trigger a permission prompt in any app; `see` must start with a `system-dialog` line. It relies on SpringBoard exposing the prompt as an alert.
 
