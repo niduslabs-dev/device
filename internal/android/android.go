@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/react"
 	"niduslabs.dev/device/internal/recorder"
 )
 
@@ -164,6 +165,12 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		return a.stopRecording()
 	case "perf":
 		return a.perf(ctx)
+	case "react":
+		model, err := a.run(ctx, "shell", "getprop", "ro.product.model")
+		if err != nil {
+			return protocol.Result{}, fmt.Errorf("read the emulator's model: %w", err)
+		}
+		return react.Read(ctx, r.Port, a.app, strings.TrimSpace(string(model)), r.Filter)
 	case "snapshot":
 		return a.snapshot(ctx, r.Quick)
 	default:

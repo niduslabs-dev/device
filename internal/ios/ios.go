@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/react"
 	"niduslabs.dev/device/internal/recorder"
 )
 
@@ -349,6 +350,12 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return b.stopRecording()
 	case "perf":
 		return b.perf(ctx)
+	case "react":
+		name, err := b.simctl(ctx, "getenv", b.device, "SIMULATOR_DEVICE_NAME").Output()
+		if err != nil {
+			return protocol.Result{}, fmt.Errorf("read the simulator's name: %w", err)
+		}
+		return react.Read(ctx, request.Port, b.app, strings.TrimSpace(string(name)), request.Filter)
 	}
 	if request.Op == "logs" {
 		return b.logs(ctx, request.Last)

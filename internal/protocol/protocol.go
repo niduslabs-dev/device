@@ -63,10 +63,13 @@ type Request struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 	// Last is how far back logs go.
 	Last time.Duration `json:"last,omitempty"`
+	// Filter keeps the React components with this in their name, and Port is Metro's.
+	Filter string `json:"filter,omitempty"`
+	Port   int    `json:"port,omitempty"`
 }
 
 // Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back,
-// snapshot, screenshot, logs, perf, record-start or record-stop. A swipe with no points goes across the middle of the screen.
+// snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe with no points goes across the middle of the screen.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
 	Op string `json:"op"`
@@ -85,6 +88,9 @@ type Command struct {
 	Path      string `json:"path,omitempty"`
 	// Last is how far back logs go.
 	Last time.Duration `json:"last,omitempty"`
+	// Filter keeps the React components with this in their name, and Port is Metro's.
+	Filter string `json:"filter,omitempty"`
+	Port   int    `json:"port,omitempty"`
 }
 
 type Element struct {
@@ -112,6 +118,9 @@ type Result struct {
 	Path      string    `json:"path,omitempty"`
 	// Text is an answer that is not a screen, such as logs.
 	Text string `json:"text,omitempty"`
+	// Components is a React tree, and Omitted how many more components there were.
+	Components []Component `json:"components,omitempty"`
+	Omitted    int         `json:"omitted,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 }
@@ -190,6 +199,10 @@ func (r Request) Validate() error {
 	case "logs":
 		if r.Last <= 0 || r.Last > MaxLogs {
 			return fmt.Errorf("logs go back up to %s", MaxLogs)
+		}
+	case "react":
+		if r.Port < 1 || r.Port > 65535 {
+			return errors.New("react needs Metro's port")
 		}
 	case "record-start":
 		if strings.TrimSpace(r.Path) == "" {
@@ -299,6 +312,14 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			return readFailure(err)
 		}
 		return Response{Result: Result{Text: result.Text}}
+	case "react":
+		reactCtx, cancel := context.WithTimeout(ctx, actionTimeout)
+		defer cancel()
+		result, err := e.Backend.Call(reactCtx, Command{Op: "react", Filter: request.Filter, Port: request.Port})
+		if err != nil {
+			return readFailure(err)
+		}
+		return Response{Result: result}
 	case "shot":
 		command.Op = "screenshot"
 		shotCtx, cancel := context.WithTimeout(ctx, actionTimeout)

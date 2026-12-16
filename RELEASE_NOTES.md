@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.2.0
+
+- `react [filter]` prints a dev build's React components with their props and state.
+- System dialogs, such as permission prompts, are shown and their buttons can be tapped.
+- Rows that would print the same line are told apart by the text beside them.
+- New: `relaunch`, `hold` to long-press, and `swipe left|right`.
+- New: `logs` for the opened app, `record start|stop` for video, and `perf` for CPU, memory and janky frames.
+- Fixed a race where an action could print the screen from before it.
+
 ## 0.1.1
 
 - The new-version line shows up on connections that take more than a second to reach GitHub.

@@ -22,6 +22,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, hit testing (`cover.go`), settling and compact screens. No platform code.
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`.
+- `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
 - `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text and Back.
 - After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it. Building the CLI doesn't need Java.
@@ -51,6 +52,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - An action without `--expect` reads the screen once more before it is sent, and settling compares with that read. Comparing with the last printed screen returns the pre-action screen when the screen changed by itself in between (`settle_test.go`).
 - Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
+- `tree.js` only reads: no getters called, nothing assigned in the app, no debugger domain enabled. Everything it returns goes through `redact.go` before it leaves `internal/react`.
 - Never log session ids, tokens or text entered on a device.
 
 ## Releasing

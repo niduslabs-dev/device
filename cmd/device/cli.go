@@ -20,6 +20,8 @@ import (
 	"niduslabs.dev/device/internal/version"
 )
 
+const defaultMetroPort = 8081
+
 const usage = `device                           who has what
 device use ios|android --as <name>   reserve a device, prints a short id
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
@@ -35,6 +37,8 @@ device <id> see                  read the screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
 device <id> perf                 the opened app's CPU, memory and janky frames
+device <id> react [filter]       the opened dev build's React components, props and state
+                                 [--port <n>] if Metro is not on 8081
 device <id> record start         record the screen to a video
 device <id> record stop [path]   stop and print the video's path
 device <id> done
@@ -60,8 +64,8 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout, last string
-	var hasExpect, hasOwner, hasTimeout, hasLast bool
+	var expect, owner, timeout, last, port string
+	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -71,7 +75,7 @@ func parse(args []string) (command, error) {
 			index = len(args)
 		case argument == "--json":
 			parsed.json = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -89,6 +93,8 @@ func parse(args []string) (command, error) {
 				timeout, hasTimeout = value, true
 			case "--last":
 				last, hasLast = value, true
+			case "--port":
+				port, hasPort = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -105,7 +111,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner || hasTimeout || hasLast {
+		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -114,7 +120,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "update" {
-		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort {
 			return parsed, usageError("usage: device update [version]")
 		}
 		parsed.verb = "update"
@@ -124,7 +130,7 @@ func parse(args []string) (command, error) {
 		return parsed, nil
 	}
 	if words[0] == "use" {
-		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast {
+		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort {
 			return parsed, usageError("usage: device use ios|android --as <name>")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
@@ -203,6 +209,20 @@ func parse(args []string) (command, error) {
 				err = usageError("--last takes a duration from 1s to 1h, such as 30s or 5m")
 			}
 		}
+	case "react":
+		switch {
+		case len(rest) > 1:
+			err = usageError("usage: device <id> react [filter] [--port <n>]")
+		case len(rest) == 1:
+			request.Filter = rest[0]
+		}
+		request.Port = defaultMetroPort
+		if err == nil && hasPort {
+			var parseErr error
+			if request.Port, parseErr = strconv.Atoi(port); parseErr != nil || request.Port < 1 || request.Port > 65535 {
+				err = usageError("--port takes Metro's port number")
+			}
+		}
 	case "record":
 		switch {
 		case len(rest) == 1 && rest[0] == "start":
@@ -233,6 +253,9 @@ func parse(args []string) (command, error) {
 	}
 	if err == nil && hasLast && parsed.verb != "logs" {
 		err = usageError("--last is only supported for logs")
+	}
+	if err == nil && hasPort && parsed.verb != "react" {
+		err = usageError("--port is only supported for react")
 	}
 	parsed.request = request
 	return parsed, err
@@ -342,6 +365,10 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 			return err
 		}
 	} else {
+		if len(response.Components) > 0 {
+			fmt.Fprint(stdout, protocol.ComponentLines(response.Components, response.Omitted, request.Filter != ""))
+			return nil
+		}
 		printResponse(response, stdout, stderr)
 	}
 	if response.Failure != nil {

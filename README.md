@@ -1,6 +1,6 @@
 # Device
 
-A command-line tool that lets a coding agent use an app in the iOS Simulator or the Android emulator: read the screen as text, tap, type, scroll and take screenshots.
+A command-line tool that lets a coding agent use an app in the iOS Simulator or the Android emulator: read the screen as text, tap, type, scroll, take screenshots and read a dev build's React components.
 
 - One session holds one device, so two agents can't drive the same simulator at once.
 - Every action prints the new screen, so there is no separate "look again" step.
@@ -61,6 +61,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> record start` records the screen and prints where the video will be. `device <id> record stop [path]` ends it and prints the mp4's path. `done` and idle expiry finish a running recording at the printed path. If the session's process is killed, the recorder stops by itself (on Android that video is discarded).
 - `device <id> logs [--last <duration>]` prints what the opened app logged in the last minute, or in `30s` to `1h`. At most the newest 200 lines. On iOS, lines from Apple's frameworks are left out.
 - `device <id> perf` prints the opened app's CPU over one second and its memory. On Android it adds frames drawn and how many were janky since the app started or the last `perf`. The simulator doesn't report frames.
+- `device <id> react [filter]` prints the opened app's mounted React components with their props and state hooks, read through Metro. It needs a React Native dev build loaded from Metro on port 8081, or `--port <n>`. Without a filter it prints the tree, without `View` and `Text`; with one, the components with that in their name, in longer lines. At most 300 components. It only reads. Values under names like token, secret, password, authorization or cookie, and long opaque strings, print as `[redacted]`.
 - `device <id> done` releases the device.
 - `device update [version]` and `device --version`, see [Update](#update).
 
@@ -104,6 +105,8 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - A system dialog can take a second or two to appear, after the tap's screen is printed. Use `tap --expect`, `wait` or `see`. Android's permission prompts also ignore taps in their first moment: if the prompt is still there, tap again.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
 - An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
+
+- `react` redacts by name and by shape, so a short secret under an ordinary name is printed. Getters are not called, and print as `[getter]`.
 
 ## Building from source
 
