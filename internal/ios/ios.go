@@ -37,12 +37,15 @@ type iosBackend struct {
 	stopped       chan struct{}
 	stopHeartbeat chan struct{}
 	exitErr       error
-	conn          net.Conn
-	replies       chan iosReply
-	sequence      int
-	aborted       bool
-	recording     *recorder.Recording
-	recordPath    string
+	// disconnected is closed once the runner's connection has ended, and kill ends xcodebuild.
+	disconnected chan struct{}
+	kill         func()
+	conn         net.Conn
+	replies      chan iosReply
+	sequence     int
+	aborted      bool
+	recording    *recorder.Recording
+	recordPath   string
 	// app is the bundle id of the app opened in this session.
 	app string
 	// screen is the last snapshot, which is what tap coordinates come from.
@@ -174,6 +177,7 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 		return rewritten, fmt.Errorf("start iOS XCTest runner: %w", err)
 	}
 	stopped, stopHeartbeat := b.stopped, b.stopHeartbeat
+	b.kill = func() { command.Process.Kill() }
 	go func() {
 		b.exitErr = command.Wait()
 		close(stopped)
@@ -278,9 +282,10 @@ func (b *iosBackend) accept(ctx context.Context, listener net.Listener) error {
 }
 
 func (b *iosBackend) serve(conn net.Conn) {
-	replies := make(chan iosReply)
-	b.conn, b.replies = conn, replies
+	replies, disconnected := make(chan iosReply), make(chan struct{})
+	b.conn, b.replies, b.disconnected = conn, replies, disconnected
 	go func() {
+		defer close(disconnected)
 		defer close(replies)
 		defer conn.Close()
 		decoder := json.NewDecoder(bufio.NewReader(conn))
@@ -632,6 +637,37 @@ func mightReact(screen []protocol.Element, x, y int) bool {
 	return len(screen) == 0
 }
 
+// Park readies the running XCTest runner for another session.
+func (b *iosBackend) Park(ctx context.Context) error {
+	if b.recording != nil {
+		if _, err := b.stopRecording(); err != nil {
+			return err
+		}
+	}
+	if b.aborted {
+		return errors.New("the iOS runner timed out on an earlier action")
+	}
+	select {
+	case <-b.stopped:
+		return b.stoppedError()
+	default:
+	}
+	b.app, b.screen = "", nil
+	b.sequence++
+	if _, err := fmt.Fprintf(b.conn, "{\"id\":%d,\"op\":\"reset\"}\n", b.sequence); err != nil {
+		return fmt.Errorf("send to the iOS XCTest runner: %w", err)
+	}
+	reply, err := b.receive(ctx, b.sequence)
+	if err == nil && reply.Error != "" {
+		err = errors.New(reply.Error)
+	}
+	return err
+}
+
+// Stopped is closed once the XCTest runner is gone. xcodebuild can outlive it: when the simulator
+// is shut down it boots it again and waits.
+func (b *iosBackend) Stopped() <-chan struct{} { return b.disconnected }
+
 func (b *iosBackend) Close() error {
 	var recordErr error
 	if b.recording != nil {
@@ -643,6 +679,12 @@ func (b *iosBackend) Close() error {
 func (b *iosBackend) close() error {
 	close(b.stopHeartbeat)
 	stopErr := os.WriteFile(filepath.Join(b.dir, "stop"), nil, 0600)
+	select {
+	case <-b.disconnected:
+		// With no runner left to stop, xcodebuild has nothing to finish.
+		b.kill()
+	default:
+	}
 	timer := time.NewTimer(iosStopTimeout)
 	defer timer.Stop()
 	select {

@@ -274,3 +274,15 @@ Measured 2026-12-17 against the previous release, on the same Mac, simulator and
 
 - A tap without `--expect` reads the screen once more before it is sent, which is what the extra iOS time is.
 - The iOS numbers also include the check for a system dialog on every command.
+
+## Warm iOS runner
+
+2026-12-17, same Mac and simulator, Xcode 27.3, embedded runner. CLI process time included. Cold trials start with no runner; warm trials start 1 s after a `done`. 5 rounds of one cold and three warm.
+
+| | Cold, median (n=5) | Warm, median (n=15) | Warm, range |
+| --- | ---: | ---: | ---: |
+| `use ios` | 2343 ms | 43 ms | 12 to 48 ms |
+| `use ios`, then `open` Settings | 2924 ms | 591 ms | 524 to 600 ms |
+
+- `done` with the runner kept takes 19 ms median (n=20). Releasing it took about 750 ms.
+- A runner nobody takes is gone 2 minutes after `done`, with nothing left installed. Measured: 122 s.

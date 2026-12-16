@@ -99,7 +99,14 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if err != nil {
 		return err
 	}
-	lock, err := acquire(device, sock, lockpath)
+	lock, err := acquire(config, device, sock, lockpath)
+	if errors.Is(err, errAdopted) {
+		if report(readiness{}) != nil {
+			// Nobody is waiting for the id, so nobody could use or end this session.
+			send(sock, "POST", "/release", config.Token, nil, readTimeout)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -141,7 +148,8 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if err := writeRecord(config.ID, record{Device: device, Token: config.Token, Version: version.Version}); err != nil {
 		return err
 	}
-	mark := func(how string) { writeRecord(config.ID, record{Device: device, Ended: how}) }
+	id := config.ID
+	mark := func(how string) { writeRecord(id, record{Device: device, Ended: how}) }
 	if err := report(readiness{}); err != nil {
 		// Nobody is waiting for the id, so nobody could use or end this session.
 		mark(endedStopped)
@@ -151,12 +159,18 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 		executor: protocol.Executor{Backend: b}, token: config.Token, view: view,
 		idle: idleTimeout(), release: make(chan struct{}), ended: mark,
 	}
+	if parker, ok := b.(protocol.Parker); ok {
+		r.parker, r.warm, r.binary = parker, warmTime(), binaryKey()
+	}
 	return r.serve(ctx, ln, ownerRecord)
 }
 
-// acquire takes the device lock. A lock left behind by a killed runner frees itself once the
+// errAdopted says that a warm runner has become the session, so there is nothing to start.
+var errAdopted = errors.New("a warm runner took the session")
+
+// acquire takes the device lock, or hands the session to the warm runner that holds it. A lock left behind by a killed runner frees itself once the
 // runner's children have stopped, so that case is waited out; a live owner is reported at once.
-func acquire(device, sock, lockpath string) (*os.File, error) {
+func acquire(config launch, device, sock, lockpath string) (*os.File, error) {
 	lock, err := os.OpenFile(lockpath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -172,7 +186,12 @@ func acquire(device, sock, lockpath string) (*os.File, error) {
 			return nil, err
 		}
 		view, statusErr := statusOf(device, sock, lockpath)
-		orphaned := statusErr == nil && (view.Op == opUnavailable || view.Op == opReleasing || view.Op == opUnreserved)
+		if statusErr == nil && view.Op == opWarm && adopt(config, sock) {
+			lock.Close()
+			return nil, errAdopted
+		}
+		// A warm runner that refused is on its way out, or was taken by another use a moment ago.
+		orphaned := statusErr == nil && (view.Op == opUnavailable || view.Op == opReleasing || view.Op == opUnreserved || view.Op == opParking || view.Op == opWarm)
 		if !orphaned || time.Now().After(deadline) {
 			lock.Close()
 			return nil, &Error{Code: "busy", Message: view.Describe(time.Now())}

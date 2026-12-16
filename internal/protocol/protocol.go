@@ -147,6 +147,16 @@ type Backend interface {
 	Close() error
 }
 
+// Parker is a Backend that can be kept running between one session and the next.
+type Parker interface {
+	Backend
+	// Park ends what the last session left running, forgets its state and checks that the backend
+	// still answers. On an error the backend must be closed.
+	Park(context.Context) error
+	// Stopped is closed once the backend has stopped by itself.
+	Stopped() <-chan struct{}
+}
+
 // Watcher is a Backend that knows when its screen changes.
 type Watcher interface {
 	// WaitChange returns once the screen may have changed since the last snapshot began, or after limit.

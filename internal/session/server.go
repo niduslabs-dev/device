@@ -29,15 +29,28 @@ type runner struct {
 	token    string
 	idle     time.Duration
 	release  chan struct{}
-	// ended is called once, with how the session ended, when release begins.
-	ended func(how string)
+	// ended is called once, with how the session ended, when the session ends.
+	ended       func(how string)
+	ownerRecord string
+	// parker is the backend when it can be kept warm, for warm after done, by the build in binary.
+	parker   protocol.Parker
+	warm     time.Duration
+	binary   string
+	parkedAt time.Time
 }
+
+func (r *runner) newExecutor() protocol.Executor { return protocol.Executor{Backend: r.parker} }
 
 func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", r.status)
 	mux.HandleFunc("POST /call", r.call)
 	mux.HandleFunc("POST /release", r.releaseHandler)
+	mux.HandleFunc("POST /adopt", r.adoptHandler)
+	r.ownerRecord = ownerRecord
+	if r.parker != nil {
+		go r.releaseWhenCold()
+	}
 	server := &http.Server{
 		Handler: mux, ReadHeaderTimeout: readTimeout, ReadTimeout: readTimeout,
 		WriteTimeout: responseTimeout, IdleTimeout: readTimeout,
@@ -85,7 +98,7 @@ func (r *runner) expireWhenIdle() {
 			return
 		case now := <-ticker.C:
 			r.viewMu.Lock()
-			if !r.view.Busy && now.Round(0).Sub(r.view.Acted) >= r.idle {
+			if r.view.Op == opReady && !r.view.Busy && now.Round(0).Sub(r.view.Acted) >= r.idle {
 				r.beginReleaseLocked(endedExpired)
 			}
 			r.viewMu.Unlock()
@@ -93,16 +106,27 @@ func (r *runner) expireWhenIdle() {
 	}
 }
 
+// owns reports whether the header carries this session's token. The caller holds viewMu.
+func (r *runner) owns(authorization string) bool {
+	return r.token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+r.token)) == 1
+}
+
 func (r *runner) authorized(w http.ResponseWriter, q *http.Request) bool {
-	if subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+r.token)) != 1 {
+	r.viewMu.Lock()
+	owns := r.owns(q.Header.Get("Authorization"))
+	r.viewMu.Unlock()
+	if !owns {
 		writeJSON(w, http.StatusUnauthorized, failed("unauthorized", "this session does not own the device"))
-		return false
 	}
-	return true
+	return owns
 }
 
 func (r *runner) releaseHandler(w http.ResponseWriter, q *http.Request) {
 	if !r.authorized(w, q) {
+		return
+	}
+	if q.URL.Query().Get("warm") != "" && r.park(q.Header.Get("Authorization")) {
+		writeJSON(w, http.StatusOK, protocol.Response{})
 		return
 	}
 	r.beginRelease(endedDone)
@@ -121,7 +145,7 @@ func (r *runner) beginReleaseLocked(how string) {
 	if r.view.Op == opReleasing {
 		return
 	}
-	r.view.Op = opReleasing
+	r.view.Op, r.view.Reserved = opReleasing, true
 	if r.ended != nil {
 		r.ended(how)
 	}
@@ -136,10 +160,12 @@ func (r *runner) status(w http.ResponseWriter, _ *http.Request) {
 }
 
 // startOperation claims the runner for one call. It fails while another call runs or after release began.
-func (r *runner) startOperation(op string) bool {
+func (r *runner) startOperation(op, authorization string) bool {
 	r.viewMu.Lock()
 	defer r.viewMu.Unlock()
-	if r.view.Op == opReleasing || !r.opMu.TryLock() {
+	// The token is checked again with the claim, so a call from a session that has just ended can't
+	// run in the next one.
+	if !r.owns(authorization) || r.view.Op == opReleasing || r.view.Op == opParking || !r.opMu.TryLock() {
 		return false
 	}
 	r.view.Op, r.view.Busy, r.view.Acted = op, true, time.Now().Round(0)
@@ -165,7 +191,7 @@ func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 		writeJSON(w, http.StatusBadRequest, failed("invalid_request", err.Error()))
 		return
 	}
-	if !r.startOperation(req.Op) {
+	if !r.startOperation(req.Op, q.Header.Get("Authorization")) {
 		writeJSON(w, http.StatusConflict, failed("call_running", "Another call in this session is still running. Nothing was sent."))
 		return
 	}

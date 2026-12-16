@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +27,17 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// openProbeBackend's screen reports what a child process of the runner can see.
-func openProbeBackend(string, *os.File) (protocol.Backend, error) {
+// openProbeBackend's screen reports what a child process of the runner can see. A device that is
+// an iOS simulator gets a backend that can be kept warm.
+func openProbeBackend(device string, _ *os.File) (protocol.Backend, error) {
+	if strings.HasPrefix(device, "ios:") {
+		dir, err := stateDir()
+		if err != nil {
+			return nil, err
+		}
+		os.WriteFile(filepath.Join(dir, "runner-pid"), []byte(strconv.Itoa(os.Getpid())), 0600)
+		return openProbeParker(dir), nil
+	}
 	return fakeBackend{call: func(ctx context.Context, _ protocol.Command) (protocol.Result, error) {
 		output, err := exec.CommandContext(ctx, "/bin/sh", "-c", `env; if { true >&3; } 2>/dev/null; then echo inherited-fd-3; fi`).Output()
 		return fakeSnapshot(string(output)), err
@@ -152,7 +162,8 @@ func TestUnknownSession(t *testing.T) {
 
 func TestInFlightCallIsNeverIdle(t *testing.T) {
 	r := &runner{view: Status{Op: opReady, Acted: time.Now().Add(-time.Hour)}, idle: 50 * time.Millisecond, release: make(chan struct{})}
-	if !r.startOperation("open") {
+	r.token = "test"
+	if !r.startOperation("open", "Bearer test") {
 		t.Fatal("call was not admitted")
 	}
 	go r.expireWhenIdle()

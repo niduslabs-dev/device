@@ -290,6 +290,14 @@ private final class Session {
 
     func perform(_ command: Command) throws -> Reply {
         try lease.check()
+        if command.op == "reset" {
+            keyboard.show()
+            app = nil
+            readDialog = false
+            // The answer has to come from a runner that can still reach the simulator's UI.
+            guard springboard.state != .unknown else { return Reply(error: "the simulator's UI is not reachable") }
+            return Reply()
+        }
         if command.op == "open" {
             guard let bundle = command.app, !bundle.isEmpty else {
                 return .notSent("open requires an app bundle identifier")

@@ -22,9 +22,13 @@ type Status struct {
 }
 
 const (
-	opStarting    = "starting"
-	opReady       = "ready"
-	opReleasing   = "releasing"
+	opStarting  = "starting"
+	opReady     = "ready"
+	opReleasing = "releasing"
+	// opParking is a session ending with its runner kept, and opWarm a runner that is kept for the
+	// next session. A warm device is not reserved.
+	opParking     = "parking"
+	opWarm        = "warm"
 	opUnavailable = "unavailable"
 	opUnreserved  = "unreserved"
 )
@@ -42,7 +46,7 @@ func (s Status) Describe(now time.Time) string {
 	switch {
 	case s.Op == opStarting:
 		return line + ", starting now"
-	case s.Op == opReleasing || s.Op == opUnavailable:
+	case s.Op == opReleasing || s.Op == opParking || s.Op == opUnavailable:
 		return line + ", cleaning up"
 	case s.Busy:
 		return line + ", acting now"
@@ -102,9 +106,9 @@ func statusWithoutSocket(device, lockpath string) (Status, error) {
 	if err := json.Unmarshal(data, &view); err != nil {
 		return Status{}, err
 	}
-	if view.Op == opReady {
+	if view.Op == opReady || view.Op == opParking || view.Op == opWarm {
 		view.Op = opUnavailable
 	}
-	view.Busy = false
+	view.Reserved, view.Busy = true, false
 	return view, nil
 }

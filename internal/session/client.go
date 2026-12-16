@@ -45,6 +45,10 @@ func Use(target, owner string) (id, device string, err error) {
 	if device, err = resolveTarget(target); err != nil {
 		return "", "", err
 	}
+	return useResolved(device, owner)
+}
+
+func useResolved(device, owner string) (id, _ string, err error) {
 	dir, err := stateDir()
 	if err != nil {
 		return "", "", err
@@ -155,12 +159,16 @@ func Done(id string) (device string, err error) {
 	if err != nil {
 		return "", err
 	}
-	status, _, err := send(sock, "POST", "/release", session.Token, nil, readTimeout)
+	status, _, err := send(sock, "POST", "/release?warm=1", session.Token, nil, doneTimeout+parkTimeout)
 	if unreachable(err) || status == http.StatusUnauthorized {
 		return "", endedError(id)
 	}
 	if err != nil {
 		return "", err
+	}
+	// The runner is kept for the next session, and the device is free already.
+	if status == http.StatusOK {
+		return session.Device, nil
 	}
 	_, lockpath, err := paths(session.Device)
 	if err != nil {

@@ -72,6 +72,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - The id is the session and the credential. Commands work from any shell or folder.
 - A session ends after 10 minutes with no calls. A later call says it expired.
 - If a session's process is killed, the next `use` waits for its cleanup and takes over.
+- After `done`, the iOS runner is kept for 2 minutes, so the next `use ios` is ready in well under a second instead of about 3. The simulator is free meanwhile and anyone can take it. The next session gets a new id and token and starts with no app opened. After the 2 minutes, or if the runner doesn't answer or `device` has been updated, it is stopped and uninstalled.
 - A reservation doesn't block direct platform tools.
 
 ## Output
