@@ -17,6 +17,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +27,6 @@ import (
 const (
 	// Repository is where releases are published.
 	Repository = "https://github.com/niduslabs-dev/device"
-	// Archive is the release asset with the macOS binary, under the same name in every release.
-	Archive = "device-macos.tar.gz"
 	// Checksums is the release asset with the SHA-256 of the other assets.
 	Checksums = "checksums.txt"
 
@@ -44,12 +44,27 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0
 
 var errNotFound = errors.New("not found")
 
+// assetsFor names the release assets a platform can install, best first. They are the same in
+// every release, except that older releases have only the universal macOS archive.
+func assetsFor(goos, goarch string) []string {
+	if goos != "darwin" {
+		return []string{"device-" + goos + "-" + goarch + ".tar.gz"}
+	}
+	arch := goarch
+	if arch == "amd64" {
+		arch = "x86_64"
+	}
+	return []string{"device-macos-" + arch + ".tar.gz", "device-macos.tar.gz"}
+}
+
 // Updater installs a release over Executable.
 type Updater struct {
 	Base       string
 	Current    string
 	Executable string
 	Out        io.Writer
+	// Assets are the archives to look for in a release, best first. Nil means this machine's.
+	Assets []string
 	// Progress gets a line that rewrites itself while downloading. Nil shows none.
 	Progress io.Writer
 }
@@ -81,6 +96,9 @@ func Latest(ctx context.Context, base string) (string, error) {
 // Run installs the wanted version, or the latest release when wanted is empty.
 // The binary at Executable is untouched unless the whole update succeeds.
 func (u Updater) Run(ctx context.Context, wanted string) error {
+	if fromHomebrew(u.Executable) {
+		return errors.New("This device was installed with Homebrew. Update it with: brew upgrade device")
+	}
 	if !versionPattern.MatchString(u.Current) {
 		return errors.New("This device was built from source. Update it with git pull and go build.")
 	}
@@ -112,7 +130,7 @@ func (u Updater) Run(ctx context.Context, wanted string) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 	release := u.Base + "/releases/download/v" + version + "/"
-	want, err := u.checksum(ctx, release+Checksums)
+	asset, want, err := u.checksum(ctx, release+Checksums)
 	if errors.Is(err, errNotFound) {
 		return fmt.Errorf("There is no device %s release.", version)
 	}
@@ -128,7 +146,7 @@ func (u Updater) Run(ctx context.Context, wanted string) error {
 	}
 	defer os.Remove(archive.Name())
 	defer archive.Close()
-	got, err := u.download(ctx, release+Archive, version, archive)
+	got, err := u.download(ctx, release+asset, asset, version, archive)
 	if err != nil {
 		return err
 	}
@@ -160,6 +178,11 @@ func (u Updater) Run(ctx context.Context, wanted string) error {
 	return nil
 }
 
+// fromHomebrew reports whether a binary, with symlinks resolved, is in a Homebrew Cellar.
+func fromHomebrew(executable string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(executable), "/"), "Cellar")
+}
+
 func get(ctx context.Context, address string) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -181,31 +204,41 @@ func get(ctx context.Context, address string) (*http.Response, error) {
 	}
 }
 
-func (u Updater) checksum(ctx context.Context, address string) (string, error) {
+// checksum picks the best asset the release lists, and returns it with its SHA-256.
+func (u Updater) checksum(ctx context.Context, address string) (asset, sum string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	response, err := get(ctx, address)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxListBytes))
 	if err != nil {
-		return "", interrupted(err)
+		return "", "", interrupted(err)
 	}
+	listed := map[string]string{}
 	for line := range strings.Lines(string(data)) {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == Archive {
-			return strings.ToLower(fields[0]), nil
+		if fields := strings.Fields(line); len(fields) == 2 {
+			listed[strings.TrimPrefix(fields[1], "*")] = strings.ToLower(fields[0])
 		}
 	}
-	return "", fmt.Errorf("The release has no checksum for %s. Nothing was changed.", Archive)
+	assets := u.Assets
+	if assets == nil {
+		assets = assetsFor(runtime.GOOS, nativeArch())
+	}
+	for _, name := range assets {
+		if sum, ok := listed[name]; ok {
+			return name, sum, nil
+		}
+	}
+	return "", "", fmt.Errorf("The release has no checksum for %s. Nothing was changed.", assets[len(assets)-1])
 }
 
-func (u Updater) download(ctx context.Context, address, version string, into io.Writer) (string, error) {
+func (u Updater) download(ctx context.Context, address, asset, version string, into io.Writer) (string, error) {
 	response, err := get(ctx, address)
 	if errors.Is(err, errNotFound) {
-		return "", fmt.Errorf("The device %s release has no %s.", version, Archive)
+		return "", fmt.Errorf("The device %s release has no %s.", version, asset)
 	}
 	if err != nil {
 		return "", err
