@@ -100,6 +100,9 @@ func TestMutationsDispatchOnce(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
 			e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+				if command.Op == "snapshot" {
+					return fakeScreen("Open"), nil
+				}
 				calls++
 				return Result{}, test.err
 			}}}

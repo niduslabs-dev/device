@@ -2,8 +2,12 @@ package protocol
 
 import "fmt"
 
-// keyboardRole is the role a backend gives the software keyboard.
-const keyboardRole = "keyboard"
+// keyboardRole is the role a backend gives the software keyboard, and systemDialogRole the role of
+// the line that starts a system dialog.
+const (
+	keyboardRole     = "keyboard"
+	systemDialogRole = "system-dialog"
+)
 
 // aimFractions are the places tried along each side of an element, the middle first.
 var aimFractions = []float64{0.5, 0.2, 0.8, 0.08, 0.92}

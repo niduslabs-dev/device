@@ -45,6 +45,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - iOS system alerts are SpringBoard's and are not in the app's tree: the runner checks for one on every command and reads it instead of the app. Android's are the active window, marked by the owning package in `Helper.java`. On both, a tap is refused if a system dialog appeared or went away since the last read.
 - A mutation is dispatched once and never retried. A backend error is an unknown outcome unless it wraps `ErrNotSent`, `ErrUnsupported` or `ErrBackendStopped`.
 - A tap or type on a ref is hit-tested against the last printed screen before anything is sent. Backends fill in `Order` and `End` (paint order, over the whole tree, not just the elements they return), `Blocks` (takes a touch) and a `keyboard` element while the software keyboard is up. Screens are compared without those fields.
+- An action without `--expect` reads the screen once more before it is sent, and settling compares with that read. Comparing with the last printed screen returns the pre-action screen when the screen changed by itself in between (`settle_test.go`).
 - Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
 - Never log session ids, tokens or text entered on a device.

@@ -49,7 +49,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device use ios|android --as <name>` reserves the device and prints a short id once it's ready. If several are running, it lists them: pass `ios:<udid>` or `android:<serial>`. Exits with code 3 if the device is taken, and says by whom, for how long and when they last acted.
 - `device <id> open <app>` takes a bundle id or package name, or a link with a scheme, such as `myapp://settings`. On iOS a link opens in the one installed app that declares its scheme, and `http` links in Safari.
 - `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet. If another control or the keyboard covers the ref, it taps a clear part of the ref or sends nothing and says what is on top.
-- `device <id> type <ref> <text>` replaces a field's text. Put `--` before text that starts with `--`.
+- `device <id> type <ref> <text>` replaces a field's text. A ref that is a button inside a field, such as iOS's "Clear text", sends nothing. Put `--` before text that starts with `--`.
 - `device <id> scroll up|down`
 - `device <id> back`
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.

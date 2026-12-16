@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -276,6 +277,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if request.Expect != "" && hasVisibleLabel(e.screen, request.Expect) {
 			return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect)
 		}
+		if request.Op == "type" {
+			if field, inside := fieldAround(e.published, element); inside {
+				return failure("not_sent", "%s is a %s inside the text field %s, so nothing was sent. To type, use %s.", element.Ref, element.Role, field.Ref, field.Ref)
+			}
+		}
 		x, y, cover, clear := aim(e.screen.Elements, element, aimMargins[e.screen.FrameUnit])
 		if !clear {
 			return coveredFailure(e.screen.Elements, element, cover)
@@ -291,6 +297,18 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		timeout = OpenTimeout
 	}
 	before := e.screen
+	if request.Expect == "" && request.Op != "open" && len(before.Elements) > 0 {
+		// The screen may have changed by itself since it was printed. Settling compares with what
+		// is there now, or a slow action's unchanged screen would pass for its result.
+		if current, ok := e.readBefore(ctx); ok {
+			if request.Ref != "" {
+				if refusal, refused := dialogChanged(before, current); refused {
+					return refusal
+				}
+			}
+			before = current
+		}
+	}
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
 	acted, err := e.Backend.Call(actionCtx, command)
 	cancel()
@@ -317,6 +335,28 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		wait = inertWait
 	}
 	return e.settle(ctx, before, wait)
+}
+
+func (e *Executor) readBefore(ctx context.Context) (Result, bool) {
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
+	return screen, err == nil
+}
+
+// dialogChanged refuses an action on a ref when a system dialog appeared or went away between the
+// printed screen and now, because the ref's point now belongs to something else.
+func dialogChanged(printed, current Result) (Response, bool) {
+	isDialog := func(screen Result) bool {
+		return slices.ContainsFunc(screen.Elements, func(element Element) bool { return element.Role == systemDialogRole })
+	}
+	switch was, now := isDialog(printed), isDialog(current); {
+	case now && !was:
+		return failure("not_sent", "a system dialog appeared over the app, so nothing was sent. Run see, then tap one of its buttons."), true
+	case was && !now:
+		return failure("not_sent", "the system dialog is gone, so nothing was sent. Run see for the screen."), true
+	}
+	return Response{}, false
 }
 
 func readFailure(err error) Response {

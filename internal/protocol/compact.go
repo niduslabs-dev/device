@@ -35,6 +35,27 @@ func actionableWithoutLabel(role string) bool {
 	return false
 }
 
+func isField(role string) bool {
+	switch role {
+	case "text-field", "secure-text-field", "text-view", "search-field":
+		return true
+	}
+	return false
+}
+
+// fieldAround finds the text field that a published element which is not itself a field sits inside.
+func fieldAround(published []Element, element Element) (Element, bool) {
+	if isField(element.Role) {
+		return Element{}, false
+	}
+	for _, other := range published {
+		if isField(other.Role) && other.contains(element) {
+			return other, true
+		}
+	}
+	return Element{}, false
+}
+
 func (e Element) contains(other Element) bool {
 	return other.X >= e.X && other.Y >= e.Y &&
 		other.X+other.Width <= e.X+e.Width && other.Y+other.Height <= e.Y+e.Height
