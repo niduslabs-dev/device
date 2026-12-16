@@ -124,7 +124,7 @@ func (e Element) hasVisibleRect() bool {
 		e.X <= math.MaxInt-e.Width && e.Y <= math.MaxInt-e.Height
 }
 
-func (r *Executor) Publish(result Result) Result {
+func (r *Executor) publish(result Result) Result {
 	generation := rand.Text()
 	for index, element := range result.Elements {
 		result.Elements[index].Ref = ""
@@ -196,7 +196,7 @@ func (r *Executor) Execute(ctx context.Context, request Request) (Result, *Failu
 		return Result{}, &Failure{"backend_error", err.Error()}
 	}
 	if request.Op == "snapshot" {
-		return r.Publish(result), nil
+		return r.publish(result), nil
 	}
 	if request.Expect == "" {
 		return result, nil
@@ -211,7 +211,7 @@ func (r *Executor) observeTap(ctx context.Context, expected string) (Result, *Fa
 	for ctx.Err() == nil {
 		snapshot, err := r.Backend.Call(ctx, Request{Op: "snapshot"})
 		if err == nil && hasVisibleLabel(snapshot, expected) {
-			return r.Publish(snapshot), nil
+			return r.publish(snapshot), nil
 		}
 		snapshotErr = err
 		if errors.Is(err, ErrBackendStopped) {

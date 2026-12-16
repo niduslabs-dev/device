@@ -114,9 +114,6 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Request) (protocol
 		_, err := a.run(ctx, "shell", "input", "keyevent", "4")
 		return protocol.Result{}, err
 	case "screenshot":
-		if r.Path == "" {
-			return protocol.Result{}, errors.New("screenshot requires a path")
-		}
 		return a.screenshot(ctx, r.Path)
 	case "snapshot":
 		return a.snapshot(ctx)

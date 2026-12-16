@@ -100,7 +100,7 @@ func TestVerifiedTapNeverDispatchesTwice(t *testing.T) {
 				<-ctx.Done()
 				return Result{}, ctx.Err()
 			}}}
-			ref := r.Publish(fakeSnapshot("Open")).Elements[0].Ref
+			ref := r.publish(fakeSnapshot("Open")).Elements[0].Ref
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 			defer cancel()
 			_, failed := r.Execute(ctx, Request{Op: "tap", Ref: ref, Expect: "Details"})

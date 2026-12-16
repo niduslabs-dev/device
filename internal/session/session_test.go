@@ -35,12 +35,17 @@ func (b fakeBackend) Close() error {
 func TestStatusWhileTapWaits(t *testing.T) {
 	verifyStarted := make(chan struct{})
 	verifyRelease := make(chan struct{})
+	tapped := false
 	r := &runner{
 		view:  statusView{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true},
 		token: "test",
 		executor: protocol.Executor{Backend: fakeBackend{call: func(ctx context.Context, request protocol.Request) (protocol.Result, error) {
 			if request.Op == "tap" {
+				tapped = true
 				return protocol.Result{}, nil
+			}
+			if !tapped {
+				return fakeSnapshot("Open"), nil
 			}
 			close(verifyStarted)
 			select {
@@ -52,7 +57,11 @@ func TestStatusWhileTapWaits(t *testing.T) {
 		}}},
 	}
 	defer close(verifyRelease)
-	ref := r.executor.Publish(fakeSnapshot("Open")).Elements[0].Ref
+	opening, failed := r.executor.Execute(context.Background(), protocol.Request{Op: "snapshot"})
+	if failed != nil {
+		t.Fatal(failed)
+	}
+	ref := opening.Elements[0].Ref
 	tap := httptest.NewRequest("POST", "/call", strings.NewReader(`{"op":"tap","ref":"`+ref+`","expect":"Details"}`))
 	tap.Header.Set("Authorization", "Bearer test")
 	go r.call(httptest.NewRecorder(), tap)
