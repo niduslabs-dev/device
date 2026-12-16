@@ -113,7 +113,8 @@ jobs:
           mkdir "$RUNNER_TEMP/bin"
           BIN=$RUNNER_TEMP/bin/device
           lipo -create "$RUNNER_TEMP/device-arm64" "$RUNNER_TEMP/device-amd64" -output "$BIN"
-          lipo "$BIN" -verify_arch arm64 x86_64
+          ARCHS=$(lipo -archs "$BIN")
+          [[ " $ARCHS " == *" arm64 "* && " $ARCHS " == *" x86_64 "* ]]
           RUNNER=$(basename internal/ios/prebuilt/runner-*.tar.gz)
           LC_ALL=C grep -qa "$RUNNER" "$BIN"
           echo "BIN=$BIN" >> "$GITHUB_ENV"
