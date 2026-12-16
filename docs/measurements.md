@@ -128,3 +128,55 @@ Where the time goes, from a temporarily instrumented build:
 - 10 round trips into General and back with no pause between calls: 12/20 taps passed with the skip, 20/20 without it on the same code, 20/20 on the build from before this work.
 - The idle wait is the push animation. A version that waits for the animation some other way waits just as long.
 - The ordinary benchmark, which pauses between trials, passed 20/20 with the skip. Test changes to tap timing back to back.
+
+## After the speed work
+
+2026-12-16, same Mac, devices, app and commands as the profile above, at 2c16509. Medians, CLI process time included, 1 s between trials.
+
+| Command | iOS before | iOS after | Android before | Android after | n |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `use` | 2848 ms | 3068 ms | 171 ms | 223 ms | 5 |
+| `done` | 682 ms | 750 ms | 58 ms | 73 ms | 5 |
+| `open`, app in front | 1356 ms | 1258 ms | 1184 ms | 1247 ms | 8 |
+| `see` | 98 ms | 116 ms | 28 ms | 66 ms | 20 |
+| `tap --expect` | 926 ms | 977 ms | 570 ms | 331 ms | 20 |
+| `tap`, settled | 1435 ms | 1410 ms | 767 ms | 493 ms | 10 |
+| `tap` that changes nothing | 1659 ms | 873 ms | 1168 ms | 401 ms | 8 |
+| `back` | 1431 ms | 1216 ms | 540 ms | 516 ms | 20 |
+| `scroll` | 3414 ms | 3403 ms | 1308 ms | 1263 ms | 10 |
+| `shot` | 445 ms | 482 ms | 134 ms | 204 ms | 10 |
+| `type`, empty search field | 2106 ms | 2270 ms | n/a | n/a | 5 |
+
+- p95 for `see` / `tap --expect`: 119 / 998 ms on iOS, 70 / 382 ms on Android. No failed trials.
+- Each `tap --expect` trial is General until About on iOS and Network & internet until SIMs on Android. The tap that changes nothing is on a screen title.
+- `see` and `shot` on Android read slower than at the profile. It isn't the code: 89ecec9 reads in the same time on the same emulator boot (below).
+
+**Android against 89ecec9**, interleaved on one emulator boot, 15 taps and 20 reads per round:
+
+| Round | `tap --expect`, 89ecec9 | `tap --expect`, now | `see`, 89ecec9 | `see`, now |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 448 ms | 397 ms | 65 ms | 66 ms |
+| 2 | 436 ms | 401 ms | 65 ms | 64 ms |
+| 3 | 420 ms | 358 ms | 65 ms | 62 ms |
+
+- The verified tap moves by 100 ms or more between runs, so compare builds interleaved, never against a number from another session.
+
+**Back to back**, 10 round trips (20 verified taps) with no pause between calls:
+
+| | Passed | Missed | Stale | Duplicate |
+| --- | ---: | ---: | ---: | ---: |
+| Android | 20/20 | 0 | 0 | 0 |
+| iOS, Settings already used | 20/20 (2 runs) | 0 | 0 | 0 |
+| iOS, Settings just launched | 19/20 (every run) | 0 | 0 | 0 |
+
+- The one iOS failure is always the first push into General after a launch. About is readable before the push ends, so the printed screen is halfway through the animation and has no Back button. 89ecec9 fails the same way (3/3 runs each), so it predates this work. Not fixed.
+
+**Owner killed with SIGKILL**, then `use` again:
+
+| | New session ready | Old id refused |
+| --- | ---: | --- |
+| Android | 0.23 s | yes |
+| iOS, after a short session | 4.2 s | yes |
+| iOS, after a session that relaunched Settings 6 times | 23.6 s | yes |
+
+- `xcodebuild` looks for crash reports for every app terminated during the test before it exits. `use` waited 20 s for that and gave up with "taken, cleaning up"; it now waits 60 s. The last row is with that change.
