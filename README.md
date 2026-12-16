@@ -71,7 +71,7 @@ On Android, use `android` and `com.android.settings`.
 - Covered refs are found from the last printed screen's tree, counting controls painted after the ref. A view on top that isn't a control isn't detected.
 - The keyboard's keys are listed on iOS and not on Android. Android also leaves out elements that are wholly under the keyboard.
 - On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
-- iOS text replacement needs a clear control in the field, labelled `Clear text`. iOS `back` needs a single Back button.
+- iOS `type` replaces text with Select All and Delete. iOS `back` needs a single Back button.
 - Android `type` sets the text through accessibility. It doesn't focus the field or bring up the keyboard.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
 - An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.

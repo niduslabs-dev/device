@@ -307,20 +307,19 @@ private final class Session {
         guard hits.count == 1, let field = hits.first else {
             return .notSent("that ref is not one editable field")
         }
+        let before = contents(of: field)
         try lease.check()
         field.tap()
-        if let value = field.value as? String, !value.isEmpty, value != field.placeholderValue {
-            let clearButtons = app.buttons.matching(
-                NSPredicate(format: "identifier == %@ OR label == %@", "ClearButton", "Clear text")
-            ).allElementsBoundByIndex.filter { $0.isHittable && $0.frame.intersects(field.frame) }
-            guard clearButtons.count == 1, let clear = clearButtons.first else {
-                return Reply(error: "replacing text requires an accessible Clear text button")
-            }
+        if before != nil {
             try lease.check()
-            clear.tap()
-            if let remaining = field.value as? String,
-               !remaining.isEmpty && remaining != field.placeholderValue {
-                return Reply(error: "the selected field could not be cleared")
+            field.typeKey("a", modifierFlags: .command)
+            try lease.check()
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            if let remaining = contents(of: field) {
+                if remaining == before {
+                    return .notSent("the field was tapped, but its text could not be selected, so nothing was typed")
+                }
+                return Reply(error: "the field's text was only partly cleared and nothing was typed")
             }
         }
         if !text.isEmpty {
@@ -328,6 +327,12 @@ private final class Session {
             field.typeText(text)
         }
         return Reply()
+    }
+
+    /// The text in a field, or nil when it is empty or showing its placeholder.
+    private func contents(of field: XCUIElement) -> String? {
+        guard let value = field.value as? String, !value.isEmpty, value != field.placeholderValue else { return nil }
+        return value
     }
 
     private func read(_ app: XCUIApplication) throws -> [Element] {
