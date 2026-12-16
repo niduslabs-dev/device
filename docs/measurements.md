@@ -58,3 +58,54 @@ Booted simulator, Xcode 27.3, time until Settings is open in a new reservation.
 
 - Two warm runs per row for the first three, one run for the last two.
 - The archive is about 220 KB.
+
+## Profile before the speed work
+
+2026-12-16, same Mac. iPhone 18 Pro simulator (iOS 27.3, Xcode 27.3) and Android 16 emulator (headless), Settings. Medians, CLI process time included.
+
+| Command | iOS | Android | n |
+| --- | ---: | ---: | ---: |
+| `use` | 2848 ms | 171 ms | 5 |
+| `done` | 682 ms | 58 ms | 5 |
+| `open`, app in front | 1356 ms | 1184 ms | 8 |
+| `see` | 98 ms | 28 ms | 20 |
+| `tap --expect` | 926 ms | 570 ms | 20 |
+| `tap`, settled | 1435 ms | 767 ms | 10 |
+| `tap` that changes nothing | 1659 ms | 1168 ms | 8 |
+| `back` | 1431 ms | 540 ms | 20 |
+| `scroll` | 3414 ms | 1308 ms | 10 |
+| `shot` | 445 ms | 134 ms | 10 |
+| `type`, empty search field | 2106 ms | n/a | 5 |
+
+Where the time goes, from a temporarily instrumented build:
+
+**iOS `tap --expect`, about 920 ms**
+
+| Step | Time |
+| --- | ---: |
+| `app.state` | < 1 ms |
+| `app.frame` | 20 to 26 ms |
+| `tap()`: idle wait before the event | 1 ms |
+| `tap()`: finding the point and sending the event | about 395 ms |
+| `tap()`: idle wait after the event (the push animation) | 260 to 365 ms |
+| `app.snapshot()` that sees the label | 65 to 85 ms |
+| File IPC polling, per call to the runner | about 25 ms |
+
+- The idle wait after the event is about 360 ms. After a tap that animates nothing it is 5 ms, and `tap()` takes 400 ms.
+
+**iOS `use`, about 2.85 s**
+
+| Step | Time |
+| --- | ---: |
+| `simctl list` to find the simulator | 110 ms |
+| `xcodebuild test-without-building` until the test body runs | 2.7 s |
+| First ready signal back to the CLI | 20 ms |
+
+- `done` is 345 ms for xcodebuild to exit plus 285 ms to uninstall the runner and verify it.
+
+**Other commands**
+
+- iOS `scroll`: 1.4 s gesture, 1.58 s idle wait after it (deceleration), 0.4 s settling.
+- A settled action costs the action plus 2 to 5 reads with a 150 ms pause between them. A tap that changes nothing waits out the full second: 1.2 s on iOS.
+- Android `tap --expect`: 37 ms for `adb shell input tap`, then a read of about 90 ms, the 150 ms pause, and a read of 60 to 360 ms that waits for the transition's accessibility events to stop.
+- Android `scroll`: 450 ms is the swipe.
