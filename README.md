@@ -1,31 +1,47 @@
 # Device
 
-A local CLI for agents driving the iOS Simulator and Android emulator. One session reserves a device, reads its screen and acts on it until it's done.
+A command-line tool that lets a coding agent use an app in the iOS Simulator or the Android emulator: read the screen as text, tap, type, scroll and take screenshots.
 
-## Setup
+- One session holds one device, so two agents can't drive the same simulator at once.
+- Every action prints the new screen, so there is no separate "look again" step.
+- One binary. No server, no daemon, no config file.
 
-- Build the iOS runner, then the CLI (Go 1.24 or newer):
-
-```sh
-./internal/ios/build-runner.sh
-go build -o device ./cmd/device
+```
+$ device use ios --as "settings check"
+3y3gq4ej
+$ device 3y3gq4ej open com.apple.Preferences
+e7  button  "General"
+e8  button  "Accessibility"
+...
+$ device 3y3gq4ej tap e7 --expect About
+e3  button  "About"
+...
+$ device 3y3gq4ej done
 ```
 
-- Without the first step the CLI still works. It builds the runner on first use (about 6 s) and caches it per Xcode version.
-- iOS needs Xcode and a booted simulator.
-- Android needs `adb` on PATH and a running emulator with Android 14 or newer. Tested on Android 16.
+## Requirements
 
-## Try it
+- A Mac.
+- iOS: Xcode and a booted simulator. Developed on Xcode 27.3 and iOS 27.3.
+- Android: `adb` on PATH and a running emulator with Android 14 or newer. Tested on Android 16.
+
+## Install
+
+The release is one universal binary, signed with a Developer ID and notarized. Put it in any folder on your PATH, for example:
 
 ```sh
-./device use ios --as "settings check"          # prints an id, say 3y3gq4ej
-./device 3y3gq4ej open com.apple.Preferences    # prints the screen: e7  button  "General"
-./device 3y3gq4ej tap e7 --expect About         # taps, waits for About, prints the new screen
-./device 3y3gq4ej back
-./device 3y3gq4ej done
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/niduslabs-dev/device/releases/latest/download/device-macos.tar.gz | tar -xz -C ~/.local/bin device
+device --version
 ```
 
-On Android, use `android` and `com.android.settings`.
+SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/niduslabs-dev/device/releases).
+
+## Update
+
+- `device update` installs the latest release. `device update 0.1.0` installs that version.
+- It verifies the checksum and runs the new binary before replacing the old one. Sessions that are open keep running on their old version until `done`.
+- It never updates by itself. Plain `device` mentions a newer release, checking at most once a day.
 
 ## Commands
 
@@ -40,6 +56,7 @@ On Android, use `android` and `com.android.settings`.
 - `device <id> see` reads the screen again.
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
 - `device <id> done` releases the device.
+- `device update [version]` and `device --version`, see [Update](#update).
 
 ## Sessions
 
@@ -66,6 +83,7 @@ On Android, use `android` and `com.android.settings`.
 - `backend_stopped`: run `done` and reserve again.
 - `unsupported`: the platform can't do this yet. Nothing was sent.
 - `call_running`: another call in this session hasn't finished. Nothing was sent.
+- `session_outdated`: the session was started by another version of device, which can't do this. Run `done` and reserve again. Nothing was sent.
 - `session_expired`, `session_done`, `session_stopped`, `unknown_session`: the id can't be used. Nothing was sent.
 
 ## Limits
@@ -77,3 +95,18 @@ On Android, use `android` and `com.android.settings`.
 - Android `type` sets the text through accessibility. It doesn't focus the field or bring up the keyboard.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
 - An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
+
+## Building from source
+
+Go 1.24 or newer. The first step embeds the iOS runner and needs Xcode; without it the binary builds the runner on first use and caches it.
+
+```sh
+./internal/ios/build-runner.sh
+go build -o device ./cmd/device
+```
+
+Working on the code: [AGENTS.md](AGENTS.md).
+
+## License
+
+[GPL-3.0](LICENSE)

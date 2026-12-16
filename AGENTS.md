@@ -4,8 +4,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 ## Start here
 
-- Read [workspace instructions](../AGENTS.md) and [workspace status](../STATUS.md). Keep progress in the workspace status.
-- The project plan is [studio/device/plan.md](../studio/device/plan.md). Speed measurements and how to take them are in [docs/measurements.md](docs/measurements.md). What works and fails on Splito, against the agent-device fork, is in [docs/splito.md](docs/splito.md).
+- Speed measurements and how to take them are in [docs/measurements.md](docs/measurements.md).
+- At Nidus Labs this repo is checked out inside a private workspace, which holds the plan and the tracker. Read the workspace's own instructions too when they exist.
 - This is our own implementation. Study the behavior of other tools. Discuss adopting any of their source before adding it. The released tool should run independently of Callstack's CLI, daemon and shipped helpers.
 
 ## File map
@@ -21,6 +21,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `device.go`: device ID validation and discovery.
 - `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, hit testing (`cover.go`), settling and compact screens. No platform code.
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
+- `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
 - `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text and Back.
 - After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it. Building the CLI doesn't need Java.
 - `./internal/ios/build-runner.sh` writes the runner archive into `internal/ios/prebuilt/` for go:embed. It is gitignored and named by a hash of the runner source, so run it again after editing `apple/` and before building a binary to release. The CLI must build and work without it.
@@ -47,9 +48,15 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
 - Never log session ids, tokens or text entered on a device.
 
+## Releasing
+
+- Push a tag `vX.Y.Z` on a commit that CI passed on. `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. Run the workflow by hand with `dry_run` to build without secrets or publishing.
+- Installed copies update from two asset names: `device-macos.tar.gz` (with `device` at its root) and `checksums.txt`. Don't rename them, and keep `device --version` printing exactly `device X.Y.Z`: `update` checks it.
+- An update leaves running sessions on their old runner. Keep `/status`, `/release` and the session record readable across versions, and add to `/call` only with `omitempty` fields or new operations, which an old runner refuses with a 400 before acting (the client turns that into `session_outdated`).
+
 ## Checks
 
 - Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`.
 - Use local fixtures when testing actions and snapshots.
-- One agent drives the studio's existing devices at a time. Read the [Splito device guide](../splito/AGENTS.md) before live checks, and leave the devices as directed there.
+- One agent drives a simulator or emulator at a time. Release your session with `done` after live checks.
 - Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE` (a Go duration). Neither is part of the CLI.
