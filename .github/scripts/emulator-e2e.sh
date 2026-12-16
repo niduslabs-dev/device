@@ -58,16 +58,19 @@ has "(on → off|off → on)" "$out"
 has "unchanged" "$out"
 
 step "type"
-adb -s "$serial" shell am force-stop com.android.settings
-adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
-# The field moves while the search screen loads, and a type at where it was sends nothing.
+# On a slow emulator the search screen can close again while it loads, and its field moves until
+# it has loaded. A type that found no field sent nothing, so it is safe to try again.
 typed=
-for _ in $(seq 15); do
-    if field=$(ref '.role == "text-field" or .role == "search-field"') && d type "$field" "battery" >/dev/null; then
-        typed=1
-        break
+for _ in $(seq 20); do
+    if field=$(ref '.role == "text-field" or .role == "search-field"'); then
+        if d type "$field" "battery" >/dev/null; then
+            typed=1
+            break
+        fi
+    else
+        adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
     fi
-    sleep 1
+    sleep 2
 done
 [ -n "$typed" ] || fail "could not type in the search field: $(d see)"
 out=$(d see)
