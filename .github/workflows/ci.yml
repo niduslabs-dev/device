@@ -1,4 +1,5 @@
-# Formatting, vet, race tests and a CGO-off build, on every push to main and every pull request.
+# Formatting, vet, race tests and a CGO-off build on macOS and Linux, a compile of the iOS runner,
+# and a check that helper.dex is built from Helper.java, on every push to main and every pull request.
 # GitHub-hosted and without secrets, so pull requests from forks run it as they are.
 name: CI
 
@@ -34,3 +35,51 @@ jobs:
       - name: Test
         timeout-minutes: 15
         run: .github/scripts/test.sh
+
+      - name: Compile the iOS runner
+        timeout-minutes: 10
+        run: internal/ios/build-runner.sh
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Test
+        timeout-minutes: 10
+        run: .github/scripts/test.sh
+
+  helper:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rebuild helper.dex and compare
+        timeout-minutes: 8
+        run: |
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          export PATH=$JAVA_HOME/bin:$PATH
+          SDKMANAGER=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" ]; then
+            (yes || true) | "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          fi
+          internal/android/helper/build.sh
+          if ! git diff --exit-code --stat -- internal/android/helper/helper.dex; then
+            echo "::error::helper.dex doesn't match Helper.java. Run internal/android/helper/build.sh and commit the dex."
+            exit 1
+          fi
