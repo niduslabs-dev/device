@@ -232,7 +232,7 @@ func TestNoticeOffline(t *testing.T) {
 	if got := Notice(context.Background(), server.URL, "0.2.0", cache, now); got != "" {
 		t.Fatalf("hung server: %q", got)
 	}
-	if time.Since(started) > 3*time.Second {
+	if time.Since(started) > 5*time.Second {
 		t.Fatalf("waited %s", time.Since(started))
 	}
 	Notice(context.Background(), server.URL, "0.2.0", cache, now.Add(time.Hour))

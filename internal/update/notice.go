@@ -11,7 +11,7 @@ import (
 
 const (
 	checkEvery   = 24 * time.Hour
-	checkTimeout = 800 * time.Millisecond
+	checkTimeout = 2500 * time.Millisecond
 )
 
 type lastCheck struct {

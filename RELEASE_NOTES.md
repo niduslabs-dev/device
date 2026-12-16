@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.1.1
+
+- The new-version line shows up on connections that take more than a second to reach GitHub.
+
 ## 0.1.0
 
 The first release.
