@@ -180,3 +180,40 @@ Where the time goes, from a temporarily instrumented build:
 | iOS, after a session that relaunched Settings 6 times | 23.6 s | yes |
 
 - `xcodebuild` looks for crash reports for every app terminated during the test before it exits. `use` waited 20 s for that and gave up with "taken, cleaning up"; it now waits 60 s. The last row is with that change.
+
+## Where XCTest startup goes
+
+2026-12-16, same simulator. `xcodebuild test-without-building` with the prebuilt runner until the test body connects, runner uninstalled between launches. 10 launches, median 2.83 s (2.73 to 3.59). Split at timestamps in the simulator's unified log (`xcrun simctl spawn <udid> log show --info --debug`); the two loading steps confirmed with `sample` on the runner.
+
+| Step | Median | Range | Ours to remove? |
+| --- | ---: | ---: | --- |
+| xcodebuild starts, until it asks to install | 698 ms | 678 to 717 | only by dropping xcodebuild |
+| Install the runner app | 105 ms | 97 to 156 | yes, by leaving it installed |
+| Launch request, until the process exists | 38 ms | 35 to 54 | no |
+| dyld loads the runner and XCTest, until XCTest runs | 539 ms | 531 to 631 | partly (search paths) |
+| testmanagerd handshake (15 ms) and switching accessibility on for the whole simulator | 372 ms | 367 to 382 | not without a simulator setting |
+| Runner dlopens UIKit's accessibility bundles | 921 ms | 882 to 1624 | partly (search paths) |
+| Test discovery, screen recording start, into the test body | 125 ms | 121 to 159 | little |
+
+- No fixed sleep or retry stood out. testmanagerd answers within 15 ms. The time is process startup work. The two big in-process steps are mostly dyld loading libraries.
+- The xctestrun file sets `DYLD_FRAMEWORK_PATH` and `DYLD_LIBRARY_PATH` to two directories each, so dyld tries both before the normal location for every one of the hundreds of libraries it loads, including all the accessibility bundles.
+
+Throwaway experiments on the xctestrun file, 5 launches each:
+
+| Change | Until test body | dyld step | Accessibility bundles |
+| --- | ---: | ---: | ---: |
+| None (n=10) | 2830 ms | 539 ms | 921 ms |
+| Remove `libRPAC` and the `PERFC_*` diagnostics | 2788 ms | 551 ms | 896 ms |
+| Keep only the platform directory in both paths | 2561 ms | 477 ms | 730 ms |
+| Replace both with `DYLD_FALLBACK_*_PATH` (searched last) | 2427 ms | 429 ms | 573 ms |
+| Remove both | crashes, XCTest isn't found | | |
+
+- The fallback paths, built into a throwaway binary and run as `device use ios`, interleaved with HEAD: 2964 and 2951 ms before, 2477 and 2456 ms after (5 runs each). `see`, verified taps and 20/20 round trips worked on it.
+
+Options, none implemented:
+
+- **Fallback search paths.** About 0.49 s off `use` (17%). A few lines where the runner products are prepared. Risk: relies on the shape of Xcode's xctestrun file and on XCTest's libraries not existing in the simulator runtime, so re-check on each Xcode; `type` wasn't run on it.
+- **Leave the runner installed between sessions.** At most 0.1 s, plus some of the 0.29 s uninstall in `done`. Costs the current guarantee that a released simulator has nothing of ours on it.
+- **Drop xcodebuild.** Already measured as no faster (see "Tried and not kept"), and it adds private launch details.
+- **Keep accessibility on.** Up to 0.37 s, but it's a persistent simulator setting that changes how apps under test run.
+- **Keep a runner warm across sessions.** Removes nearly all 2.8 s from a repeat `use`. It's a design change: a process outliving `done`, against one owner per device and clean release.
