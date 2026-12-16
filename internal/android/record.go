@@ -2,10 +2,12 @@ package android
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
@@ -13,30 +15,44 @@ import (
 )
 
 const (
-	recordDevicePath = "/data/local/tmp/nidus-device-record.mp4"
-	recordStopWait   = 20 * time.Second
-	recordPullLimit  = 40 * time.Second
+	recordDevicePrefix = "/data/local/tmp/nidus-device-record-"
+	recordStopWait     = 55 * time.Second
 )
 
-// recordScript runs on the device. A line saying keep finalizes the video for pulling. End of
-// input, which is what a killed session leaves, stops the recorder and deletes the video.
-const recordScript = `f=` + recordDevicePath + `
-screenrecord --time-limit 0 $f &
+// recordScript runs on the device with the video's path as f. It finalizes the video when a line or
+// end of input arrives.
+const recordScript = `screenrecord --time-limit 0 $f &
 pid=$!
 sleep 0.5
 kill -0 $pid 2>/dev/null || exit 1
 echo recording
-read -r how
+read -r _
 kill -INT $pid 2>/dev/null
-wait $pid
-[ "$how" = keep ] || rm -f $f`
+wait $pid`
+
+// recordWrapper runs on this Mac. It records until a line or end of input arrives, then copies the
+// video off the device and deletes it there, so a killed session leaves its video at the printed
+// path and nothing on the device. It holds the device lock as fd 3, which adb must not inherit.
+const recordWrapper = `trap '' PIPE
+serial=$1 remote=$2 path=$3
+adb -s "$serial" shell -T "f=$remote
+$4" 3>&-
+adb -s "$serial" pull "$remote" "$path.part" 3>&- </dev/null >/dev/null 2>&1 && mv -f "$path.part" "$path"
+saved=$?
+rm -f "$path.part"
+adb -s "$serial" shell "rm -f $remote" 3>&- </dev/null
+exit $saved`
 
 func (a *androidBackend) startRecording(ctx context.Context, path string) error {
 	if a.recording != nil {
 		return fmt.Errorf("already recording to %s. Run record stop first", a.recordPath)
 	}
-	// This adb process holds the device lock until the recorder on the device has exited.
-	command := exec.Command("adb", "-s", a.serial, "shell", "-T", recordScript)
+	// The ADB server outlives the recorder, so it must not start as one of its children.
+	if _, err := a.run(ctx, "get-state"); err != nil {
+		return err
+	}
+	remote := recordDevicePrefix + strings.ToLower(rand.Text()) + ".mp4"
+	command := exec.Command("/bin/sh", "-c", recordWrapper, "sh", a.serial, remote, path, recordScript)
 	command.ExtraFiles = []*os.File{a.lock}
 	recording, err := recorder.Start(ctx, command, "recording")
 	if err != nil {
@@ -55,15 +71,8 @@ func (a *androidBackend) stopRecording() (protocol.Result, error) {
 	if err := recording.Stop(recordStopWait); err != nil {
 		return protocol.Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), recordPullLimit)
-	defer cancel()
-	_, pullErr := a.run(ctx, "pull", recordDevicePath, path)
-	_, removeErr := a.run(ctx, "shell", "rm", "-f", recordDevicePath)
-	if pullErr != nil {
-		return protocol.Result{}, fmt.Errorf("copy the recording from the device: %w", pullErr)
-	}
 	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
 		return protocol.Result{}, errors.New("the device wrote no video")
 	}
-	return protocol.Result{Path: path}, removeErr
+	return protocol.Result{Path: path}, nil
 }
