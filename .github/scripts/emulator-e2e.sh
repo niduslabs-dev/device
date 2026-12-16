@@ -34,7 +34,8 @@ if out=$("$device" use android --as second 2>&1); then fail "a second session go
 [ "$code" -eq 3 ] || fail "a taken device exited with $code, not 3: $out"
 
 step "open Settings"
-out=$(d open com.android.settings)
+# A cold emulator can have no active window for a while after the app is started.
+out=$(d open com.android.settings) || out=$(d wait "Network & internet" --timeout 60)
 echo "$out"
 
 step "verified tap"
@@ -59,13 +60,16 @@ has "unchanged" "$out"
 step "type"
 adb -s "$serial" shell am force-stop com.android.settings
 adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
+# The field moves while the search screen loads, and a type at where it was sends nothing.
+typed=
 for _ in $(seq 15); do
-    field=$(ref '.role == "text-field" or .role == "search-field"') && break
-    field=
+    if field=$(ref '.role == "text-field" or .role == "search-field"') && d type "$field" "battery" >/dev/null; then
+        typed=1
+        break
+    fi
     sleep 1
 done
-[ -n "$field" ] || fail "no search field: $(d see)"
-d type "$field" "battery" >/dev/null
+[ -n "$typed" ] || fail "could not type in the search field: $(d see)"
 out=$(d see)
 echo "$out"
 has '= "battery"' "$out"

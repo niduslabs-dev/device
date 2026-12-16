@@ -62,6 +62,9 @@ jobs:
           adb -s emulator-5554 shell settings put global transition_animation_scale 0
           adb -s emulator-5554 shell settings put global animator_duration_scale 0
           adb -s emulator-5554 shell settings put global hide_error_dialogs 1
+          # The first start of an app after boot is much slower than the rest.
+          timeout 90 adb -s emulator-5554 shell am start -W -a android.settings.SETTINGS
+          adb -s emulator-5554 shell am force-stop com.android.settings
 
       - name: End to end
         timeout-minutes: 6
