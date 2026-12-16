@@ -42,6 +42,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `xcodebuild`, `xcrun` and `simctl` get the lock and start no daemon that keeps it (checked on Xcode 27.3 by sampling `lsof` on the lock file through a reservation, a release and a killed runner). Recheck the same way before giving the lock to a new command.
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
 - An iOS start that fails must have exited and been uninstalled before the fallback runner starts.
+- iOS system alerts are SpringBoard's and are not in the app's tree: the runner checks for one on every command and reads it instead of the app. Android's are the active window, marked by the owning package in `Helper.java`. On both, a tap is refused if a system dialog appeared or went away since the last read.
 - A mutation is dispatched once and never retried. A backend error is an unknown outcome unless it wraps `ErrNotSent`, `ErrUnsupported` or `ErrBackendStopped`.
 - A tap or type on a ref is hit-tested against the last printed screen before anything is sent. Backends fill in `Order` and `End` (paint order, over the whole tree, not just the elements they return), `Blocks` (takes a touch) and a `keyboard` element while the software keyboard is up. Screens are compared without those fields.
 - Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.

@@ -25,6 +25,19 @@ private struct Element: Encodable {
     var end = 0
     let blocks: Bool
 
+    /// The line that says a system dialog is up, ahead of the dialog's own elements.
+    init(systemDialog title: String, frame: CGRect) {
+        label = title.isEmpty ? "System dialog" : title
+        id = ""
+        role = "system-dialog"
+        value = nil
+        blocks = false
+        x = Int(frame.minX)
+        y = Int(frame.minY)
+        width = Int(frame.width)
+        height = Int(frame.height)
+    }
+
     var isField: Bool { ["text-field", "secure-text-field", "text-view", "search-field"].contains(role) }
 
     init?(_ snapshot: any XCUIElementSnapshot, on screen: CGRect) {
@@ -222,6 +235,10 @@ private final class Session {
     /// An idle check that takes longer than this waited for something.
     private let idleThreshold: TimeInterval = 0.05
     private var app: XCUIApplication?
+    /// System alerts, such as permission prompts, belong to SpringBoard and are not in the app's tree.
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// Whether the last snapshot was of a system dialog, which is what a tap's point refers to.
+    private var readDialog = false
 
     init(lease: Lease) {
         self.lease = lease
@@ -240,9 +257,28 @@ private final class Session {
             return Reply()
         }
         guard let app else { return .notSent("open an app first") }
-        guard app.state == .runningForeground else {
+        let dialog = systemDialog()
+        guard dialog != nil || app.state == .runningForeground else {
             return .notSent("the app opened in this session is not in the foreground")
         }
+        if let dialog {
+            switch command.op {
+            case "snapshot":
+                if let elements = try read(dialog: dialog) {
+                    readDialog = true
+                    return Reply(elements: elements)
+                }
+            case "tap", "hold":
+                guard readDialog else {
+                    return .notSent("a system dialog appeared over the app. Run see, then tap one of its buttons.")
+                }
+            default:
+                return .notSent("a system dialog is over the app. Tap one of its buttons first.")
+            }
+        } else if readDialog, command.op == "tap" || command.op == "hold" {
+            return .notSent("the system dialog is gone. Run see for the screen.")
+        }
+        if command.op == "snapshot" { readDialog = false }
 
         switch command.op {
         case "snapshot":
@@ -265,11 +301,12 @@ private final class Session {
             if command.op == "fill" {
                 return try fill(command.text ?? "", at: point, in: app)
             }
-            let frame = app.frame
+            let target = dialog == nil ? app : springboard
+            let frame = target.frame
             guard frame.contains(point) else {
                 return .notSent("the element is outside the app")
             }
-            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let origin = target.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             try lease.check()
             origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY)).tap()
             return Reply()
@@ -298,6 +335,24 @@ private final class Session {
         default:
             return Reply(error: "unsupported iOS operation: \(command.op)")
         }
+    }
+
+    private func systemDialog() -> XCUIElement? {
+        let alert = springboard.alerts.firstMatch
+        return alert.exists ? alert : nil
+    }
+
+    /// The dialog's elements, or nil if it went away before it could be read.
+    private func read(dialog: XCUIElement) throws -> [Element]? {
+        guard let snapshot = try? dialog.snapshot() else {
+            try lease.check()
+            return nil
+        }
+        let screen = springboard.frame
+        var elements = [Element(systemDialog: snapshot.label, frame: snapshot.frame.intersection(screen).integral)]
+        var order = 0
+        appendChildren(of: snapshot, on: screen, order: &order, to: &elements)
+        return elements
     }
 
     private func fill(_ text: String, at point: CGPoint, in app: XCUIApplication) throws -> Reply {

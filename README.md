@@ -69,6 +69,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 
 - Every action prints the new screen, one element per line: `e3  button  "Account"`. A text field's contents follow as `= "..."`.
 - Refs belong to the last printed screen. A ref from an older screen sends nothing.
+- A system dialog, such as a permission prompt or Android's "keeps stopping", starts with a `system-dialog` line, followed by its text and buttons: `e8  system-dialog  "Allow “Notes” to use your location?"`. Answer it by tapping a button's ref. If the dialog appeared or went away after the last printed screen, a tap sends nothing and says so.
 - `--json` prints elements with their frames (points on iOS, pixels on Android). Errors come as `{"error":{"code":"…","message":"…"}}`.
 
 ## Error codes
@@ -93,6 +94,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
 - iOS `type` replaces text with Select All and Delete. iOS `back` needs a single Back button.
 - Android `type` sets the text through accessibility. It doesn't focus the field or bring up the keyboard.
+- A system dialog can take a second or two to appear, after the tap's screen is printed. Use `tap --expect`, `wait` or `see`. Android's permission prompts also ignore taps in their first moment: if the prompt is still there, tap again.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
 - An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
 

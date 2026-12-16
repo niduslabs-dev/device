@@ -65,6 +65,9 @@ public final class Helper {
     private long events;
 
     private long eventsAtRead;
+
+    /** Whether the last snapshot was of a system dialog, which is what a touch's point refers to. */
+    private boolean dialogAtRead;
     private final Object eventLock = new Object();
 
     /** Thrown when a request fails before any input was sent. */
@@ -236,7 +239,11 @@ public final class Helper {
         try {
             // A tap during a transition can be dropped, so let the screen go quiet first.
             idle();
-            inert = !takesInput(root(), x, y, 0);
+            AccessibilityNodeInfo root = root();
+            sameDialog(root);
+            inert = !takesInput(root, x, y, 0);
+        } catch (Unsent error) {
+            throw error;
         } catch (Exception error) {
             throw new Unsent(String.valueOf(error));
         }
@@ -261,7 +268,11 @@ public final class Helper {
             arguments.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             idle();
-            field = editableAt(root(), x, y, 0);
+            AccessibilityNodeInfo root = root();
+            sameDialog(root);
+            field = editableAt(root, x, y, 0);
+        } catch (Unsent error) {
+            throw error;
         } catch (Exception error) {
             throw new Unsent("the field could not be read");
         }
@@ -270,6 +281,24 @@ public final class Helper {
         }
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
             throw new IllegalStateException("the field did not confirm the new text");
+        }
+    }
+
+    /** Permission prompts, installer prompts and the system's own dialogs, such as "keeps stopping". */
+    private static boolean isSystemDialog(AccessibilityNodeInfo root) {
+        String owner = String.valueOf(root.getPackageName());
+        return owner.equals("android")
+                || owner.endsWith(".permissioncontroller")
+                || owner.endsWith(".packageinstaller");
+    }
+
+    private void sameDialog(AccessibilityNodeInfo root) throws Unsent {
+        boolean now = isSystemDialog(root);
+        if (now && !dialogAtRead) {
+            throw new Unsent("a system dialog appeared over the app. Run see, then tap one of its buttons.");
+        }
+        if (!now && dialogAtRead) {
+            throw new Unsent("the system dialog is gone. Run see for the screen.");
         }
     }
 
@@ -414,7 +443,12 @@ public final class Helper {
         Point size = new Point();
         display.getRealSize(size);
         StringBuilder xml = new StringBuilder(64 * 1024);
-        xml.append("<hierarchy rotation=\"").append(display.getRotation()).append("\">");
+        dialogAtRead = isSystemDialog(root);
+        xml.append("<hierarchy rotation=\"").append(display.getRotation()).append('"');
+        if (dialogAtRead) {
+            xml.append(" system-dialog=\"true\"");
+        }
+        xml.append('>');
         write(xml, root, size, 0);
         for (AccessibilityWindowInfo window : automation.getWindows()) {
             if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {

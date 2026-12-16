@@ -237,6 +237,7 @@ func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	root := &xmlNode{index: -1}
 	open := []*xmlNode{root}
+	systemDialog := false
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -250,6 +251,11 @@ func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 			continue
 		}
 		start, ok := tok.(xml.StartElement)
+		if ok && start.Name.Local == "hierarchy" {
+			for _, attr := range start.Attr {
+				systemDialog = systemDialog || attr.Name.Local == "system-dialog" && attr.Value == "true"
+			}
+		}
 		if !ok || start.Name.Local != "node" {
 			continue
 		}
@@ -281,7 +287,38 @@ func parseAndroidXML(data []byte) ([]protocol.Element, error) {
 		}
 	}
 	number(root)
+	if systemDialog {
+		out = markSystemDialog(out)
+	}
 	return out, nil
+}
+
+// markSystemDialog puts a line ahead of a system dialog's elements that says what it is, named by
+// the dialog's first text.
+func markSystemDialog(elements []protocol.Element) []protocol.Element {
+	mark := protocol.Element{Role: "system-dialog", Label: "System dialog"}
+	left, top, right, bottom := -1, -1, 0, 0
+	named := false
+	for _, element := range elements {
+		if element.Label == "" || element.Width <= 0 || element.Height <= 0 {
+			continue
+		}
+		if !named {
+			mark.Label, named = element.Label, true
+		}
+		if left < 0 || element.X < left {
+			left = element.X
+		}
+		if top < 0 || element.Y < top {
+			top = element.Y
+		}
+		right, bottom = max(right, element.X+element.Width), max(bottom, element.Y+element.Height)
+	}
+	if !named {
+		return elements
+	}
+	mark.X, mark.Y, mark.Width, mark.Height = left, top, right-left, bottom-top
+	return append([]protocol.Element{mark}, elements...)
 }
 
 func androidElement(attrs map[string]string) (protocol.Element, bool) {
