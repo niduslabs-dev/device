@@ -24,7 +24,7 @@ const (
 	maxResponseBytes = 8 << 20
 	useTimeout       = 6 * time.Minute
 	doneTimeout      = 30 * time.Second
-	orphanWait       = 20 * time.Second
+	orphanWait       = 60 * time.Second
 	orphanPoll       = 200 * time.Millisecond
 )
 
