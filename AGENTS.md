@@ -1,6 +1,6 @@
 # Device
 
-Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android emulator. How to use it is in [README.md](README.md); this file is for working on it.
+Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android emulator. It runs on macOS, and on Linux for Android only. How to use it is in [README.md](README.md); this file is for working on it.
 
 ## Start here
 
@@ -25,7 +25,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
 - `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text and Back.
-- After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it. Building the CLI doesn't need Java.
+- After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it; CI rebuilds the dex and fails if it differs. Building the CLI doesn't need Java.
 - `./internal/ios/build-runner.sh` writes the runner archive into `internal/ios/prebuilt/` for go:embed. It is gitignored and named by a hash of the runner source, so run it again after editing `apple/` and before building a binary to release. The CLI must build and work without it.
 
 ## After an Xcode update
@@ -46,7 +46,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 ## Invariants
 
 - A device has one driver for its whole workflow. Keep the lock until cleanup is safe.
-- The lock is a `flock` on a file. Child processes that touch the device get the file in `ExtraFiles`, so the lock outlives a killed runner for as long as they run. Never pass it to a process that can start a daemon (`adb start-server` runs without it).
+- The lock belongs to an open file description: a `flock` on macOS, and an OFD `fcntl` lock on Linux, where a flock can't be queried without taking it (`lock_darwin.go`, `lock_linux.go`). Child processes that touch the device get the file in `ExtraFiles`, so the lock outlives a killed runner for as long as they run. Never pass it to a process that can start a daemon (`adb start-server` runs without it).
 - `xcodebuild`, `xcrun` and `simctl` get the lock and start no daemon that keeps it (checked on Xcode 27.3 by sampling `lsof` on the lock file through a reservation, a release and a killed runner). Recheck the same way before giving the lock to a new command.
 - After `done` an iOS session's runner process parks (`internal/session/warm.go`): it keeps the lock and the backend, drops its token and answers status as unreserved. A later `use` takes it over with `/adopt`, so the lock never changes hands and `viewMu` decides between two callers. A runner is handed over only to the same executable and only after `Park` answered; otherwise it releases in full and the caller starts cold. A call's token is checked in the same critical section that admits it, or a call from the ended session could run in the next one. State added to a parkable backend or to the XCTest runner's `Session` must be cleared by `Park` and `reset`.
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
@@ -67,12 +67,13 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 ## Releasing
 
 - Push a tag `vX.Y.Z` on a commit that CI passed on. `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. Run the workflow by hand with `dry_run` to build without secrets or publishing.
-- Installed copies update from two asset names: `device-macos.tar.gz` (with `device` at its root) and `checksums.txt`. Don't rename them, and keep `device --version` printing exactly `device X.Y.Z`: `update` checks it.
+- Installed copies update from `device_<version>_<os>_<arch>.tar.gz` (`darwin` or `linux`, `arm64` or `amd64`, `device` at its root) and `checksums.txt`. Don't rename them, and keep `device --version` printing exactly `device X.Y.Z`: `update` checks it.
 - An update leaves running sessions on their old runner. Keep `/status`, `/release` and the session record readable across versions, and add to `/call` only with `omitempty` fields or new operations, which an old runner refuses with a 400 before acting (the client turns that into `session_outdated`).
 
 ## Checks
 
-- Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`.
+- Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`. `GOOS=linux go vet ./...` catches most Linux-only breaks on a Mac.
+- CI runs the tests on macOS, Ubuntu amd64 and Ubuntu arm64. `.github/workflows/emulator.yml` drives a real emulator on Linux with `.github/scripts/emulator-e2e.sh`.
 - Use local fixtures when testing actions and snapshots.
 - One agent drives a simulator or emulator at a time. Release your session with `done` after live checks.
 - Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE` (a Go duration). Neither is part of the CLI.

@@ -1,16 +1,18 @@
-# Builds device as a universal macOS binary with the iOS runner embedded, signs it with the
-# Developer ID and the hardened runtime, notarizes it (a bare binary can't be stapled), and
-# publishes device-macos.tar.gz and checksums.txt as the latest GitHub release. Installed
-# copies update from those two names.
+# Builds device for macOS and Linux and publishes it as the latest GitHub release, as
+# device_<version>_<os>_<arch>.tar.gz (darwin and linux, arm64 and amd64) and checksums.txt.
+# `device update` builds those names, so they don't change.
+# - macOS: one binary per architecture, each with the iOS runner embedded, signed with the
+#   Developer ID and the hardened runtime, and notarized (a bare binary can't be stapled).
+# - Linux: unsigned, built without any secret.
 #
 # Runs on a pushed tag vX.Y.Z; the notes are that version's section in RELEASE_NOTES.md.
 # Never on pull requests. The secrets belong to the `release` environment (tags v* only).
 #
-# Dry run (by hand, dry_run ticked): tests, builds and packs ad hoc, then stops. It takes no
-# environment, so it reads no secret and publishes nothing; safe to run from any branch.
+# Dry run (by hand, dry_run ticked): tests, builds and packs everything, macOS ad hoc, then stops.
+# It takes no environment, so it reads no secret and publishes nothing; safe to run from any branch.
 #
-# Two jobs: `build` (macOS, read-only token) hands the assets to `publish` (Linux), the only
-# job that can write to the repo.
+# `build` (macOS) and `linux` hand their archives to `assemble`, which writes checksums.txt.
+# `publish` is the only job that can write to the repo.
 name: Release
 
 on:
@@ -103,21 +105,24 @@ jobs:
           internal/ios/build-runner.sh
           [ "$(find internal/ios/prebuilt -name 'runner-*.tar.gz' | wc -l)" -eq 1 ]
 
-      - name: Build the universal binary
+      - name: Build the binaries
         run: |
           for ARCH in arm64 amd64; do
             CGO_ENABLED=0 GOOS=darwin GOARCH=$ARCH go build -trimpath \
               -ldflags "-s -w -X niduslabs.dev/device/internal/version.Version=$VERSION" \
               -o "$RUNNER_TEMP/device-$ARCH" ./cmd/device
           done
-          mkdir "$RUNNER_TEMP/bin"
-          BIN=$RUNNER_TEMP/bin/device
-          lipo -create "$RUNNER_TEMP/device-arm64" "$RUNNER_TEMP/device-amd64" -output "$BIN"
-          ARCHS=$(lipo -archs "$BIN")
-          [[ " $ARCHS " == *" arm64 "* && " $ARCHS " == *" x86_64 "* ]]
+          BINS=$RUNNER_TEMP/bin
+          mkdir -p "$BINS/arm64" "$BINS/amd64"
+          cp "$RUNNER_TEMP/device-arm64" "$BINS/arm64/device"
+          cp "$RUNNER_TEMP/device-amd64" "$BINS/amd64/device"
+          [ "$(lipo -archs "$BINS/arm64/device")" = arm64 ]
+          [ "$(lipo -archs "$BINS/amd64/device")" = x86_64 ]
           RUNNER=$(basename internal/ios/prebuilt/runner-*.tar.gz)
-          LC_ALL=C grep -qa "$RUNNER" "$BIN"
-          echo "BIN=$BIN" >> "$GITHUB_ENV"
+          for ARCH in arm64 amd64; do
+            LC_ALL=C grep -qa "$RUNNER" "$BINS/$ARCH/device"
+          done
+          echo "BINS=$BINS" >> "$GITHUB_ENV"
 
       # A throwaway keychain with a random password, for this job only.
       - name: Import the Developer ID certificate
@@ -144,16 +149,19 @@ jobs:
 
       - name: Sign
         run: |
-          if [ "$DRY_RUN" = true ]; then
-            codesign --force --identifier dev.niduslabs.device --options runtime -s - "$BIN"
-          else
-            codesign --force --identifier dev.niduslabs.device --options runtime --timestamp -s "$IDENTITY" "$BIN"
-            SIGNED=$(codesign -dvv "$BIN" 2>&1)
-            grep -q 'Authority=Developer ID Application' <<< "$SIGNED"
-          fi
-          codesign --verify --strict --verbose=2 "$BIN"
-          codesign -dvv "$BIN" 2>&1 | grep -q 'flags=.*runtime'
-          [ "$("$BIN" --version)" = "device $VERSION" ]
+          for ARCH in arm64 amd64; do
+            BIN=$BINS/$ARCH/device
+            if [ "$DRY_RUN" = true ]; then
+              codesign --force --identifier dev.niduslabs.device --options runtime -s - "$BIN"
+            else
+              codesign --force --identifier dev.niduslabs.device --options runtime --timestamp -s "$IDENTITY" "$BIN"
+              SIGNED=$(codesign -dvv "$BIN" 2>&1)
+              grep -q 'Authority=Developer ID Application' <<< "$SIGNED"
+            fi
+            codesign --verify --strict --verbose=2 "$BIN"
+            codesign -dvv "$BIN" 2>&1 | grep -q 'flags=.*runtime'
+          done
+          [ "$("$BINS/arm64/device" --version)" = "device $VERSION" ]
 
       # The .p8 is on disk for this step only. notarytool takes a zip.
       - name: Notarize
@@ -168,7 +176,7 @@ jobs:
           trap 'rm -f "$KEY"' EXIT
           (umask 077; printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY")
           ZIP=$RUNNER_TEMP/device.zip
-          ditto -c -k "$BIN" "$ZIP"
+          ditto -c -k "$BINS" "$ZIP"
           RESULT=$RUNNER_TEMP/notary.json
           xcrun notarytool submit "$ZIP" --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
             --wait --timeout 25m --output-format json | tee "$RESULT"
@@ -179,17 +187,18 @@ jobs:
 
       - name: Pack
         run: |
-          COPYFILE_DISABLE=1 tar -czf "$OUT/device-macos.tar.gz" -C "$(dirname "$BIN")" device
-          (cd "$OUT" && shasum -a 256 device-macos.tar.gz > checksums.txt && cat checksums.txt)
-          mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf "$OUT/device-macos.tar.gz" -C "$RUNNER_TEMP/unpacked" device
-          codesign --verify --strict "$RUNNER_TEMP/unpacked/device"
-          [ "$("$RUNNER_TEMP/unpacked/device" --version)" = "device $VERSION" ]
+          for ARCH in arm64 amd64; do
+            ARCHIVE=$OUT/device_${VERSION}_darwin_$ARCH.tar.gz
+            COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$BINS/$ARCH" device
+            mkdir -p "$RUNNER_TEMP/unpacked/$ARCH"
+            tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/unpacked/$ARCH" device
+            codesign --verify --strict "$RUNNER_TEMP/unpacked/$ARCH/device"
+          done
+          [ "$("$RUNNER_TEMP/unpacked/arm64/device" --version)" = "device $VERSION" ]
 
-      - if: env.DRY_RUN != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
+          name: macos
           path: ${{ env.OUT }}
           if-no-files-found: error
           retention-days: 7
@@ -201,8 +210,89 @@ jobs:
           security list-keychains -d user -s login.keychain-db
           rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/asc-key.p8"
 
-  publish:
+  linux:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Test
+        timeout-minutes: 10
+        run: .github/scripts/test.sh
+
+      - name: Build and pack
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          for ARCH in amd64 arm64; do
+            DIR=$RUNNER_TEMP/bin/$ARCH
+            mkdir -p "$DIR"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH go build -trimpath \
+              -ldflags "-s -w -X niduslabs.dev/device/internal/version.Version=$VERSION" \
+              -o "$DIR/device" ./cmd/device
+            tar -czf "$RUNNER_TEMP/out/device_${VERSION}_linux_$ARCH.tar.gz" --owner=0 --group=0 -C "$DIR" device
+          done
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/out/device_${VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP/unpacked" device
+          [ "$("$RUNNER_TEMP/unpacked/device" --version)" = "device $VERSION" ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: [build, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: out
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: out
+
+      - name: Checksums
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd out
+          ASSETS=()
+          for PLATFORM in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+            ASSETS+=("device_${VERSION}_$PLATFORM.tar.gz")
+          done
+          sha256sum "${ASSETS[@]}" > checksums.txt
+          cat checksums.txt
+          sha256sum -c checksums.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build, assemble]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -220,4 +310,4 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --title "Device $VERSION" \
-            --notes-file out/notes.md --latest out/device-macos.tar.gz out/checksums.txt
+            --notes-file out/notes.md --latest out/device_*.tar.gz out/checksums.txt

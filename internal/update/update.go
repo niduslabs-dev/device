@@ -42,19 +42,14 @@ const (
 
 var versionPattern = regexp.MustCompile(`^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$`)
 
-var errNotFound = errors.New("not found")
+var (
+	errNotFound  = errors.New("not found")
+	errNotListed = errors.New("not listed in the checksums")
+)
 
-// assetsFor names the release assets a platform can install, best first. They are the same in
-// every release, except that older releases have only the universal macOS archive.
-func assetsFor(goos, goarch string) []string {
-	if goos != "darwin" {
-		return []string{"device-" + goos + "-" + goarch + ".tar.gz"}
-	}
-	arch := goarch
-	if arch == "amd64" {
-		arch = "x86_64"
-	}
-	return []string{"device-macos-" + arch + ".tar.gz", "device-macos.tar.gz"}
+// assetFor names the release asset with the binary of a version for a platform.
+func assetFor(version, goos, goarch string) string {
+	return "device_" + version + "_" + goos + "_" + goarch + ".tar.gz"
 }
 
 // Updater installs a release over Executable.
@@ -63,8 +58,8 @@ type Updater struct {
 	Current    string
 	Executable string
 	Out        io.Writer
-	// Assets are the archives to look for in a release, best first. Nil means this machine's.
-	Assets []string
+	// OS and Arch pick the release asset, as GOOS and GOARCH. Empty means this machine's.
+	OS, Arch string
 	// Progress gets a line that rewrites itself while downloading. Nil shows none.
 	Progress io.Writer
 }
@@ -130,7 +125,18 @@ func (u Updater) Run(ctx context.Context, wanted string) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 	release := u.Base + "/releases/download/v" + version + "/"
-	asset, want, err := u.checksum(ctx, release+Checksums)
+	goos, goarch := u.OS, u.Arch
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = nativeArch()
+	}
+	asset := assetFor(version, goos, goarch)
+	want, err := u.checksum(ctx, release+Checksums, asset)
+	if errors.Is(err, errNotListed) {
+		return fmt.Errorf("The device %s release has no build for %s %s. Nothing was changed.", version, goos, goarch)
+	}
 	if errors.Is(err, errNotFound) {
 		return fmt.Errorf("There is no device %s release.", version)
 	}
@@ -204,35 +210,25 @@ func get(ctx context.Context, address string) (*http.Response, error) {
 	}
 }
 
-// checksum picks the best asset the release lists, and returns it with its SHA-256.
-func (u Updater) checksum(ctx context.Context, address string) (asset, sum string, err error) {
+func (u Updater) checksum(ctx context.Context, address, asset string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	response, err := get(ctx, address)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxListBytes))
 	if err != nil {
-		return "", "", interrupted(err)
+		return "", interrupted(err)
 	}
-	listed := map[string]string{}
 	for line := range strings.Lines(string(data)) {
-		if fields := strings.Fields(line); len(fields) == 2 {
-			listed[strings.TrimPrefix(fields[1], "*")] = strings.ToLower(fields[0])
+		fields := strings.Fields(line)
+		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == asset {
+			return strings.ToLower(fields[0]), nil
 		}
 	}
-	assets := u.Assets
-	if assets == nil {
-		assets = assetsFor(runtime.GOOS, nativeArch())
-	}
-	for _, name := range assets {
-		if sum, ok := listed[name]; ok {
-			return name, sum, nil
-		}
-	}
-	return "", "", fmt.Errorf("The release has no checksum for %s. Nothing was changed.", assets[len(assets)-1])
+	return "", errNotListed
 }
 
 func (u Updater) download(ctx context.Context, address, asset, version string, into io.Writer) (string, error) {

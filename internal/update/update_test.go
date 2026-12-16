@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var hostArchive = assetsFor(runtime.GOOS, nativeArch())[len(assetsFor(runtime.GOOS, nativeArch()))-1]
+func hostAsset(version string) string { return assetFor(version, runtime.GOOS, nativeArch()) }
 
 const oldBinary = "#!/bin/sh\necho device 0.2.0\n"
 
@@ -72,9 +72,9 @@ func serve(t *testing.T, latest string, releases map[string]fakeRelease) string 
 		for version, published := range releases {
 			switch r.URL.Path {
 			case "/releases/download/v" + version + "/" + Checksums:
-				fmt.Fprintf(w, "%s  %s\n", published.checksum, hostArchive)
+				fmt.Fprintf(w, "%s  %s\n", published.checksum, hostAsset(version))
 				return
-			case "/releases/download/v" + version + "/" + hostArchive:
+			case "/releases/download/v" + version + "/" + hostAsset(version):
 				w.Header().Set("Content-Length", strconv.Itoa(len(published.archive)))
 				if published.truncate {
 					w.Write(published.archive[:len(published.archive)/2])
@@ -246,36 +246,34 @@ func TestNoticeOffline(t *testing.T) {
 	}
 }
 
-func TestAssetsFor(t *testing.T) {
-	for _, test := range []struct {
-		goos, goarch string
-		want         []string
-	}{
-		{"darwin", "arm64", []string{"device-macos-arm64.tar.gz", "device-macos.tar.gz"}},
-		{"darwin", "amd64", []string{"device-macos-x86_64.tar.gz", "device-macos.tar.gz"}},
-		{"linux", "amd64", []string{"device-linux-amd64.tar.gz"}},
-		{"linux", "arm64", []string{"device-linux-arm64.tar.gz"}},
+func TestAssetFor(t *testing.T) {
+	for _, test := range []struct{ goos, goarch, want string }{
+		{"darwin", "arm64", "device_0.5.0_darwin_arm64.tar.gz"},
+		{"darwin", "amd64", "device_0.5.0_darwin_amd64.tar.gz"},
+		{"linux", "amd64", "device_0.5.0_linux_amd64.tar.gz"},
+		{"linux", "arm64", "device_0.5.0_linux_arm64.tar.gz"},
 	} {
-		if got := assetsFor(test.goos, test.goarch); !slices.Equal(got, test.want) {
-			t.Errorf("assetsFor(%s, %s) = %v, want %v", test.goos, test.goarch, got, test.want)
+		if got := assetFor("0.5.0", test.goos, test.goarch); got != test.want {
+			t.Errorf("assetFor(%s, %s) = %s, want %s", test.goos, test.goarch, got, test.want)
 		}
 	}
 }
 
-func TestPicksTheThinAsset(t *testing.T) {
-	const thin, universal = "device-macos-arm64.tar.gz", "device-macos.tar.gz"
+func TestPicksTheAssetOfThePlatform(t *testing.T) {
+	all := []string{"device_0.5.0_darwin_amd64.tar.gz", "device_0.5.0_darwin_arm64.tar.gz", "device_0.5.0_linux_amd64.tar.gz", "device_0.5.0_linux_arm64.tar.gz"}
 	for _, test := range []struct {
-		name   string
-		listed []string
-		want   string
+		name, goos, goarch string
+		listed             []string
+		want, err          string
 	}{
-		{"release with both", []string{universal, "device-macos-x86_64.tar.gz", thin}, thin},
-		{"older release", []string{universal}, universal},
-		{"other architecture only", []string{"device-macos-x86_64.tar.gz", universal}, universal},
+		{name: "Apple silicon", goos: "darwin", goarch: "arm64", listed: all, want: all[1]},
+		{name: "Intel Mac", goos: "darwin", goarch: "amd64", listed: all, want: all[0]},
+		{name: "Linux arm64", goos: "linux", goarch: "arm64", listed: all, want: all[3]},
+		{name: "release with the old names", goos: "darwin", goarch: "arm64", listed: []string{"device-macos.tar.gz"}, err: "The device 0.5.0 release has no build for darwin arm64. Nothing was changed."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			packed := pack(t, script("0.5.0"))
-			var downloaded atomic.Value
+			var downloaded string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				name, _ := strings.CutPrefix(r.URL.Path, "/releases/download/v0.5.0/")
 				switch {
@@ -284,7 +282,7 @@ func TestPicksTheThinAsset(t *testing.T) {
 						fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(packed), asset)
 					}
 				case slices.Contains(test.listed, name):
-					downloaded.Store(name)
+					downloaded = name
 					w.Write(packed)
 				default:
 					http.NotFound(w, r)
@@ -295,12 +293,17 @@ func TestPicksTheThinAsset(t *testing.T) {
 			if err := os.WriteFile(executable, []byte(oldBinary), 0755); err != nil {
 				t.Fatal(err)
 			}
-			updater := Updater{Base: server.URL, Current: "0.2.0", Executable: executable, Out: io.Discard, Assets: assetsFor("darwin", "arm64")}
-			if err := updater.Run(context.Background(), "0.5.0"); err != nil {
-				t.Fatal(err)
+			updater := Updater{Base: server.URL, Current: "0.2.0", Executable: executable, Out: io.Discard, OS: test.goos, Arch: test.goarch}
+			err := updater.Run(context.Background(), "0.5.0")
+			server.Close()
+			if test.err != "" {
+				if err == nil || err.Error() != test.err {
+					t.Fatalf("err = %v, want %s", err, test.err)
+				}
+				return
 			}
-			if downloaded.Load() != test.want {
-				t.Fatalf("downloaded %v, want %s", downloaded.Load(), test.want)
+			if err != nil || downloaded != test.want {
+				t.Fatalf("downloaded %q, want %s (%v)", downloaded, test.want, err)
 			}
 		})
 	}

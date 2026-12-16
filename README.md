@@ -21,25 +21,33 @@ $ device 3y3gq4ej done
 
 ## Requirements
 
-- A Mac.
+- macOS or Linux (amd64 or arm64). iOS needs a Mac. On Linux, Device drives Android only.
 - iOS: Xcode and a booted simulator. Developed on Xcode 27.3 and iOS 27.3.
 - Android: `adb` on PATH and a running emulator with Android 14 or newer. Tested on Android 16.
 
 ## Install
 
-The release is one universal binary, signed with a Developer ID and notarized. Put it in any folder on your PATH, for example:
+Each release has one binary per platform: `device_<version>_<os>_<arch>.tar.gz`, for `darwin` or `linux` and `arm64` or `amd64`. The macOS binaries are signed with a Developer ID and notarized.
+
+This installs the latest release in `~/.local/bin`. Use any folder on your PATH.
 
 ```sh
+version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/niduslabs-dev/device/releases/latest | sed 's|.*/v||')
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
 mkdir -p ~/.local/bin
-curl -fsSL https://github.com/niduslabs-dev/device/releases/latest/download/device-macos.tar.gz | tar -xz -C ~/.local/bin device
+curl -fsSL "https://github.com/niduslabs-dev/device/releases/download/v$version/device_${version}_${os}_${arch}.tar.gz" | tar -xz -C ~/.local/bin device
 device --version
 ```
 
 SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/niduslabs-dev/device/releases).
 
+On Linux, sessions and locks are kept in `$XDG_STATE_HOME/nidus-device`, or `~/.local/state/nidus-device`.
+
 ## Update
 
 - `device update` installs the latest release. `device update 0.1.0` installs that version.
+- A copy installed with Homebrew is left alone: run `brew upgrade device`.
 - It verifies the checksum and runs the new binary before replacing the old one. Sessions that are open keep running on their old version until `done`.
 - It never updates by itself. Plain `device` mentions a newer release, checking at most once a day.
 
@@ -126,7 +134,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 
 ## Building from source
 
-Go 1.24 or newer. The first step embeds the iOS runner and needs Xcode; without it the binary builds the runner on first use and caches it.
+Go 1.24 or newer. On a Mac, the first step embeds the iOS runner and needs Xcode; without it the binary builds the runner on first use and caches it. On Linux, skip it.
 
 ```sh
 ./internal/ios/build-runner.sh
