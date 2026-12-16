@@ -1,4 +1,4 @@
-package main
+package android
 
 import (
 	"bufio"
@@ -15,9 +15,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"niduslabs.dev/device/internal/protocol"
 )
 
-//go:embed android/helper.dex
+//go:embed helper/helper.dex
 var helperDex []byte
 
 const (
@@ -38,7 +40,7 @@ while pids=$(pidof ` + helperProcess + `); do
   sleep 0.1
 done`
 
-var errHelperStopped = errors.New("Android screen helper stopped; release this reservation and reserve again")
+var errHelperStopped = fmt.Errorf("Android screen helper stopped; %w", protocol.ErrBackendStopped)
 
 type helperResponse struct {
 	id   int

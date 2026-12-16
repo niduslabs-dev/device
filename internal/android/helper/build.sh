@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuilds android/helper.dex from Helper.java with javac and the Android SDK's d8.
+# Rebuilds helper.dex next to this script from Helper.java with javac and the Android SDK's d8.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 sdk=${ANDROID_HOME:-$HOME/Library/Android/sdk}

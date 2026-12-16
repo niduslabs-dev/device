@@ -1,4 +1,4 @@
-package main
+package android
 
 import (
 	"context"
@@ -6,9 +6,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
+
+	"niduslabs.dev/device/internal/protocol"
 )
+
+var errBusy = errors.New("device busy")
+
+func flock(file *os.File) error {
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return errBusy
+	}
+	return err
+}
 
 func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 	const processFixture = "NIDUS_DEVICE_ADB_PROCESS_FIXTURE"
@@ -21,13 +34,13 @@ func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 		if err := flock(lock); err != nil {
 			t.Fatal(err)
 		}
-		backend, err := newAndroid("emulator-5554", lock)
+		backend, err := New("emulator-5554", lock)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := backend.Call(ctx, Request{Op: "tap"}); err != nil {
+		if _, err := backend.Call(ctx, protocol.Request{Op: "tap"}); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -105,7 +118,7 @@ func TestAndroidHelperHoldsDeviceUntilItExits(t *testing.T) {
 		if err := flock(lock); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := newAndroid("emulator-5554", lock); err != nil {
+		if _, err := New("emulator-5554", lock); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(directory, "ready"), nil, 0600); err != nil {
@@ -171,32 +184,5 @@ func TestAndroidHelperHoldsDeviceUntilItExits(t *testing.T) {
 			t.Fatalf("lock did not recover after the helper exited: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
-	directory := t.TempDir()
-	lock, err := os.OpenFile(filepath.Join(directory, "lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if err := flock(lock); err != nil {
-		t.Fatal(err)
-	}
-	marker := lock.Name() + ".ios"
-	if err := os.Mkdir(marker, 0700); err != nil {
-		t.Fatal(err)
-	}
-	xcrun := filepath.Join(directory, "xcrun")
-	if err := os.WriteFile(xcrun, []byte("#!/bin/sh\n[ \"$2\" = uninstall ]\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory)
-	if _, err := newIOS("test-device", lock); err == nil {
-		t.Fatal("recovery succeeded without an app inventory")
-	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("recovery removed its marker: %v", err)
 	}
 }

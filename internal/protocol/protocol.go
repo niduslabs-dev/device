@@ -1,4 +1,4 @@
-package main
+package protocol
 
 import (
 	"context"
@@ -12,7 +12,30 @@ import (
 	"time"
 )
 
-var errUnsupported = errors.New("unsupported operation")
+const (
+	actionTimeout   = 10 * time.Second
+	snapshotTimeout = 15 * time.Second
+	OpenTimeout     = 60 * time.Second
+	settleTimeout   = 10 * time.Second
+	settleInterval  = 150 * time.Millisecond
+)
+
+var (
+	ErrUnsupported    = errors.New("unsupported operation")
+	ErrBackendStopped = errors.New("release this reservation and reserve again")
+)
+
+type Failure struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// Executor runs requests against a backend and owns the refs of the last published snapshot.
+// Calls must be serialized.
+type Executor struct {
+	Backend  Backend
+	baseline Result
+}
 
 type Request struct {
 	Op     string `json:"op"`
@@ -42,12 +65,12 @@ type Result struct {
 	Path      string    `json:"path,omitempty"`
 }
 
-type backend interface {
+type Backend interface {
 	Call(context.Context, Request) (Result, error)
 	Close() error
 }
 
-func decodeRequest(reader io.Reader) (Request, error) {
+func DecodeRequest(reader io.Reader) (Request, error) {
 	var input struct {
 		Request
 		X *int `json:"x"`
@@ -101,7 +124,7 @@ func (e Element) hasVisibleRect() bool {
 		e.X <= math.MaxInt-e.Width && e.Y <= math.MaxInt-e.Height
 }
 
-func (r *runner) publish(result Result) Result {
+func (r *Executor) Publish(result Result) Result {
 	generation := rand.Text()
 	for index, element := range result.Elements {
 		result.Elements[index].Ref = ""
@@ -122,7 +145,7 @@ func hasVisibleLabel(result Result, label string) bool {
 	return false
 }
 
-func (r *runner) resolve(ref string) (Element, bool) {
+func (r *Executor) resolve(ref string) (Element, bool) {
 	for _, element := range r.baseline.Elements {
 		if element.Ref == ref && element.hasVisibleRect() {
 			return element, true
@@ -131,14 +154,14 @@ func (r *runner) resolve(ref string) (Element, bool) {
 	return Element{}, false
 }
 
-func (r *runner) execute(ctx context.Context, request Request) (Result, *failure) {
+func (r *Executor) Execute(ctx context.Context, request Request) (Result, *Failure) {
 	if request.Ref != "" {
 		element, ok := r.resolve(request.Ref)
 		if !ok {
-			return Result{}, &failure{"stale_ref", "reference is stale or has no visible rectangle; take a fresh snapshot"}
+			return Result{}, &Failure{"stale_ref", "reference is stale or has no visible rectangle; take a fresh snapshot"}
 		}
 		if request.Expect != "" && hasVisibleLabel(r.baseline, request.Expect) {
-			return Result{}, &failure{"expect_already_visible", "expected label is already visible in the baseline snapshot; tap was withheld"}
+			return Result{}, &Failure{"expect_already_visible", "expected label is already visible in the baseline snapshot; tap was withheld"}
 		}
 		request.X = element.X + element.Width/2
 		request.Y = element.Y + element.Height/2
@@ -149,7 +172,7 @@ func (r *runner) execute(ctx context.Context, request Request) (Result, *failure
 	case "snapshot":
 		timeout = snapshotTimeout
 	case "open":
-		timeout = openTimeout
+		timeout = OpenTimeout
 	}
 	mutation := request.Op != "snapshot" && request.Op != "screenshot"
 	if mutation || request.Op == "snapshot" {
@@ -158,22 +181,22 @@ func (r *runner) execute(ctx context.Context, request Request) (Result, *failure
 	backendRequest := request
 	backendRequest.Ref, backendRequest.Expect = "", ""
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
-	result, err := r.backend.Call(actionCtx, backendRequest)
+	result, err := r.Backend.Call(actionCtx, backendRequest)
 	cancel()
 	if err != nil {
-		if errors.Is(err, errUnsupported) {
-			return Result{}, &failure{"unsupported", err.Error()}
+		if errors.Is(err, ErrUnsupported) {
+			return Result{}, &Failure{"unsupported", err.Error()}
 		}
-		if errors.Is(err, errHelperStopped) {
-			return Result{}, &failure{"backend_stopped", err.Error()}
+		if errors.Is(err, ErrBackendStopped) {
+			return Result{}, &Failure{"backend_stopped", err.Error()}
 		}
 		if mutation {
-			return Result{}, &failure{"outcome_unknown", fmt.Sprintf("%s outcome unknown: %v", request.Op, err)}
+			return Result{}, &Failure{"outcome_unknown", fmt.Sprintf("%s outcome unknown: %v", request.Op, err)}
 		}
-		return Result{}, &failure{"backend_error", err.Error()}
+		return Result{}, &Failure{"backend_error", err.Error()}
 	}
 	if request.Op == "snapshot" {
-		return r.publish(result), nil
+		return r.Publish(result), nil
 	}
 	if request.Expect == "" {
 		return result, nil
@@ -181,17 +204,17 @@ func (r *runner) execute(ctx context.Context, request Request) (Result, *failure
 	return r.observeTap(ctx, request.Expect)
 }
 
-func (r *runner) observeTap(ctx context.Context, expected string) (Result, *failure) {
+func (r *Executor) observeTap(ctx context.Context, expected string) (Result, *Failure) {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	var snapshotErr error
 	for ctx.Err() == nil {
-		snapshot, err := r.backend.Call(ctx, Request{Op: "snapshot"})
+		snapshot, err := r.Backend.Call(ctx, Request{Op: "snapshot"})
 		if err == nil && hasVisibleLabel(snapshot, expected) {
-			return r.publish(snapshot), nil
+			return r.Publish(snapshot), nil
 		}
 		snapshotErr = err
-		if errors.Is(err, errHelperStopped) {
+		if errors.Is(err, ErrBackendStopped) {
 			break
 		}
 		timer := time.NewTimer(settleInterval)
@@ -205,5 +228,5 @@ func (r *runner) observeTap(ctx context.Context, expected string) (Result, *fail
 	if snapshotErr != nil {
 		message += fmt.Sprintf(" (last snapshot: %v)", snapshotErr)
 	}
-	return Result{}, &failure{"result_unseen", message}
+	return Result{}, &Failure{"result_unseen", message}
 }

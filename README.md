@@ -14,10 +14,10 @@ Source and build steps for the platform helpers live here. The earlier fork-assi
 
 ## Setup
 
-- Go 1.24 or newer builds the CLI. Run `go build -o device .` from this directory.
+- Go 1.24 or newer builds the CLI. Run `go build -o device ./cmd/device` from this directory.
 - iOS needs Xcode and a booted simulator. Device builds its embedded XCTest runner on startup.
 - Android needs `adb` on PATH and a booted emulator running Android 14 or newer. Tested on Android 16.
-- The Android screen reader is a small Java helper, embedded as `android/helper.dex`. Building the CLI doesn't need Java. After editing `android/Helper.java`, run `./android/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it.
+- The Android screen reader is a small Java helper, embedded as `internal/android/helper/helper.dex`. Building the CLI doesn't need Java. After editing `internal/android/helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it.
 - Use the studio's existing devices. Their IDs and setup are in the [Splito device guide](../splito/AGENTS.md).
 
 ## Try it

@@ -1,4 +1,4 @@
-package main
+package session
 
 import (
 	"bytes"
@@ -20,23 +20,22 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"niduslabs.dev/device/internal/android"
+	"niduslabs.dev/device/internal/ios"
+	"niduslabs.dev/device/internal/protocol"
 )
 
 const (
 	maxRequestBytes  = 1 << 20
 	maxResponseBytes = 8 << 20
 	readTimeout      = 3 * time.Second
-	actionTimeout    = 10 * time.Second
-	snapshotTimeout  = 15 * time.Second
-	openTimeout      = 60 * time.Second
-	settleTimeout    = 10 * time.Second
-	settleInterval   = 150 * time.Millisecond
-	responseTimeout  = readTimeout + openTimeout + 5*time.Second
+	responseTimeout  = readTimeout + protocol.OpenTimeout + 5*time.Second
 	shutdownTimeout  = responseTimeout + 5*time.Second
 )
 
 var (
-	errBusy       = errors.New("device busy")
+	ErrBusy       = errors.New("device busy")
 	iosUDID       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	androidSerial = regexp.MustCompile(`^[a-zA-Z0-9\[][a-zA-Z0-9_.:\[\]-]{0,127}$`)
 )
@@ -50,42 +49,12 @@ type statusView struct {
 }
 
 type runner struct {
-	opMu    sync.Mutex
-	viewMu  sync.Mutex
-	view    statusView
-	backend backend
-	token   string
-	release chan struct{}
-
-	// The operation lock protects the last published snapshot.
-	baseline Result
-}
-
-func main() {
-	var err error
-	if len(os.Args) < 2 {
-		err = errors.New("usage: device serve|call|status|release --device ios:UDID|android:serial")
-	} else {
-		switch os.Args[1] {
-		case "serve":
-			err = serve(os.Args[2:])
-		case "call":
-			err = client(os.Args[2:], true)
-		case "status":
-			err = client(os.Args[2:], false)
-		case "release":
-			err = releaseClient(os.Args[2:])
-		default:
-			err = errors.New("unknown command")
-		}
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		if errors.Is(err, errBusy) {
-			os.Exit(3)
-		}
-		os.Exit(1)
-	}
+	opMu     sync.Mutex
+	viewMu   sync.Mutex
+	view     statusView
+	executor protocol.Executor
+	token    string
+	release  chan struct{}
 }
 
 func normalizeDevice(device string) (string, error) {
@@ -118,12 +87,12 @@ func paths(device string) (string, string, error) {
 func flock(file *os.File) error {
 	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return errBusy
+		return ErrBusy
 	}
 	return err
 }
 
-func serve(args []string) (err error) {
+func Serve(args []string) (err error) {
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	rawDevice := f.String("device", "", "ios:UDID or android:serial")
 	owner := f.String("owner", "", "visible owner")
@@ -169,12 +138,12 @@ func serve(args []string) (err error) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var b backend
+	var b protocol.Backend
 	platform, id, _ := strings.Cut(device, ":")
 	if platform == "ios" {
-		b, err = newIOS(id, lock)
+		b, err = ios.New(id, lock)
 	} else {
-		b, err = newAndroid(id, lock)
+		b, err = android.New(id, lock)
 	}
 	if err != nil {
 		if previousOwner != nil {
@@ -203,7 +172,7 @@ func serve(args []string) (err error) {
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
-	r := &runner{backend: b, token: token, view: view, release: make(chan struct{})}
+	r := &runner{executor: protocol.Executor{Backend: b}, token: token, view: view, release: make(chan struct{})}
 	return r.serve(ctx, ln, ownerRecord)
 }
 
@@ -246,7 +215,7 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 	return errors.Join(serveErr, recordErr, shutdownErr)
 }
 
-func closeReservation(b backend, ownerRecord string) error {
+func closeReservation(b protocol.Backend, ownerRecord string) error {
 	if err := b.Close(); err != nil {
 		return err
 	}
@@ -279,7 +248,7 @@ func writeOwnerRecord(path string, data []byte) error {
 
 func (r *runner) releaseHandler(w http.ResponseWriter, q *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+r.token)) != 1 {
-		writeJSON(w, http.StatusUnauthorized, failure{"unauthorized", "invalid NIDUS_DEVICE_TOKEN"})
+		writeJSON(w, http.StatusUnauthorized, protocol.Failure{Code: "unauthorized", Error: "invalid NIDUS_DEVICE_TOKEN"})
 		return
 	}
 	r.beginRelease()
@@ -329,27 +298,22 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	json.NewEncoder(w).Encode(value)
 }
 
-type failure struct {
-	Code  string `json:"code"`
-	Error string `json:"error"`
-}
-
 func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+r.token)) != 1 {
-		writeJSON(w, http.StatusUnauthorized, failure{"unauthorized", "invalid NIDUS_DEVICE_TOKEN"})
+		writeJSON(w, http.StatusUnauthorized, protocol.Failure{Code: "unauthorized", Error: "invalid NIDUS_DEVICE_TOKEN"})
 		return
 	}
-	req, err := decodeRequest(http.MaxBytesReader(w, q.Body, maxRequestBytes))
+	req, err := protocol.DecodeRequest(http.MaxBytesReader(w, q.Body, maxRequestBytes))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, failure{"invalid_request", err.Error()})
+		writeJSON(w, http.StatusBadRequest, protocol.Failure{Code: "invalid_request", Error: err.Error()})
 		return
 	}
 	if !r.startOperation(req.Op) {
-		writeJSON(w, http.StatusConflict, failure{"busy", errBusy.Error()})
+		writeJSON(w, http.StatusConflict, protocol.Failure{Code: "busy", Error: ErrBusy.Error()})
 		return
 	}
 	defer r.finishOperation()
-	result, failed := r.execute(q.Context(), req)
+	result, failed := r.executor.Execute(q.Context(), req)
 	if failed != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, failed)
 		return
@@ -376,7 +340,7 @@ func statusWithoutSocket(device, lockpath string) (statusView, error) {
 	return view, nil
 }
 
-func client(args []string, auth bool) error {
+func Client(args []string, auth bool) error {
 	f := flag.NewFlagSet("client", flag.ContinueOnError)
 	rawDevice := f.String("device", "", "ios:UDID or android:serial")
 	if err := f.Parse(args); err != nil {
@@ -453,7 +417,7 @@ func client(args []string, auth bool) error {
 		return err
 	}
 	if resp.StatusCode == http.StatusConflict {
-		return errBusy
+		return ErrBusy
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		return fmt.Errorf("runner returned %s", resp.Status)
@@ -461,7 +425,7 @@ func client(args []string, auth bool) error {
 	return nil
 }
 
-func releaseClient(args []string) error {
+func Release(args []string) error {
 	f := flag.NewFlagSet("release", flag.ContinueOnError)
 	rawDevice := f.String("device", "", "ios:UDID or android:serial")
 	if err := f.Parse(args); err != nil {

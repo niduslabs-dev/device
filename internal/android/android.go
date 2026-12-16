@@ -1,4 +1,4 @@
-package main
+package android
 
 import (
 	"bytes"
@@ -15,9 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"niduslabs.dev/device/internal/protocol"
 )
 
 const (
+	actionTimeout        = 10 * time.Second
 	maxUIXML             = 4 << 20
 	maxAndroidScreenshot = 32 << 20
 )
@@ -30,7 +33,7 @@ type androidBackend struct {
 	helper *androidHelper
 }
 
-func newAndroid(device string, lock *os.File) (backend, error) {
+func New(device string, lock *os.File) (protocol.Backend, error) {
 	if strings.TrimSpace(device) == "" || strings.ContainsAny(device, "\x00\r\n") {
 		return nil, errors.New("invalid Android serial")
 	}
@@ -85,86 +88,86 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (a *androidBackend) Call(ctx context.Context, r Request) (Result, error) {
+func (a *androidBackend) Call(ctx context.Context, r protocol.Request) (protocol.Result, error) {
 	switch r.Op {
 	case "open":
 		if !androidPackageName.MatchString(r.App) {
-			return Result{}, errors.New("open requires a package name")
+			return protocol.Result{}, errors.New("open requires a package name")
 		}
 		_, err := a.run(ctx, "shell", "monkey", "-p", r.App, "-c", "android.intent.category.LAUNCHER", "1")
-		return Result{}, err
+		return protocol.Result{}, err
 	case "tap":
 		if r.X < 0 || r.Y < 0 {
-			return Result{}, errors.New("tap coordinates must be non-negative")
+			return protocol.Result{}, errors.New("tap coordinates must be non-negative")
 		}
 		if !a.helper.alive() {
-			return Result{}, a.helper.stoppedError()
+			return protocol.Result{}, a.helper.stoppedError()
 		}
 		_, err := a.run(ctx, "shell", "input", "tap", strconv.Itoa(r.X), strconv.Itoa(r.Y))
-		return Result{}, err
+		return protocol.Result{}, err
 	case "fill":
-		return Result{}, fmt.Errorf("%w: Android fill cannot reliably replace existing text", errUnsupported)
+		return protocol.Result{}, fmt.Errorf("%w: Android fill cannot reliably replace existing text", protocol.ErrUnsupported)
 	case "back":
 		if !a.helper.alive() {
-			return Result{}, a.helper.stoppedError()
+			return protocol.Result{}, a.helper.stoppedError()
 		}
 		_, err := a.run(ctx, "shell", "input", "keyevent", "4")
-		return Result{}, err
+		return protocol.Result{}, err
 	case "screenshot":
 		if r.Path == "" {
-			return Result{}, errors.New("screenshot requires a path")
+			return protocol.Result{}, errors.New("screenshot requires a path")
 		}
 		return a.screenshot(ctx, r.Path)
 	case "snapshot":
 		return a.snapshot(ctx)
 	default:
-		return Result{}, fmt.Errorf("unsupported Android operation %q", r.Op)
+		return protocol.Result{}, fmt.Errorf("unsupported Android operation %q", r.Op)
 	}
 }
 
-func (a *androidBackend) screenshot(ctx context.Context, path string) (Result, error) {
+func (a *androidBackend) screenshot(ctx context.Context, path string) (protocol.Result, error) {
 	file, err := os.CreateTemp(filepath.Dir(path), ".nidus-screenshot-*.png")
 	if err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
 
 	if err := a.runTo(ctx, file, maxAndroidScreenshot, "exec-out", "screencap", "-p"); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	if _, err := png.DecodeConfig(file); err != nil {
-		return Result{}, fmt.Errorf("invalid Android screenshot: %w", err)
+		return protocol.Result{}, fmt.Errorf("invalid Android screenshot: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	if err := os.Rename(file.Name(), path); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
-	return Result{Path: path}, nil
+	return protocol.Result{Path: path}, nil
 }
 
-func (a *androidBackend) snapshot(ctx context.Context) (Result, error) {
+func (a *androidBackend) snapshot(ctx context.Context) (protocol.Result, error) {
 	b, err := a.helper.snapshot(ctx)
 	if err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	els, err := parseAndroidXML(b)
 	if err != nil {
-		return Result{}, errors.New("Android UI tree is unusable")
+		return protocol.Result{}, errors.New("Android UI tree is unusable")
 	}
 	if len(els) == 0 {
-		return Result{}, errors.New("Android UI tree has no usable elements")
+		return protocol.Result{}, errors.New("Android UI tree has no usable elements")
 	}
-	return Result{Elements: els, FrameUnit: "px"}, nil
+	return protocol.Result{Elements: els, FrameUnit: "px"}, nil
 }
 
-func parseAndroidXML(data []byte) ([]Element, error) {
-	var out []Element
+func parseAndroidXML(data []byte) ([]protocol.Element, error) {
+	var out []protocol.Element
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		tok, err := dec.Token()
@@ -201,7 +204,7 @@ func parseAndroidXML(data []byte) ([]Element, error) {
 		if label == "" && attrs["resource-id"] == "" && role == "" {
 			continue
 		}
-		out = append(out, Element{Label: label, ID: attrs["resource-id"], Role: role, X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1})
+		out = append(out, protocol.Element{Label: label, ID: attrs["resource-id"], Role: role, X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1})
 	}
 	return out, nil
 }

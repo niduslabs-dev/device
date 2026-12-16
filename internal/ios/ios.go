@@ -1,4 +1,4 @@
-package main
+package ios
 
 import (
 	"bytes"
@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"niduslabs.dev/device/internal/protocol"
 )
 
 //go:embed apple
@@ -38,7 +40,7 @@ type iosBackend struct {
 	aborted       bool
 }
 
-func newIOS(device string, lock *os.File) (backend, error) {
+func New(device string, lock *os.File) (protocol.Backend, error) {
 	session := &iosBackend{
 		device: device, lock: lock, reservation: lock.Name() + ".ios",
 		stopped: make(chan struct{}), stopHeartbeat: make(chan struct{}),
@@ -150,51 +152,51 @@ func iosBuildEnvironment(directory string) []string {
 	return append(environment, "TEST_RUNNER_NIDUS_DEVICE_IPC="+directory)
 }
 
-func (b *iosBackend) Call(ctx context.Context, request Request) (Result, error) {
+func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protocol.Result, error) {
 	if request.Op == "screenshot" {
 		output, err := b.simctl(ctx, "io", b.device, "screenshot", request.Path).CombinedOutput()
 		if err != nil {
-			return Result{}, fmt.Errorf("iOS screenshot: %w: %s", err, strings.TrimSpace(string(output)))
+			return protocol.Result{}, fmt.Errorf("iOS screenshot: %w: %s", err, strings.TrimSpace(string(output)))
 		}
-		return Result{Path: request.Path}, nil
+		return protocol.Result{Path: request.Path}, nil
 	}
 	if b.aborted {
-		return Result{}, errors.New("the iOS XCTest session timed out and must be restarted")
+		return protocol.Result{}, errors.New("the iOS XCTest session timed out and must be restarted")
 	}
 	if request.Op == "open" {
 		if request.App == "" || strings.HasPrefix(request.App, "-") {
-			return Result{}, errors.New("open requires an app bundle identifier")
+			return protocol.Result{}, errors.New("open requires an app bundle identifier")
 		}
 		err := b.simctl(ctx, "get_app_container", b.device, request.App, "app").Run()
 		if err != nil {
 			if ctx.Err() != nil {
-				return Result{}, ctx.Err()
+				return protocol.Result{}, ctx.Err()
 			}
-			return Result{}, fmt.Errorf("app %q is unavailable on simulator %s", request.App, b.device)
+			return protocol.Result{}, fmt.Errorf("app %q is unavailable on simulator %s", request.App, b.device)
 		}
 	}
 	if _, err := b.waitForFile(ctx, filepath.Join(b.dir, "ready")); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	payload, err := json.Marshal(struct {
-		Request
+		protocol.Request
 		X int `json:"x"`
 		Y int `json:"y"`
 	}{request, request.X, request.Y})
 	if err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	index := strconv.Itoa(b.sequence + 1)
 	input := filepath.Join(b.dir, "request-"+index+".json")
 	pending := input + ".pending"
 	if err := os.WriteFile(pending, payload, 0600); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	if err := os.Rename(pending, input); err != nil {
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	b.sequence++
 	response := filepath.Join(b.dir, "response-"+index+".json")
@@ -205,18 +207,18 @@ func (b *iosBackend) Call(ctx context.Context, request Request) (Result, error) 
 			b.aborted = true
 			os.WriteFile(filepath.Join(b.dir, "stop"), nil, 0600)
 		}
-		return Result{}, err
+		return protocol.Result{}, err
 	}
 	os.Remove(response)
 	var reply struct {
-		Result
+		protocol.Result
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(data, &reply); err != nil {
-		return Result{}, fmt.Errorf("decode iOS XCTest response: %w", err)
+		return protocol.Result{}, fmt.Errorf("decode iOS XCTest response: %w", err)
 	}
 	if reply.Error != "" {
-		return Result{}, errors.New(reply.Error)
+		return protocol.Result{}, errors.New(reply.Error)
 	}
 	return reply.Result, nil
 }

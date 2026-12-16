@@ -10,8 +10,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 ## Code
 
-- `main.go` owns the CLI, Unix socket and reservation lifetime. `protocol.go` owns request validation, snapshot refs and verified actions.
-- `ios.go` embeds the public XCTest runner in `apple/`. `android.go` uses the Android SDK tools. `android_helper.go` runs the embedded screen reader from `android/` (`Helper.java`, rebuilt with `android/build.sh`).
+- `cmd/device` is the CLI entry. `internal/session` owns the Unix socket and reservation lifetime. `internal/protocol` owns request validation, snapshot refs and verified actions.
+- `internal/ios` embeds the public XCTest runner in `internal/ios/apple/`. `internal/android` uses the Android SDK tools and runs the embedded screen reader from `internal/android/helper/` (`Helper.java`, rebuilt with `build.sh` there).
 - A device has one driver for its whole workflow. Keep the lock until cleanup is safe. Status is observational. A reference tap dispatches once and can report an uncertain outcome.
 - Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`.
 - One agent drives the studio's existing devices at a time. Use the workspace and [Splito device guide](../splito/AGENTS.md) before live checks. Leave the existing devices as directed there.
