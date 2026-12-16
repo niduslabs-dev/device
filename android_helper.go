@@ -1,0 +1,269 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed android/helper.dex
+var helperDex []byte
+
+const (
+	helperProcess      = "nidus-device-helper"
+	helperClass        = "dev.niduslabs.device.Helper"
+	helperDevicePath   = "/data/local/tmp/nidus-device-helper.dex"
+	helperStartTimeout = 20 * time.Second
+	helperStopTimeout  = 5 * time.Second
+	helperStderrLimit  = 2 << 10
+)
+
+// Waits for a helper left by a previous owner to exit by itself, then kills what remains.
+const helperClearScript = `n=0
+while pids=$(pidof ` + helperProcess + `); do
+  [ $n -ge 40 ] && exit 1
+  [ $n -eq 20 ] && kill -9 $pids
+  n=$((n+1))
+  sleep 0.1
+done`
+
+var errHelperStopped = errors.New("Android screen helper stopped; release this reservation and reserve again")
+
+type helperResponse struct {
+	id   int
+	ok   bool
+	body []byte
+}
+
+// androidHelper is the screen reader running on the device behind one adb process.
+// Requests are serialized by the runner.
+type androidHelper struct {
+	cmd       *exec.Cmd
+	stdin     *os.File
+	responses chan helperResponse
+	closing   chan struct{}
+	closeOnce sync.Once
+	exited    chan struct{}
+	exitErr   error
+	stderr    *tailWriter
+	lastID    int
+}
+
+type tailWriter struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.data = append(t.data, p...)
+	if excess := len(t.data) - helperStderrLimit; excess > 0 {
+		t.data = t.data[excess:]
+	}
+	return len(p), nil
+}
+
+func (t *tailWriter) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(string(t.data))
+}
+
+func (a *androidBackend) startHelper(ctx context.Context) (*androidHelper, error) {
+	if _, err := a.run(ctx, "shell", helperClearScript); err != nil {
+		return nil, fmt.Errorf("check for an earlier Android screen helper: %w", err)
+	}
+	directory, err := os.MkdirTemp("", "nidus-device-helper-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(directory)
+	dex := filepath.Join(directory, "helper.dex")
+	if err := os.WriteFile(dex, helperDex, 0600); err != nil {
+		return nil, err
+	}
+	if _, err := a.run(ctx, "push", dex, helperDevicePath); err != nil {
+		return nil, fmt.Errorf("push Android screen helper: %w", err)
+	}
+
+	inRead, inWrite, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
+		inRead.Close()
+		inWrite.Close()
+		return nil, err
+	}
+	// This adb process holds the device lock until the helper has exited, even if the runner dies.
+	cmd := exec.Command("adb", "-s", a.serial, "shell", "-T",
+		"CLASSPATH="+helperDevicePath, "exec", "app_process", "/", "--nice-name="+helperProcess, helperClass, helperDevicePath)
+	cmd.ExtraFiles = []*os.File{a.lock}
+	// Terminal signals go to the runner, which stops the helper in order.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdin, cmd.Stdout = inRead, outWrite
+	h := &androidHelper{
+		cmd: cmd, stdin: inWrite,
+		responses: make(chan helperResponse),
+		closing:   make(chan struct{}),
+		exited:    make(chan struct{}),
+		stderr:    new(tailWriter),
+	}
+	cmd.Stderr = h.stderr
+	cmd.WaitDelay = 2 * time.Second
+	err = cmd.Start()
+	inRead.Close()
+	outWrite.Close()
+	if err != nil {
+		inWrite.Close()
+		outRead.Close()
+		return nil, fmt.Errorf("start Android screen helper: %w", err)
+	}
+
+	ready := make(chan error, 1)
+	go h.read(outRead, ready)
+	select {
+	case err = <-ready:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		stopErr := a.stopHelper(h)
+		if detail := h.stderr.String(); detail != "" {
+			err = fmt.Errorf("%w: %s", err, detail)
+		}
+		return nil, errors.Join(fmt.Errorf("Android screen helper did not start (another UiAutomation user may be connected): %w", err), stopErr)
+	}
+	return h, nil
+}
+
+func (h *androidHelper) read(out *os.File, ready chan<- error) {
+	reader := bufio.NewReader(out)
+	line, err := reader.ReadString('\n')
+	if err == nil && !strings.HasPrefix(line, "ready ") {
+		err = fmt.Errorf("unexpected greeting %q", line)
+	}
+	ready <- err
+	for err == nil {
+		var response helperResponse
+		response, err = readHelperResponse(reader)
+		if err != nil {
+			break
+		}
+		select {
+		case h.responses <- response:
+		case <-h.closing:
+		}
+	}
+	// A broken stream cannot be resynchronized. Closing stdin makes the helper exit.
+	h.stdin.Close()
+	io.Copy(io.Discard, reader)
+	out.Close()
+	h.exitErr = h.cmd.Wait()
+	close(h.exited)
+}
+
+func readHelperResponse(reader *bufio.Reader) (helperResponse, error) {
+	header, err := reader.ReadSlice('\n')
+	if err != nil {
+		return helperResponse{}, err
+	}
+	fields := strings.Fields(string(header))
+	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err") {
+		return helperResponse{}, errors.New("invalid helper response header")
+	}
+	id, idErr := strconv.Atoi(fields[1])
+	size, sizeErr := strconv.Atoi(fields[2])
+	if idErr != nil || sizeErr != nil || size < 0 || size > maxUIXML {
+		return helperResponse{}, errors.New("invalid helper response header")
+	}
+	body := make([]byte, size)
+	if _, err := io.ReadFull(reader, body); err != nil {
+		return helperResponse{}, err
+	}
+	return helperResponse{id: id, ok: fields[0] == "ok", body: body}, nil
+}
+
+func (h *androidHelper) stoppedError() error {
+	if detail := h.stderr.String(); detail != "" {
+		return fmt.Errorf("%w (%s)", errHelperStopped, detail)
+	}
+	return errHelperStopped
+}
+
+func (h *androidHelper) alive() bool {
+	select {
+	case <-h.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+func (h *androidHelper) snapshot(ctx context.Context) ([]byte, error) {
+	if !h.alive() {
+		return nil, h.stoppedError()
+	}
+	h.lastID++
+	id := h.lastID
+	if _, err := fmt.Fprintf(h.stdin, "%d snapshot\n", id); err != nil {
+		return nil, h.stoppedError()
+	}
+	for {
+		select {
+		case response := <-h.responses:
+			// An earlier request may have timed out before its answer arrived.
+			if response.id != id {
+				continue
+			}
+			if !response.ok {
+				return nil, fmt.Errorf("Android screen read failed: %s", response.body)
+			}
+			return response.body, nil
+		case <-h.exited:
+			return nil, h.stoppedError()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (a *androidBackend) stopHelper(h *androidHelper) error {
+	clean := h.alive()
+	h.closeOnce.Do(func() { close(h.closing) })
+	h.stdin.Close()
+	timer := time.NewTimer(helperStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-h.exited:
+		if clean && h.exitErr == nil {
+			return nil
+		}
+	case <-timer.C:
+	}
+	// adb did not confirm a normal exit, so ask the device.
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+	defer cancel()
+	_, err := a.run(ctx, "shell", helperClearScript+"\nrm -f "+helperDevicePath)
+	if h.alive() {
+		h.cmd.Process.Kill()
+		<-h.exited
+	}
+	if err != nil {
+		return fmt.Errorf("could not confirm the Android screen helper stopped: %w", err)
+	}
+	return nil
+}

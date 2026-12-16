@@ -164,6 +164,9 @@ func (r *runner) execute(ctx context.Context, request Request) (Result, *failure
 		if errors.Is(err, errUnsupported) {
 			return Result{}, &failure{"unsupported", err.Error()}
 		}
+		if errors.Is(err, errHelperStopped) {
+			return Result{}, &failure{"backend_stopped", err.Error()}
+		}
 		if mutation {
 			return Result{}, &failure{"outcome_unknown", fmt.Sprintf("%s outcome unknown: %v", request.Op, err)}
 		}
@@ -188,6 +191,9 @@ func (r *runner) observeTap(ctx context.Context, expected string) (Result, *fail
 			return r.publish(snapshot), nil
 		}
 		snapshotErr = err
+		if errors.Is(err, errHelperStopped) {
+			break
+		}
 		timer := time.NewTimer(settleInterval)
 		select {
 		case <-ctx.Done():

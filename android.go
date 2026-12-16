@@ -27,16 +27,25 @@ var androidPackageName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a
 type androidBackend struct {
 	serial string
 	lock   *os.File
+	helper *androidHelper
 }
 
 func newAndroid(device string, lock *os.File) (backend, error) {
 	if strings.TrimSpace(device) == "" || strings.ContainsAny(device, "\x00\r\n") {
 		return nil, errors.New("invalid Android serial")
 	}
-	return &androidBackend{serial: device, lock: lock}, nil
+	a := &androidBackend{serial: device, lock: lock}
+	ctx, cancel := context.WithTimeout(context.Background(), helperStartTimeout)
+	defer cancel()
+	helper, err := a.startHelper(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.helper = helper
+	return a, nil
 }
 
-func (a *androidBackend) Close() error { return nil }
+func (a *androidBackend) Close() error { return a.stopHelper(a.helper) }
 
 func (a *androidBackend) run(ctx context.Context, args ...string) ([]byte, error) {
 	var out bytes.Buffer
@@ -88,11 +97,17 @@ func (a *androidBackend) Call(ctx context.Context, r Request) (Result, error) {
 		if r.X < 0 || r.Y < 0 {
 			return Result{}, errors.New("tap coordinates must be non-negative")
 		}
+		if !a.helper.alive() {
+			return Result{}, a.helper.stoppedError()
+		}
 		_, err := a.run(ctx, "shell", "input", "tap", strconv.Itoa(r.X), strconv.Itoa(r.Y))
 		return Result{}, err
 	case "fill":
 		return Result{}, fmt.Errorf("%w: Android fill cannot reliably replace existing text", errUnsupported)
 	case "back":
+		if !a.helper.alive() {
+			return Result{}, a.helper.stoppedError()
+		}
 		_, err := a.run(ctx, "shell", "input", "keyevent", "4")
 		return Result{}, err
 	case "screenshot":
@@ -134,7 +149,7 @@ func (a *androidBackend) screenshot(ctx context.Context, path string) (Result, e
 }
 
 func (a *androidBackend) snapshot(ctx context.Context) (Result, error) {
-	b, err := a.run(ctx, "exec-out", "uiautomator", "dump", "/dev/tty")
+	b, err := a.helper.snapshot(ctx)
 	if err != nil {
 		return Result{}, err
 	}
