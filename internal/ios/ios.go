@@ -3,29 +3,27 @@ package ios
 import (
 	"bytes"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
 )
-
-//go:embed apple
-var iosProject embed.FS
 
 const (
 	iosRunnerBundle      = "dev.niduslabs.device.runner.xctrunner"
 	iosPollInterval      = 25 * time.Millisecond
 	iosHeartbeatInterval = 500 * time.Millisecond
 	iosStopTimeout       = 8 * time.Second
+	iosReadyTimeout      = 60 * time.Second
+	iosLogTailLines      = 6
 )
 
 type iosBackend struct {
@@ -43,7 +41,6 @@ type iosBackend struct {
 func New(device string, lock *os.File) (protocol.Backend, error) {
 	session := &iosBackend{
 		device: device, lock: lock, reservation: lock.Name() + ".ios",
-		stopped: make(chan struct{}), stopHeartbeat: make(chan struct{}),
 	}
 	if _, err := os.Stat(session.reservation); err == nil {
 		if err := session.removeRunner(); err != nil {
@@ -55,70 +52,94 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 	if err := os.Mkdir(session.reservation, 0700); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(session.reservation, "session-")
-	if err != nil {
-		return nil, errors.Join(err, os.RemoveAll(session.reservation))
-	}
-	session.dir = dir
 	if err := session.start(); err != nil {
+		if errors.Is(err, errAttemptAlive) {
+			return nil, err
+		}
 		return nil, errors.Join(err, os.RemoveAll(session.reservation))
 	}
 	return session, nil
 }
 
+// start launches the runner and returns once it accepts requests. The embedded runner is tried
+// first, then one built on this Mac.
 func (b *iosBackend) start() error {
-	err := fs.WalkDir(iosProject, "apple", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
+	if archive, ok := prebuiltRunner(); ok {
+		err := b.attempt(func(directory string) error { return unpackRunner(archive, directory) })
+		if err == nil || errors.Is(err, errAttemptAlive) {
 			return err
 		}
-		target := filepath.Join(b.dir, filepath.FromSlash(path))
-		if entry.IsDir() {
-			return os.Mkdir(target, 0700)
-		}
-		data, err := iosProject.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0600)
-	})
+	}
+	cached, err := cachedRunner()
 	if err != nil {
 		return err
 	}
-	heartbeat := filepath.Join(b.dir, "heartbeat")
+	err = b.attempt(func(directory string) error { return os.CopyFS(directory, os.DirFS(cached)) })
+	if err != nil && !errors.Is(err, errAttemptAlive) {
+		// A cached build that cannot start is rebuilt next time.
+		err = errors.Join(err, os.RemoveAll(cached))
+	}
+	return err
+}
+
+var errAttemptAlive = errors.New("the failed iOS runner could not be stopped and may still act on the device")
+
+// attempt starts test-without-building on the products that install writes. When it returns an
+// error other than errAttemptAlive, the runner has exited and is uninstalled.
+func (b *iosBackend) attempt(install func(directory string) error) error {
+	dir, err := os.MkdirTemp(b.reservation, "session-")
+	if err != nil {
+		return err
+	}
+	b.dir = dir
+	b.stopped, b.stopHeartbeat = make(chan struct{}), make(chan struct{})
+	products := filepath.Join(dir, "products")
+	if err := os.Mkdir(products, 0700); err != nil {
+		return err
+	}
+	if err := install(products); err != nil {
+		return err
+	}
+	runs, err := filepath.Glob(filepath.Join(products, "*.xctestrun"))
+	if err != nil || len(runs) != 1 {
+		return errors.New("iOS runner products have no single xctestrun file")
+	}
+	heartbeat := filepath.Join(dir, "heartbeat")
 	if err := os.WriteFile(heartbeat, nil, 0600); err != nil {
 		return err
 	}
-
-	log, err := os.Create(filepath.Join(b.dir, "xcodebuild.log"))
+	log, err := os.Create(filepath.Join(dir, "xcodebuild.log"))
 	if err != nil {
 		return err
 	}
-	command := exec.Command("xcodebuild", "test",
-		"-project", filepath.Join(b.dir, "apple", "NidusDevice.xcodeproj"),
-		"-scheme", "NidusDevice",
+	command := exec.Command("xcodebuild", "test-without-building",
+		"-xctestrun", runs[0],
 		"-destination", "platform=iOS Simulator,id="+b.device,
-		"-derivedDataPath", filepath.Join(b.dir, "build"),
-		"-parallel-testing-enabled", "NO", "-test-timeouts-enabled", "NO", "CODE_SIGNING_ALLOWED=NO")
-	command.Env = iosBuildEnvironment(b.dir)
+		"-derivedDataPath", filepath.Join(dir, "derived"),
+		"-parallel-testing-enabled", "NO", "-test-timeouts-enabled", "NO")
+	command.Env = iosEnvironment("TEST_RUNNER_NIDUS_DEVICE_IPC=" + dir)
 	command.Stdout, command.Stderr = log, log
 	command.ExtraFiles = []*os.File{b.lock}
+	// Terminal signals go to the owning process, which stops the runner in order.
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = command.Start()
 	log.Close()
 	if err != nil {
 		return fmt.Errorf("start iOS XCTest runner: %w", err)
 	}
+	stopped, stopHeartbeat := b.stopped, b.stopHeartbeat
 	go func() {
 		b.exitErr = command.Wait()
-		close(b.stopped)
+		close(stopped)
 	}()
 	go func() {
 		ticker := time.NewTicker(iosHeartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-b.stopped:
+			case <-stopped:
 				return
-			case <-b.stopHeartbeat:
+			case <-stopHeartbeat:
 				return
 			case <-ticker.C:
 				now := time.Now()
@@ -128,15 +149,52 @@ func (b *iosBackend) start() error {
 			}
 		}
 	}()
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), iosReadyTimeout)
+	defer cancel()
+	_, readyErr := b.waitForFile(ctx, filepath.Join(dir, "ready"))
+	if readyErr == nil {
+		return nil
+	}
+	if errors.Is(readyErr, context.DeadlineExceeded) {
+		readyErr = fmt.Errorf("iOS XCTest runner was not ready after %s", iosReadyTimeout)
+	}
+	if detail := logTail(filepath.Join(dir, "xcodebuild.log")); detail != "" {
+		readyErr = fmt.Errorf("%w\n%s", readyErr, detail)
+	}
+	close(stopHeartbeat)
+	os.WriteFile(filepath.Join(dir, "stop"), nil, 0600)
+	select {
+	case <-stopped:
+	case <-time.After(iosStopTimeout):
+		command.Process.Kill()
+		select {
+		case <-stopped:
+		case <-time.After(iosStopTimeout):
+			return errors.Join(readyErr, errAttemptAlive)
+		}
+	}
+	// Killing xcodebuild leaves the app on the simulator running. Uninstalling ends it.
+	if err := b.uninstallRunner(); err != nil {
+		return errors.Join(readyErr, err, errAttemptAlive)
+	}
+	return errors.Join(readyErr, os.RemoveAll(dir))
 }
 
-func iosBuildEnvironment(directory string) []string {
+func logTail(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	return strings.Join(lines[max(0, len(lines)-iosLogTailLines):], "\n")
+}
+
+func iosEnvironment(extra ...string) []string {
 	var environment []string
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
 		switch name {
-		case "CC", "CXX", "CPPFLAGS", "LDFLAGS", "LIBRARY_PATH", "NIDUS_DEVICE_TOKEN", "TEST_RUNNER_NIDUS_DEVICE_IPC":
+		case "CC", "CXX", "CPPFLAGS", "LDFLAGS", "LIBRARY_PATH", "TEST_RUNNER_NIDUS_DEVICE_IPC":
 			continue
 		case "PATH":
 			var paths []string
@@ -149,7 +207,7 @@ func iosBuildEnvironment(directory string) []string {
 		}
 		environment = append(environment, entry)
 	}
-	return append(environment, "TEST_RUNNER_NIDUS_DEVICE_IPC="+directory)
+	return append(environment, extra...)
 }
 
 func (b *iosBackend) Call(ctx context.Context, request protocol.Request) (protocol.Result, error) {
@@ -264,6 +322,13 @@ func (b *iosBackend) simctl(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 func (b *iosBackend) removeRunner() error {
+	if err := b.uninstallRunner(); err != nil {
+		return err
+	}
+	return os.RemoveAll(b.reservation)
+}
+
+func (b *iosBackend) uninstallRunner() error {
 	ctx, cancel := context.WithTimeout(context.Background(), iosStopTimeout)
 	defer cancel()
 	if output, err := b.simctl(ctx, "uninstall", b.device, iosRunnerBundle).CombinedOutput(); err != nil {
@@ -276,5 +341,5 @@ func (b *iosBackend) removeRunner() error {
 	if bytes.Contains(apps, []byte(iosRunnerBundle)) {
 		return errors.New("iOS XCTest runner is still installed")
 	}
-	return os.RemoveAll(b.reservation)
+	return nil
 }
