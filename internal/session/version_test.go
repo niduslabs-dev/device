@@ -1,0 +1,59 @@
+package session
+
+import (
+	"net"
+	"net/http"
+	"os"
+	"testing"
+
+	"niduslabs.dev/device/internal/protocol"
+)
+
+func TestRunnerFromAnotherVersion(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "nd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("NIDUS_DEVICE_STATE_DIR", dir)
+	device := "android:emulator-5554"
+	sock, _, err := paths(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An older runner: it answers see and doesn't know the fields of anything newer.
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		request, err := protocol.DecodeRequest(q.Body)
+		if err != nil || request.Op != "see" {
+			writeJSON(w, http.StatusBadRequest, failed("invalid_request", "invalid JSON request"))
+			return
+		}
+		writeJSON(w, http.StatusOK, protocol.Response{})
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+
+	for _, test := range []struct {
+		name, runner string
+		request      protocol.Request
+		code         string
+	}{
+		{"old runner, known request", "0.0.1", protocol.Request{Op: "see"}, ""},
+		{"old runner, unknown request", "0.0.1", protocol.Request{Op: "back"}, "session_outdated"},
+		{"runner from before versions", "", protocol.Request{Op: "back"}, "session_outdated"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id := "abcd2345"
+			if err := writeRecord(id, record{Device: device, Token: "t", Version: test.runner}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Call(id, test.request); codeOf(err) != test.code || (test.code == "" && err != nil) {
+				t.Fatalf("error = %v, want code %q", err, test.code)
+			}
+		})
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"niduslabs.dev/device/internal/android"
 	"niduslabs.dev/device/internal/ios"
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/version"
 )
 
 const (
@@ -137,7 +138,7 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
-	if err := writeRecord(config.ID, record{Device: device, Token: config.Token}); err != nil {
+	if err := writeRecord(config.ID, record{Device: device, Token: config.Token, Version: version.Version}); err != nil {
 		return err
 	}
 	mark := func(how string) { writeRecord(config.ID, record{Device: device, Ended: how}) }

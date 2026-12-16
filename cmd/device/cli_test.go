@@ -17,6 +17,9 @@ func TestParse(t *testing.T) {
 	}{
 		{args: "", verb: "list"},
 		{args: "--json", verb: "list"},
+		{args: "--version", verb: "version"},
+		{args: "update", verb: "update"},
+		{args: "update 0.1.0", verb: "update"},
 		{args: "use ios --as QA", verb: "use"},
 		{args: "use --as=QA android", verb: "use"},
 		{args: "abcd2345 open com.android.settings", verb: "open", request: protocol.Request{Op: "open", App: "com.android.settings"}},
@@ -32,7 +35,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%q: %+v, %v", test.args, parsed, err)
 		}
 	}
-	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 serve", "abcd2345 tap e1 --expect", "abcd2345 type e1 --hunter2"} {
+	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 type e1 --hunter2"} {
 		_, err := parse(strings.Fields(args))
 		if err == nil {
 			t.Errorf("%q was accepted", args)

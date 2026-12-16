@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/version"
 )
 
 const (
@@ -130,6 +131,10 @@ func Call(id string, request protocol.Request) (protocol.Response, error) {
 	}
 	if status == http.StatusUnauthorized {
 		return protocol.Response{}, endedError(id)
+	}
+	// A runner refuses a request it doesn't know before it touches the device.
+	if status == http.StatusBadRequest && session.Version != version.Version {
+		return protocol.Response{}, errOutdated(id, session.Version)
 	}
 	var response protocol.Response
 	if len(data) > maxResponseBytes || json.Unmarshal(data, &response) != nil {

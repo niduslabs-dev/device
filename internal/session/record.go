@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"niduslabs.dev/device/internal/version"
 )
 
 const (
@@ -33,6 +35,8 @@ type record struct {
 	Device string `json:"device"`
 	Token  string `json:"token,omitempty"`
 	Ended  string `json:"ended,omitempty"`
+	// Version is the version of the runner, which stays the same when device is updated mid-session.
+	Version string `json:"version,omitempty"`
 }
 
 // IsID reports whether s has the shape of a session id.
@@ -145,4 +149,11 @@ func errEnded(id, how string, idle time.Duration) error {
 	default:
 		return &Error{Code: "session_stopped", Message: fmt.Sprintf("Session %s ended because its runner stopped. Nothing was sent. Reserve again with: device use ios|android --as <name>", id)}
 	}
+}
+
+func errOutdated(id, runner string) error {
+	if runner == "" {
+		runner = "an older version"
+	}
+	return &Error{Code: "session_outdated", Message: fmt.Sprintf("Session %s is still running device %s, which can't do this. Nothing was sent. To use device %s, run device %s done and reserve again.", id, runner, version.Version, id)}
 }

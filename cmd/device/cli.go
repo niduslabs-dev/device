@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +16,8 @@ import (
 
 	"niduslabs.dev/device/internal/protocol"
 	"niduslabs.dev/device/internal/session"
+	"niduslabs.dev/device/internal/update"
+	"niduslabs.dev/device/internal/version"
 )
 
 const usage = `device                           who has what
@@ -27,10 +31,12 @@ device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
 device <id> done
+device update [version]          install the latest release, or the one named
+device --version
 
 Add --json for machine-readable output.`
 
-// command is one parsed invocation. verb is list, help, use, done or a protocol operation.
+// command is one parsed invocation. verb is list, help, version, update, use, done or a protocol operation.
 type command struct {
 	verb    string
 	id      string
@@ -79,6 +85,8 @@ func parse(args []string) (command, error) {
 			}
 		case argument == "--help" || argument == "-h":
 			return command{verb: "help"}, nil
+		case argument == "--version" && len(args) == 1:
+			return command{verb: "version"}, nil
 		case strings.HasPrefix(argument, "--"):
 			// The argument itself is left out of the message, because it could be text meant for a field.
 			return parsed, usageError("unknown flag. Put -- before text that starts with --")
@@ -95,6 +103,16 @@ func parse(args []string) (command, error) {
 	}
 	if words[0] == "help" {
 		return command{verb: "help"}, nil
+	}
+	if words[0] == "update" {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout {
+			return parsed, usageError("usage: device update [version]")
+		}
+		parsed.verb = "update"
+		if len(words) == 2 {
+			parsed.target = words[1]
+		}
+		return parsed, nil
 	}
 	if words[0] == "use" {
 		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout {
@@ -200,6 +218,11 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	case "help":
 		fmt.Fprintln(stdout, usage)
 		return nil
+	case "version":
+		fmt.Fprintln(stdout, update.Line(version.Version))
+		return nil
+	case "update":
+		return selfUpdate(parsed.target, stdout, stderr)
 	case "list":
 		reserved, err := session.List()
 		if err != nil {
@@ -216,6 +239,9 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		}
 		for _, status := range reserved {
 			fmt.Fprintln(stdout, status.Describe(time.Now()))
+		}
+		if notice := newVersionNotice(); notice != "" {
+			fmt.Fprintln(stderr, notice)
 		}
 		return nil
 	case "use":
@@ -262,6 +288,40 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		return errReported
 	}
 	return nil
+}
+
+func selfUpdate(wanted string, stdout, stderr io.Writer) error {
+	executable, err := os.Executable()
+	if err == nil {
+		executable, err = filepath.EvalSymlinks(executable)
+	}
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	updater := update.Updater{Base: update.Repository, Current: version.Version, Executable: executable, Out: stdout}
+	if isTerminal(stderr) {
+		updater.Progress = stderr
+	}
+	return updater.Run(ctx, wanted)
+}
+
+func isTerminal(out io.Writer) bool {
+	file, ok := out.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func newVersionNotice() string {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return update.Notice(context.Background(), update.Repository, version.Version, filepath.Join(cache, "nidus-device", "update-check.json"), time.Now())
 }
 
 // shotPath makes the path absolute here, because the runner has its own working directory.
