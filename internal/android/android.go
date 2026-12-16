@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/recorder"
 )
 
 const (
@@ -32,9 +33,11 @@ const (
 var androidPackageName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
 
 type androidBackend struct {
-	serial string
-	lock   *os.File
-	helper *androidHelper
+	serial     string
+	lock       *os.File
+	helper     *androidHelper
+	recording  *recorder.Recording
+	recordPath string
 	// app is the package of the app opened in this session, when it is known.
 	app string
 }
@@ -54,7 +57,13 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 	return a, nil
 }
 
-func (a *androidBackend) Close() error { return a.stopHelper(a.helper) }
+func (a *androidBackend) Close() error {
+	var recordErr error
+	if a.recording != nil {
+		_, recordErr = a.stopRecording()
+	}
+	return errors.Join(recordErr, a.stopHelper(a.helper))
+}
 
 func (a *androidBackend) run(ctx context.Context, args ...string) ([]byte, error) {
 	var out bytes.Buffer
@@ -149,6 +158,10 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		return a.screenshot(ctx, r.Path)
 	case "logs":
 		return a.logs(ctx, r.Last)
+	case "record-start":
+		return protocol.Result{}, a.startRecording(ctx, r.Path)
+	case "record-stop":
+		return a.stopRecording()
 	case "snapshot":
 		return a.snapshot(ctx, r.Quick)
 	default:

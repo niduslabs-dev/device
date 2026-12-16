@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/recorder"
 )
 
 const (
@@ -39,6 +40,8 @@ type iosBackend struct {
 	replies       chan iosReply
 	sequence      int
 	aborted       bool
+	recording     *recorder.Recording
+	recordPath    string
 	// app is the bundle id of the app opened in this session.
 	app string
 	// screen is the last snapshot, which is what tap coordinates come from.
@@ -339,6 +342,12 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		}
 		return protocol.Result{Path: request.Path}, nil
 	}
+	switch request.Op {
+	case "record-start":
+		return protocol.Result{}, b.startRecording(ctx, request.Path)
+	case "record-stop":
+		return b.stopRecording()
+	}
 	if request.Op == "logs" {
 		return b.logs(ctx, request.Last)
 	}
@@ -562,6 +571,14 @@ func mightReact(screen []protocol.Element, x, y int) bool {
 }
 
 func (b *iosBackend) Close() error {
+	var recordErr error
+	if b.recording != nil {
+		_, recordErr = b.stopRecording()
+	}
+	return errors.Join(recordErr, b.close())
+}
+
+func (b *iosBackend) close() error {
 	close(b.stopHeartbeat)
 	stopErr := os.WriteFile(filepath.Join(b.dir, "stop"), nil, 0600)
 	timer := time.NewTimer(iosStopTimeout)

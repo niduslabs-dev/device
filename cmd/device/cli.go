@@ -34,6 +34,8 @@ device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
+device <id> record start         record the screen to a video
+device <id> record stop [path]   stop and print the video's path
 device <id> done
 device update [version]          install the latest release, or the one named
 device --version
@@ -200,6 +202,17 @@ func parse(args []string) (command, error) {
 				err = usageError("--last takes a duration from 1s to 1h, such as 30s or 5m")
 			}
 		}
+	case "record":
+		switch {
+		case len(rest) == 1 && rest[0] == "start":
+			request.Op = "record-start"
+		case len(rest) == 1 && rest[0] == "stop":
+			request.Op = "record-stop"
+		case len(rest) == 2 && rest[0] == "stop":
+			request.Op, request.Path = "record-stop", rest[1]
+		default:
+			err = usageError("usage: device <id> record start, or record stop [path]")
+		}
 	case "back", "see", "done":
 		err = want(0, parsed.verb)
 	case "shot":
@@ -307,12 +320,17 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		return nil
 	}
 	request := parsed.request
-	if request.Op == "shot" {
-		path, err := shotPath(request.Path, time.Now())
-		if err != nil {
-			return err
-		}
-		request.Path = path
+	var err error
+	switch {
+	case request.Op == "shot":
+		request.Path, err = outputPath(request.Path, "device-shot-", ".png", time.Now())
+	case request.Op == "record-start":
+		request.Path, err = outputPath("", "device-record-", ".mp4", time.Now())
+	case request.Op == "record-stop" && request.Path != "":
+		request.Path, err = filepath.Abs(request.Path)
+	}
+	if err != nil {
+		return err
 	}
 	response, err := session.Call(parsed.id, request)
 	if err != nil {
@@ -365,10 +383,11 @@ func newVersionNotice() string {
 	return update.Notice(context.Background(), update.Repository, version.Version, filepath.Join(cache, "nidus-device", "update-check.json"), time.Now())
 }
 
-// shotPath makes the path absolute here, because the runner has its own working directory.
-func shotPath(path string, now time.Time) (string, error) {
+// outputPath makes the path absolute here, because the runner has its own working directory. With
+// no path it is a new file in the temp folder.
+func outputPath(path, prefix, extension string, now time.Time) (string, error) {
 	if path == "" {
-		return filepath.Join(os.TempDir(), "device-shot-"+now.Format("20060102-150405.000")+".png"), nil
+		return filepath.Join(os.TempDir(), prefix+now.Format("20060102-150405.000")+extension), nil
 	}
 	return filepath.Abs(path)
 }

@@ -21,6 +21,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `device.go`: device ID validation and discovery.
 - `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, hit testing (`cover.go`), settling and compact screens. No platform code.
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
+- `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`.
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
 - `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text and Back.
 - After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it. Building the CLI doesn't need Java.

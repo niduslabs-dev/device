@@ -66,7 +66,7 @@ type Request struct {
 }
 
 // Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back,
-// snapshot, screenshot or logs. A swipe with no points goes across the middle of the screen.
+// snapshot, screenshot, logs, record-start or record-stop. A swipe with no points goes across the middle of the screen.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
 	Op string `json:"op"`
@@ -191,7 +191,11 @@ func (r Request) Validate() error {
 		if r.Last <= 0 || r.Last > MaxLogs {
 			return fmt.Errorf("logs go back up to %s", MaxLogs)
 		}
-	case "see", "back", "relaunch":
+	case "record-start":
+		if strings.TrimSpace(r.Path) == "" {
+			return errors.New("record start requires a path")
+		}
+	case "see", "back", "relaunch", "record-stop":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
@@ -277,6 +281,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		e.forget()
 		return e.awaitLabel(ctx, request.Label, request.Timeout,
 			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
+	case "record-start", "record-stop":
+		return e.record(ctx, request)
 	case "logs":
 		logsCtx, cancel := context.WithTimeout(ctx, logsTimeout)
 		defer cancel()
