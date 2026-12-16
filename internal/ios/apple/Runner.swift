@@ -125,6 +125,7 @@ nonisolated final class NidusDeviceRunner: XCTestCase {
 
 private final class Session {
     private let lease: Lease
+    private let backWait: TimeInterval = 1
     private var app: XCUIApplication?
 
     init(lease: Lease) {
@@ -171,9 +172,14 @@ private final class Session {
             origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY)).tap()
             return Reply()
         case "back":
-            let candidates = app.buttons.matching(
-                NSPredicate(format: "identifier == %@ OR label == %@", "BackButton", "Back")
-            ).allElementsBoundByIndex.filter(\.isHittable)
+            // A screen that is still animating in has no hittable Back button yet.
+            let deadline = Date().addingTimeInterval(backWait)
+            var candidates: [XCUIElement] = []
+            repeat {
+                candidates = app.buttons.matching(
+                    NSPredicate(format: "identifier == %@ OR label == %@", "BackButton", "Back")
+                ).allElementsBoundByIndex.filter(\.isHittable)
+            } while candidates.count != 1 && Date() < deadline
             guard candidates.count == 1, let button = candidates.first else {
                 return .notSent("there is no single Back button on this screen. Tap a ref instead.")
             }
