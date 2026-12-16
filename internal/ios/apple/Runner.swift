@@ -28,7 +28,11 @@ private struct Element: Encodable {
     var isField: Bool { ["text-field", "secure-text-field", "text-view", "search-field"].contains(role) }
 
     init?(_ snapshot: any XCUIElementSnapshot, on screen: CGRect) {
-        let frame = snapshot.frame.intersection(screen).integral
+        var frame = snapshot.frame.intersection(screen).integral
+        // The emoji and dictation strip below a docked keyboard is outside the keyboard's own frame.
+        if snapshot.elementType == .keyboard, !frame.isNull, frame.maxY > screen.height * 3 / 4 {
+            frame.size.height = screen.maxY - frame.minY
+        }
         guard !frame.isNull, !frame.isInfinite, !frame.isEmpty else { return nil }
         id = snapshot.identifier
         role = switch snapshot.elementType {
@@ -51,6 +55,7 @@ private struct Element: Encodable {
         case .table: "table"
         case .window: "window"
         case .toolbar: "toolbar"
+        case .keyboard: "keyboard"
         case .other: "other"
         default: "xctest-\(snapshot.elementType.rawValue)"
         }
@@ -348,7 +353,7 @@ private final class Session {
             order += 1
             var index: Int?
             if var element = Element(child, on: screen),
-               !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks {
+               !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks || element.role == "keyboard" {
                 element.order = order
                 index = elements.count
                 elements.append(element)

@@ -72,6 +72,7 @@ func TestAndroidTreeFollowsDrawingOrder(t *testing.T) {
 <node class="Button" content-desc="Floating" takes="true" drawing-order="2" bounds="[0,0][10,10]"><node class="TextView" text="Add" drawing-order="1" bounds="[0,0][10,10]"></node></node>
 <node class="Button" content-desc="Row" takes="true" drawing-order="1" bounds="[0,0][100,10]"></node>
 </node>
+<node class="keyboard" bounds="[0,60][100,100]"/>
 </hierarchy>`))
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +82,7 @@ func TestAndroidTreeFollowsDrawingOrder(t *testing.T) {
 		{Role: "Button", Label: "Floating", Blocks: true, Order: 4, End: 5, Width: 10, Height: 10},
 		{Role: "TextView", Label: "Add", Order: 5, End: 5, Width: 10, Height: 10},
 		{Role: "Button", Label: "Row", Blocks: true, Order: 3, End: 3, Width: 100, Height: 10},
+		{Role: "keyboard", Order: 6, End: 6, Y: 60, Width: 100, Height: 40},
 	}
 	if !slices.Equal(elements, want) {
 		t.Fatalf("got  %+v\nwant %+v", elements, want)

@@ -14,6 +14,9 @@ func TestTapsOnCoveredElements(t *testing.T) {
 		return Element{Label: "Add expense", Role: "button", Blocks: true, Order: 9, End: 9, X: x, Y: y, Width: width, Height: height}
 	}
 	behind := Element{Role: "other", Label: "Backdrop", Blocks: true, Order: 1, End: 1, Width: 400, Height: 800}
+	keyboard := Element{Role: "keyboard", Order: 10, End: 12, Y: 500, Width: 400, Height: 300}
+	key := Element{Label: "a", Role: "other", Blocks: true, Order: 11, End: 11, X: 10, Y: 520, Width: 40, Height: 50}
+	tab := Element{Label: "Friends", Role: "button", Blocks: true, Order: 5, End: 5, X: 10, Y: 720, Width: 90, Height: 50}
 	screen := func(extra ...Element) []Element {
 		return append([]Element{behind, row, text, toggle}, extra...)
 	}
@@ -33,6 +36,10 @@ func TestTapsOnCoveredElements(t *testing.T) {
 		{name: "only a sliver clear", screen: screen(add(0, 108, 400, 60)), target: row, refused: `under button "Add expense"`},
 		{name: "wholly covered", screen: screen(add(0, 90, 400, 100)), target: row, refused: `under button "Add expense"`},
 		{name: "a label under another view", screen: screen(add(0, 90, 400, 100)), target: text, refused: `under button "Add expense"`},
+		{name: "under the keyboard", screen: screen(keyboard, key, tab), target: tab, refused: "under the keyboard"},
+		{name: "a key on the keyboard", screen: screen(keyboard, key, tab), target: key},
+		{name: "a key drawn outside the keyboard's tree", screen: screen(keyboard, key, tab), target: Element{Label: "Emoji", Role: "button", Blocks: true, Order: 15, End: 15, X: 10, Y: 740, Width: 60, Height: 60}},
+		{name: "above the keyboard", screen: screen(keyboard, key, tab), target: row},
 		{name: "a backend without tree places", screen: screen(add(0, 90, 400, 100)), target: Element{Label: "Plain", X: 0, Y: 100, Width: 400, Height: 60}},
 	}
 	for _, test := range tests {

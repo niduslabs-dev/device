@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.Region;
+import android.graphics.RegionIterator;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
@@ -16,6 +18,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -131,7 +134,9 @@ public final class Helper {
                         .newInstance(thread.getLooper(), connection);
         UiAutomation.class.getMethod("connect").invoke(automation);
         AccessibilityServiceInfo info = automation.getServiceInfo();
-        info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        info.flags |=
+                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                        | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         automation.setServiceInfo(info);
         Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object manager = displays.getMethod("getInstance").invoke(null);
@@ -363,6 +368,22 @@ public final class Helper {
         StringBuilder xml = new StringBuilder(64 * 1024);
         xml.append("<hierarchy rotation=\"").append(display.getRotation()).append("\">");
         write(xml, root, size, 0);
+        for (AccessibilityWindowInfo window : automation.getWindows()) {
+            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                // The window can be much larger than the keyboard. Its region is what takes touches.
+                Region region = new Region();
+                window.getRegionInScreen(region);
+                RegionIterator parts = new RegionIterator(region);
+                Rect bounds = new Rect();
+                while (parts.next(bounds)) {
+                    if (bounds.intersect(0, 0, size.x, size.y)) {
+                        xml.append("<node class=\"keyboard\"");
+                        bounds(xml, bounds);
+                        xml.append("/>");
+                    }
+                }
+            }
+        }
         return xml.append("</hierarchy>").toString();
     }
 

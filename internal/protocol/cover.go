@@ -2,6 +2,9 @@ package protocol
 
 import "fmt"
 
+// keyboardRole is the role a backend gives the software keyboard.
+const keyboardRole = "keyboard"
+
 // aimFractions are the places tried along each side of an element, the middle first.
 var aimFractions = []float64{0.5, 0.2, 0.8, 0.08, 0.92}
 
@@ -18,10 +21,16 @@ func (e Element) within(outer Element) bool {
 	return outer.Order > 0 && e.Order >= outer.Order && e.Order <= outer.End
 }
 
-// coverAt returns what would take a touch at the point instead of the target: the topmost element painted after the target that takes touches.
+// coverAt returns what would take a touch at the point instead of the target: the keyboard,
+// or the topmost element painted after the target that takes touches.
 func coverAt(screen []Element, target Element, x, y int) (Element, bool) {
 	var top Element
 	found := false
+	for _, element := range screen {
+		if element.Role == keyboardRole && element.containsPoint(x, y) && target.Order < element.Order {
+			return element, true
+		}
+	}
 	for _, element := range screen {
 		if !element.Blocks || element.Order <= target.End || !element.containsPoint(x, y) {
 			continue
@@ -84,6 +93,9 @@ func clearAround(screen []Element, target Element, x, y, margin int) bool {
 }
 
 func coveredFailure(screen []Element, target, cover Element) Response {
+	if cover.Role == keyboardRole {
+		return failure("not_sent", "%s is under the keyboard, so nothing was sent. Scroll it above the keyboard or close the keyboard first.", target.Ref)
+	}
 	return failure("not_sent", "%s is under %s, so nothing was sent. Scroll until it is clear, then use its new ref.", target.Ref, describeCover(screen, cover))
 }
 
