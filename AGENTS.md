@@ -5,7 +5,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 ## Start here
 
 - Read [workspace instructions](../AGENTS.md) and [workspace status](../STATUS.md). Keep progress in the workspace status.
-- The project plan is [studio/device/plan.md](../studio/device/plan.md). Speed measurements and how to take them are in [docs/measurements.md](docs/measurements.md).
+- The project plan is [studio/device/plan.md](../studio/device/plan.md). Speed measurements and how to take them are in [docs/measurements.md](docs/measurements.md). What works and fails on Splito, against the agent-device fork, is in [docs/splito.md](docs/splito.md).
 - This is our own implementation. Study the behavior of other tools. Discuss adopting any of their source before adding it. The released tool should run independently of Callstack's CLI, daemon and shipped helpers.
 
 ## File map
