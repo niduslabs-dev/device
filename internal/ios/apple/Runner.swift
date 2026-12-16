@@ -22,10 +22,11 @@ private struct Element: Encodable {
     let width: Int
     let height: Int
 
+    var isField: Bool { ["text-field", "secure-text-field", "text-view", "search-field"].contains(role) }
+
     init?(_ snapshot: any XCUIElementSnapshot, on screen: CGRect) {
         let frame = snapshot.frame.intersection(screen).integral
         guard !frame.isNull, !frame.isInfinite, !frame.isEmpty else { return nil }
-        label = snapshot.label
         id = snapshot.identifier
         role = switch snapshot.elementType {
         case .button: "button"
@@ -49,6 +50,12 @@ private struct Element: Encodable {
         case .toolbar: "toolbar"
         case .other: "other"
         default: "xctest-\(snapshot.elementType.rawValue)"
+        }
+        // A field with no label of its own is known by its placeholder.
+        label = switch snapshot.elementType {
+        case .textField, .secureTextField, .textView, .searchField where snapshot.label.isEmpty:
+            snapshot.placeholderValue ?? ""
+        default: snapshot.label
         }
         value = switch snapshot.elementType {
         case .textField, .secureTextField, .textView, .searchField, .switch:
@@ -329,7 +336,7 @@ private final class Session {
         of parent: any XCUIElementSnapshot, on screen: CGRect, to elements: inout [Element]
     ) {
         for child in parent.children {
-            if let element = Element(child, on: screen), !element.label.isEmpty || !element.id.isEmpty {
+            if let element = Element(child, on: screen), !element.label.isEmpty || !element.id.isEmpty || element.isField {
                 elements.append(element)
             }
             appendChildren(of: child, on: screen, to: &elements)
