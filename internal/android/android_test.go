@@ -134,3 +134,20 @@ am start -a android.intent.action.VIEW -d 'splito://a?b=1&c=it'\''s' 2>&1
 		t.Fatalf("got  %s\nwant %s", commands, want)
 	}
 }
+
+func TestIsForeign(t *testing.T) {
+	for _, test := range []struct {
+		xml, app string
+		want     bool
+	}{
+		{`<hierarchy rotation="0" package="com.example.launcher"><node/></hierarchy>`, "com.example.app", true},
+		{`<hierarchy rotation="0" package="com.example.app"><node/></hierarchy>`, "com.example.app", false},
+		{`<hierarchy rotation="0" package="android" system-dialog="true"><node/></hierarchy>`, "com.example.app", false},
+		{`<hierarchy rotation="0" package="com.example.launcher"><node/></hierarchy>`, "", false},
+		{`<hierarchy rotation="0"><node/></hierarchy>`, "com.example.app", false},
+	} {
+		if got := isForeign([]byte(test.xml), test.app); got != test.want {
+			t.Errorf("isForeign(%s, %q) = %v", test.xml, test.app, got)
+		}
+	}
+}

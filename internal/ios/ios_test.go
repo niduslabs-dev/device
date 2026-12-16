@@ -72,3 +72,12 @@ func TestDeclaresScheme(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRunning(t *testing.T) {
+	listed := []byte("PID\tStatus\tLabel\n812\t0\tUIKitApplication:com.example.app[1a2b][rb-legacy]\n-\t0\tUIKitApplication:com.example.idle[3c4d][rb-legacy]\n")
+	for bundle, want := range map[string]bool{"com.example.app": true, "com.example.idle": false, "com.example": false} {
+		if isRunning(listed, bundle) != want {
+			t.Errorf("isRunning(%q) = %v", bundle, !want)
+		}
+	}
+}

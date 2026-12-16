@@ -28,6 +28,12 @@ const (
 	changeWait = 100 * time.Millisecond
 	// settleQuiet is how long a screen must read the same to count as settled.
 	settleQuiet = 150 * time.Millisecond
+	// loadTimeout is how long open and relaunch wait for the app's own screen before printing what
+	// is there.
+	loadTimeout = 15 * time.Second
+	// bareQuiet is how long the screen of an app that was already running must hold still to be
+	// printed when it has no controls.
+	bareQuiet = 1500 * time.Millisecond
 	// unchangedWait is how long a screen must look like it did before an action to count as settled.
 	unchangedWait = time.Second
 	// dialogQuiet is how long a system dialog must read the same before it is printed or touched. A
@@ -134,6 +140,11 @@ type Result struct {
 	Omitted    int         `json:"omitted,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
+	// Foreign is set by a snapshot that shows another app than the one opened.
+	Foreign bool `json:"-"`
+	// Launch is set by open and relaunch when they started the app, to how long its first screen
+	// must hold still before it counts as the app's UI.
+	Launch time.Duration `json:"-"`
 }
 
 // Response is the answer to a Request. A failure can come with the screen as it was last read.
@@ -270,6 +281,8 @@ type Executor struct {
 	screen    Result
 	published []Element
 	lastRef   int
+	// loadLimit replaces loadTimeout in tests.
+	loadLimit time.Duration
 }
 
 // printed is a published screen: as the backend read it, and the elements shown with refs.
@@ -471,6 +484,9 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		return failure("outcome_unknown", "%s may or may not have reached the device: %v\nRun see before trying again.", request.Op, err)
 	}
 	e.forget()
+	if request.Op == "open" || request.Op == "relaunch" {
+		return e.firstScreen(ctx, before, acted.Launch)
+	}
 	if request.Expect != "" {
 		return e.awaitLabel(ctx, previous, request.Expect, expectTimeout,
 			"expect_not_seen", fmt.Sprintf("The tap was sent, but %q did not appear.", request.Expect))
@@ -645,6 +661,78 @@ func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected st
 		response.Failure.Message += fmt.Sprintf(" The screen could not be read: %v", readErr)
 	}
 	return response
+}
+
+// appIsUp reports whether a screen read after open or relaunch is the app's own UI: not another
+// app's, and with something to touch. A splash or loading screen has nothing to touch.
+func appIsUp(screen Result) bool {
+	if showsDialog(screen) {
+		return true
+	}
+	return !screen.Foreign && slices.ContainsFunc(screen.Elements, func(element Element) bool {
+		return element.Blocks && element.hasVisibleRect()
+	})
+}
+
+// firstScreen reads the screen after open or relaunch until the app's own UI has held still. launch
+// is how long it must hold still if the app was just started, because a starting app can show a
+// screen of controls that it then replaces. It is zero for an app that was already running.
+func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.Duration) Response {
+	limit := loadTimeout
+	if e.loadLimit > 0 {
+		limit = e.loadLimit
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	start := time.Now()
+	quiet := max(launch, settleQuiet)
+	var last Result
+	var sameSince time.Time
+	var readErr error
+	read := false
+	for ctx.Err() == nil {
+		readStart := time.Now()
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
+		need := quiet
+		switch {
+		case err == nil:
+			if !read || screen.Foreign != last.Foreign || !sameElements(screen.Elements, last.Elements) {
+				last, read, sameSince = screen, true, time.Now()
+				break
+			}
+			held := readStart.Sub(sameSince)
+			up := appIsUp(screen)
+			if !up {
+				need = bareQuiet
+			}
+			changed := !sameElements(screen.Elements, before.Elements)
+			bare := launch == 0 && !screen.Foreign
+			if (up || bare) && held >= need && (changed || time.Since(start) >= unchangedWait) {
+				return Response{Result: e.publish(e.holdStill(ctx, screen), printed{}, "")}
+			}
+		case ctx.Err() == nil:
+			readErr = err
+		}
+		if errors.Is(err, ErrBackendStopped) {
+			break
+		}
+		limit := changeWait
+		if read && time.Since(sameSince) < need {
+			limit = need - time.Since(sameSince)
+		}
+		e.pause(ctx, limit)
+	}
+	if read {
+		result := e.publish(e.holdStill(context.WithoutCancel(ctx), last), printed{}, "")
+		if !appIsUp(last) {
+			result.Note = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
+		}
+		return Response{Result: result}
+	}
+	if readErr == nil {
+		readErr = ctx.Err()
+	}
+	return failure("screen_unread", "The action was sent, but the new screen could not be read: %v\nRun see.", readErr)
 }
 
 // settle reads the screen until it has read the same for settleQuiet. A screen that still matches

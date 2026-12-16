@@ -476,6 +476,7 @@ public final class Helper {
         StringBuilder xml = new StringBuilder(64 * 1024);
         dialogAtRead = isSystemDialog(root);
         xml.append("<hierarchy rotation=\"").append(display.getRotation()).append('"');
+        attribute(xml, "package", root.getPackageName());
         if (dialogAtRead) {
             xml.append(" system-dialog=\"true\"");
         }

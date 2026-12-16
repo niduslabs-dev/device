@@ -48,6 +48,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device` shows who has what.
 - `device use ios|android --as <name>` reserves the device and prints a short id once it's ready. If several are running, it lists them: pass `ios:<udid>` or `android:<serial>`. Exits with code 3 if the device is taken, and says by whom, for how long and when they last acted.
 - `device <id> open <app>` takes a bundle id or package name, or a link with a scheme, such as `myapp://settings`. On iOS a link opens in the one installed app that declares its scheme, and `http` links in Safari.
+- `open` and `relaunch` print the screen once the app's own UI is up: not the home screen, a splash or a loading screen with nothing to tap. An app that was just started has to hold still first, for 3 seconds on iOS and 0.6 on Android, because a dev build can show a server picker before the app. After 15 seconds what's there is printed, with a line saying the app may still be loading.
 - `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet. If another control or the keyboard covers the ref, it taps a clear part of the ref or sends nothing and says what is on top.
 - `device <id> type <ref> <text>` replaces a field's text. A ref that is a button inside a field, such as iOS's "Clear text", sends nothing. Put `--` before text that starts with `--`.
 - `device <id> hold <ref>` long-presses, with the same covering check as `tap`.
@@ -119,7 +120,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - Android `type` sets the text through accessibility. It doesn't focus the field or bring up the keyboard.
 - A system dialog can take a second or two to appear, after the tap's screen is printed. Use `tap --expect`, `wait` or `see`. A dialog is printed once it has stopped moving, and a tap on one of its buttons goes to where the button is now, or sends nothing if it is another dialog by then.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
-- An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
+- An Android read waits for 100 ms without accessibility events, for at most 500 ms. After an action other than `open` or `relaunch`, a screen that is still loading is returned as it is.
 
 - `react` redacts by name and by shape, so a short secret under an ordinary name is printed. Getters are not called, and print as `[getter]`.
 

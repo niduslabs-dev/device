@@ -103,6 +103,8 @@ private struct Reply: Encodable {
     var frame_unit = "point"
     var error: String?
     var not_sent = false
+    /// Set by open when the app was not running.
+    var cold = false
 
     static func notSent(_ error: String) -> Reply { Reply(error: error, not_sent: true) }
 }
@@ -305,9 +307,10 @@ private final class Session {
             let target = XCUIApplication(bundleIdentifier: bundle)
             try lease.check()
             keyboard.show()
+            let cold = target.state == .notRunning
             target.activate()
             app = target
-            return Reply()
+            return Reply(cold: cold)
         }
         guard let app else { return .notSent("open an app first") }
         let dialog = systemDialog()

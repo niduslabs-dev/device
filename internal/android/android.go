@@ -43,6 +43,22 @@ type androidBackend struct {
 	app string
 }
 
+// launchQuiet is how long the first screen of an app that was just started must hold still.
+const launchQuiet = 600 * time.Millisecond
+
+// launched is the result of an open that started the app if it wasn't running.
+func (a *androidBackend) launched(running bool) protocol.Result {
+	if running {
+		return protocol.Result{}
+	}
+	return protocol.Result{Launch: launchQuiet}
+}
+
+func (a *androidBackend) running(ctx context.Context, app string) bool {
+	out, err := a.run(ctx, "shell", "pidof", app)
+	return err == nil && len(bytes.TrimSpace(out)) > 0
+}
+
 func New(device string, lock *os.File) (protocol.Backend, error) {
 	if strings.TrimSpace(device) == "" || strings.ContainsAny(device, "\x00\r\n") {
 		return nil, errors.New("invalid Android serial")
@@ -108,7 +124,7 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 	switch r.Op {
 	case "open":
 		if _, isURL := protocol.Scheme(r.App); isURL {
-			return protocol.Result{}, a.openURL(ctx, r.App)
+			return a.openURL(ctx, r.App)
 		}
 		if !androidPackageName.MatchString(r.App) {
 			return protocol.Result{}, fmt.Errorf("%w: open takes a package name, such as com.android.settings", protocol.ErrNotSent)
@@ -116,13 +132,14 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		if _, err := a.run(ctx, "shell", "pm", "path", r.App); err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, r.App, a.serial)
 		}
+		running := a.running(ctx, r.App)
 		err := a.launch(ctx, r.App)
 		if err == nil {
 			a.app = r.App
 		}
-		return protocol.Result{}, err
+		return a.launched(running), err
 	case "relaunch":
-		return protocol.Result{}, a.relaunch(ctx, r.App)
+		return a.launched(false), a.relaunch(ctx, r.App)
 	case "hold":
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: hold coordinates must be non-negative", protocol.ErrNotSent)
@@ -283,25 +300,27 @@ func packageOf(resolved []byte) string {
 	return name
 }
 
-func (a *androidBackend) openURL(ctx context.Context, url string) error {
+func (a *androidBackend) openURL(ctx context.Context, url string) (protocol.Result, error) {
 	// adb joins its arguments into one command line for the device's shell.
 	intent := "-a android.intent.action.VIEW -d '" + strings.ReplaceAll(url, "'", `'\''`) + "'"
 	resolved, err := a.run(ctx, "shell", "cmd package resolve-activity --brief "+intent)
 	if err != nil {
-		return fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+		return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
 	}
 	if bytes.Contains(resolved, []byte("No activity found")) {
-		return fmt.Errorf("%w: no app on %s opens that link", protocol.ErrNotSent, a.serial)
+		return protocol.Result{}, fmt.Errorf("%w: no app on %s opens that link", protocol.ErrNotSent, a.serial)
 	}
+	app := packageOf(resolved)
+	running := app == "" || a.running(ctx, app)
 	started, err := a.run(ctx, "shell", "am start "+intent+" 2>&1")
 	if err != nil {
-		return err
+		return protocol.Result{}, err
 	}
 	if bytes.Contains(started, []byte("Error")) {
-		return errors.New("Android did not confirm that the link was opened")
+		return protocol.Result{}, errors.New("Android did not confirm that the link was opened")
 	}
-	a.app = packageOf(resolved)
-	return nil
+	a.app = app
+	return a.launched(running), nil
 }
 
 // WaitChange returns at the next accessibility event, or after limit.
@@ -376,7 +395,18 @@ func (a *androidBackend) snapshot(ctx context.Context, quick bool) (protocol.Res
 	if len(els) == 0 {
 		return protocol.Result{}, errors.New("Android UI tree has no usable elements")
 	}
-	return protocol.Result{Elements: els, FrameUnit: "px"}, nil
+	return protocol.Result{Elements: els, FrameUnit: "px", Foreign: isForeign(b, a.app)}, nil
+}
+
+var hierarchyPackage = regexp.MustCompile(`^<hierarchy [^>]*\bpackage="([^"]*)"[^>]*>`)
+
+// isForeign reports whether a screen belongs to another package than app. System dialogs don't count.
+func isForeign(data []byte, app string) bool {
+	match := hierarchyPackage.FindSubmatch(data)
+	if app == "" || match == nil || bytes.Contains(match[0], []byte(` system-dialog="true"`)) {
+		return false
+	}
+	return string(match[1]) != app
 }
 
 // xmlNode is one node of the helper's tree while its paint order is worked out.

@@ -53,7 +53,8 @@ type iosBackend struct {
 }
 
 type iosReply struct {
-	ID int `json:"id"`
+	Cold bool `json:"cold"`
+	ID   int  `json:"id"`
 	protocol.Result
 	Error   string `json:"error"`
 	NotSent bool   `json:"not_sent"`
@@ -370,7 +371,10 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
+	// launching is set when the app is started by this call before the runner sees it.
+	launching := false
 	if request.Op == "relaunch" {
+		launching = true
 		if err := b.terminate(ctx, &request); err != nil {
 			return protocol.Result{}, err
 		}
@@ -379,6 +383,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		if err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
 		}
+		launching = !b.running(ctx, bundle)
 		if output, err := b.simctl(ctx, "openurl", b.device, request.App).CombinedOutput(); err != nil {
 			return protocol.Result{}, fmt.Errorf("open the link: %w: %s", err, strings.TrimSpace(string(output)))
 		}
@@ -428,6 +433,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	switch request.Op {
 	case "open":
 		b.app = request.App
+		if reply.Cold || launching {
+			reply.Launch = launchQuiet
+		}
 	case "swipe":
 		reply.Inert = true
 	case "snapshot":
@@ -439,6 +447,25 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = true
 	}
 	return reply.Result, nil
+}
+
+// launchQuiet is how long the first screen of an app that was just started must hold still. A dev
+// build's server picker is a screen of controls that stays for over two seconds before the app.
+const launchQuiet = 3 * time.Second
+
+func (b *iosBackend) running(ctx context.Context, bundle string) bool {
+	listed, err := b.simctl(ctx, "spawn", b.device, "launchctl", "list").Output()
+	return err != nil || isRunning(listed, bundle)
+}
+
+func isRunning(listed []byte, bundle string) bool {
+	for _, line := range strings.Split(string(listed), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[0] != "-" && strings.HasPrefix(fields[2], "UIKitApplication:"+bundle+"[") {
+			return true
+		}
+	}
+	return false
 }
 
 // terminate stops the app to relaunch and turns the request into the open that starts it again.
