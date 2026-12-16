@@ -34,7 +34,9 @@ const (
 var androidPackageName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
 
 type androidBackend struct {
-	serial     string
+	serial string
+	// phone is set for anything that is not a local emulator.
+	phone      bool
 	lock       *os.File
 	helper     *androidHelper
 	recording  *recorder.Recording
@@ -63,9 +65,14 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 	if strings.TrimSpace(device) == "" || strings.ContainsAny(device, "\x00\r\n") {
 		return nil, errors.New("invalid Android serial")
 	}
-	a := &androidBackend{serial: device, lock: lock}
+	a := &androidBackend{serial: device, phone: !strings.HasPrefix(device, "emulator-"), lock: lock}
 	ctx, cancel := context.WithTimeout(context.Background(), helperStartTimeout)
 	defer cancel()
+	if a.phone {
+		if err := a.checkVersion(ctx); err != nil {
+			return nil, err
+		}
+	}
 	helper, err := a.startHelper(ctx)
 	if err != nil {
 		return nil, err
@@ -78,6 +85,10 @@ func (a *androidBackend) Close() error {
 	var recordErr error
 	if a.recording != nil {
 		_, recordErr = a.stopRecording()
+		if recordErr != nil && a.phone && a.disconnected() {
+			// The video can't be copied off an unplugged phone. The next session deletes it.
+			recordErr = nil
+		}
 	}
 	return errors.Join(recordErr, a.stopHelper(a.helper))
 }
@@ -121,6 +132,13 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 }
 
 func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol.Result, error) {
+	if !a.phone {
+		return a.call(ctx, r)
+	}
+	return a.callPhone(ctx, r)
+}
+
+func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol.Result, error) {
 	switch r.Op {
 	case "open":
 		if _, isURL := protocol.Scheme(r.App); isURL {
@@ -190,7 +208,7 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 	case "react":
 		model, err := a.run(ctx, "shell", "getprop", "ro.product.model")
 		if err != nil {
-			return protocol.Result{}, fmt.Errorf("read the emulator's model: %w", err)
+			return protocol.Result{}, fmt.Errorf("read the device's model: %w", err)
 		}
 		return react.Read(ctx, r.Port, a.app, strings.TrimSpace(string(model)), r.Filter)
 	case "snapshot":
@@ -201,6 +219,9 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 }
 
 func (a *androidBackend) launch(ctx context.Context, app string) error {
+	if a.phone {
+		return a.launchPhone(ctx, app)
+	}
 	_, err := a.run(ctx, "shell", "monkey", "--pct-syskeys", "0", "-p", app, "-c", "android.intent.category.LAUNCHER", "1")
 	return err
 }

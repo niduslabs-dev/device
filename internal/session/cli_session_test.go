@@ -181,10 +181,6 @@ func TestInFlightCallIsNeverIdle(t *testing.T) {
 }
 
 func TestPickDevice(t *testing.T) {
-	emulators := parseEmulators("List of devices attached\nemulator-5554\tdevice\nemulator-5556\toffline\nR58M123\tdevice\n\n")
-	if device, err := pickDevice(emulators, "emulator"); err != nil || device != "android:emulator-5554" {
-		t.Fatalf("got %s, %v", device, err)
-	}
 	simulators, err := parseSimulators([]byte(`{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-3":[{"udid":"B","name":"two","state":"Booted"},{"udid":"A","name":"one","state":"Booted"}],"com.apple.CoreSimulator.SimRuntime.watchOS-27-0":[{"udid":"C","state":"Booted"}]}}`))
 	if err != nil {
 		t.Fatal(err)

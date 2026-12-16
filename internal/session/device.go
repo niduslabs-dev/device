@@ -57,13 +57,26 @@ func resolveTarget(target string) (string, error) {
 		}
 		return pickDevice(devices, "booted iOS simulator")
 	case "android":
-		output, err := exec.CommandContext(ctx, "adb", "devices").Output()
+		devices, err := listAndroid(ctx)
 		if err != nil {
-			return "", fmt.Errorf("list Android emulators (is adb on PATH?): %w", err)
+			return "", err
 		}
-		return pickDevice(parseEmulators(string(output)), "connected Android emulator")
+		return pickAndroid(devices)
 	}
-	return normalizeDevice(target)
+	device, err := normalizeDevice(target)
+	if err != nil {
+		return "", err
+	}
+	if serial, ok := strings.CutPrefix(device, "android:"); ok && !strings.HasPrefix(serial, "emulator-") {
+		devices, err := listAndroid(ctx)
+		if err != nil {
+			return "", err
+		}
+		if err := checkAndroid(devices, serial); err != nil {
+			return "", err
+		}
+	}
+	return device, nil
 }
 
 func parseSimulators(data []byte) ([]found, error) {
@@ -92,15 +105,101 @@ func parseSimulators(data []byte) ([]found, error) {
 	return devices, nil
 }
 
-func parseEmulators(output string) []found {
-	var devices []found
+// adbDevice is one line of `adb devices -l`.
+type adbDevice struct {
+	serial string
+	state  string
+	model  string
+}
+
+func listAndroid(ctx context.Context) ([]adbDevice, error) {
+	output, err := exec.CommandContext(ctx, "adb", "devices", "-l").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list Android devices (is adb on PATH?): %w", err)
+	}
+	return parseADBDevices(string(output)), nil
+}
+
+func parseADBDevices(output string) []adbDevice {
+	var devices []adbDevice
 	for line := range strings.Lines(output) {
 		fields := strings.Fields(line)
-		if len(fields) == 2 && strings.HasPrefix(fields[0], "emulator-") && fields[1] == "device" {
-			devices = append(devices, found{device: "android:" + fields[0]})
+		if len(fields) < 2 || strings.HasPrefix(line, "List of devices") || strings.HasPrefix(line, "*") {
+			continue
 		}
+		device := adbDevice{serial: fields[0], state: fields[1]}
+		if device.state == "no" && len(fields) > 2 && strings.HasPrefix(fields[2], "permissions") {
+			device.state = "no permissions"
+		}
+		for _, field := range fields[2:] {
+			if model, ok := strings.CutPrefix(field, "model:"); ok {
+				device.model = strings.ReplaceAll(model, "_", " ")
+			}
+		}
+		devices = append(devices, device)
 	}
 	return devices
+}
+
+func (d adbDevice) emulator() bool { return strings.HasPrefix(d.serial, "emulator-") }
+
+// wireless reports a connection over the network, which is only used when named by its serial.
+func (d adbDevice) wireless() bool {
+	return strings.Contains(d.serial, ":") || strings.Contains(d.serial, "._adb")
+}
+
+// problem says why adb can't use the device, or nothing if it can.
+func (d adbDevice) problem() *Error {
+	name := d.serial
+	if d.model != "" {
+		name += " (" + d.model + ")"
+	}
+	switch d.state {
+	case "device":
+		return nil
+	case "unauthorized", "authorizing":
+		return &Error{Code: "device_unauthorized", Message: fmt.Sprintf("%s hasn't allowed USB debugging from this Mac: unlock the phone and tap Allow, then try again. If no prompt shows, unplug the cable and plug it in again.", name)}
+	case "offline", "connecting":
+		return &Error{Code: "device_offline", Message: fmt.Sprintf("%s is connected but offline: unlock the phone, unplug the cable and plug it in again. If it stays offline, turn USB debugging off and on.", name)}
+	}
+	return &Error{Code: "device_unavailable", Message: fmt.Sprintf("adb lists %s as %q, so it can't be used. It has to be booted normally with USB debugging on.", name, d.state)}
+}
+
+// pickAndroid chooses among the running emulators and the phones connected by USB.
+func pickAndroid(devices []adbDevice) (string, error) {
+	var ready []found
+	var problems []*Error
+	for _, device := range devices {
+		if !device.emulator() && device.wireless() {
+			continue
+		}
+		if problem := device.problem(); problem == nil {
+			ready = append(ready, found{"android:" + device.serial, device.model})
+		} else if !device.emulator() {
+			problems = append(problems, problem)
+		}
+	}
+	if len(ready) == 0 && len(problems) > 0 {
+		messages := make([]string, len(problems))
+		for index, problem := range problems {
+			messages[index] = problem.Message
+		}
+		return "", &Error{Code: problems[0].Code, Message: strings.Join(messages, "\n")}
+	}
+	return pickDevice(ready, "connected Android emulator or phone")
+}
+
+// checkAndroid explains a named phone that isn't ready, before a session is started for it.
+func checkAndroid(devices []adbDevice, serial string) error {
+	for _, device := range devices {
+		if device.serial == serial {
+			if problem := device.problem(); problem != nil {
+				return problem
+			}
+			return nil
+		}
+	}
+	return &Error{Code: "no_device", Message: fmt.Sprintf("adb doesn't see %s. Plug the phone in with a data cable and turn on USB debugging.", serial)}
 }
 
 func pickDevice(devices []found, kind string) (string, error) {

@@ -54,6 +54,9 @@ import java.util.concurrent.TimeoutException;
  *
  * <p>The answer is "ok ID LENGTH", "err ID LENGTH" or, for input that was never sent, "unsent ID
  * LENGTH", then a newline and LENGTH bytes. The process exits when stdin closes.
+ *
+ * <p>With "phone" as the second argument, reads and input are refused while the screen is off or
+ * locked, and the request "check" answers whether they would be.
  */
 public final class Helper {
     private static final long IDLE_MS = 100;
@@ -81,8 +84,16 @@ public final class Helper {
         }
     }
 
+    /** Thrown when a read is refused. The message is for the person as it is. */
+    private static final class Refused extends Exception {
+        Refused(String message) {
+            super(message);
+        }
+    }
+
     private final UiAutomation automation;
     private final Display display;
+    private boolean phone;
 
     private Helper(UiAutomation automation, Display display) {
         this.automation = automation;
@@ -119,6 +130,7 @@ public final class Helper {
         OutputStream out = new FileOutputStream(FileDescriptor.out);
         try {
             Helper helper = connect();
+            helper.phone = args.length > 1 && args[1].equals("phone");
             out.write(("ready " + Process.myPid() + "\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
             while (true) {
@@ -178,6 +190,9 @@ public final class Helper {
         } catch (Unsent error) {
             status = "unsent";
             body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
+        } catch (Refused error) {
+            status = "err";
+            body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
         } catch (Exception error) {
             status = "err";
             body = String.valueOf(error).getBytes(StandardCharsets.UTF_8);
@@ -191,10 +206,15 @@ public final class Helper {
     private String perform(String[] fields) throws Exception {
         String op = fields.length > 1 ? fields[1] : "";
         switch (op) {
+            case "check":
+                usableForInput();
+                return "";
             case "snapshot":
                 idle();
+                usableForReading();
                 return snapshot();
             case "peek":
+                usableForReading();
                 return snapshot();
             case "wait":
                 await(Long.parseLong(fields[2]));
@@ -226,6 +246,44 @@ public final class Helper {
         }
     }
 
+    /** Why this phone can't be used now, or null if it can. Emulators always can. */
+    private String unusable() {
+        if (!phone) {
+            return null;
+        }
+        if (display.getState() != Display.STATE_ON) {
+            return "the phone's screen is off. Wake and unlock the phone, then try again.";
+        }
+        try {
+            Object windows =
+                    Class.forName("android.view.WindowManagerGlobal")
+                            .getMethod("getWindowManagerService")
+                            .invoke(null);
+            boolean locked =
+                    (Boolean)
+                            Class.forName("android.view.IWindowManager")
+                                    .getMethod("isKeyguardLocked")
+                                    .invoke(windows);
+            return locked ? "the phone is locked. Unlock it, then try again." : null;
+        } catch (Exception error) {
+            return "whether the phone is locked could not be checked: " + error;
+        }
+    }
+
+    private void usableForInput() throws Unsent {
+        String reason = unusable();
+        if (reason != null) {
+            throw new Unsent(reason);
+        }
+    }
+
+    private void usableForReading() throws Refused {
+        String reason = unusable();
+        if (reason != null) {
+            throw new Refused(reason);
+        }
+    }
+
     private void idle() throws Exception {
         try {
             automation.waitForIdle(IDLE_MS, IDLE_CAP_MS);
@@ -249,6 +307,7 @@ public final class Helper {
         try {
             // A tap during a transition can be dropped, so let the screen go quiet first.
             idle();
+            usableForInput();
             AccessibilityNodeInfo root = root();
             sameDialog(root);
             inert = !takesInput(root, x, y, 0);
@@ -281,6 +340,7 @@ public final class Helper {
             arguments.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             idle();
+            usableForInput();
             AccessibilityNodeInfo root = root();
             sameDialog(root);
             field = editableAt(root, x, y, 0);
@@ -302,7 +362,12 @@ public final class Helper {
         String owner = String.valueOf(root.getPackageName());
         return owner.equals("android")
                 || owner.endsWith(".permissioncontroller")
-                || owner.endsWith(".packageinstaller");
+                || owner.endsWith(".packageinstaller")
+                // Permission prompts of manufacturers that don't use Android's controller.
+                || owner.equals("com.lbe.security.miui")
+                || owner.equals("com.coloros.securitypermission")
+                || owner.equals("com.oplus.securitypermission")
+                || owner.equals("com.vivo.permissionmanager");
     }
 
     private void sameDialog(AccessibilityNodeInfo root) throws Unsent {
@@ -338,10 +403,13 @@ public final class Helper {
         boolean up = false;
         try {
             idle();
+            usableForInput();
             root();
             for (AccessibilityWindowInfo window : automation.getWindows()) {
                 up |= window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
             }
+        } catch (Unsent error) {
+            throw error;
         } catch (Exception error) {
             throw new Unsent(String.valueOf(error));
         }
@@ -357,6 +425,7 @@ public final class Helper {
         } catch (Exception error) {
             throw new Unsent(String.valueOf(error));
         }
+        usableForInput();
         long down = SystemClock.uptimeMillis();
         for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
             KeyEvent event =
@@ -378,6 +447,7 @@ public final class Helper {
     }
 
     private void swipe(int x1, int y1, int x2, int y2, long duration) throws Exception {
+        usableForInput();
         long down = SystemClock.uptimeMillis();
         if (!touch(down, MotionEvent.ACTION_DOWN, x1, y1)) {
             throw new IllegalStateException("the touch was not accepted");

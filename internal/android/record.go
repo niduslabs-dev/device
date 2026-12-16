@@ -52,7 +52,11 @@ func (a *androidBackend) startRecording(ctx context.Context, path string) error 
 		return err
 	}
 	remote := recordDevicePrefix + strings.ToLower(rand.Text()) + ".mp4"
-	command := exec.Command("/bin/sh", "-c", recordWrapper, "sh", a.serial, remote, path, recordScript)
+	script := recordScript
+	if a.phone {
+		script = phoneRecordScript
+	}
+	command := exec.Command("/bin/sh", "-c", recordWrapper, "sh", a.serial, remote, path, script)
 	command.ExtraFiles = []*os.File{a.lock}
 	recording, err := recorder.Start(ctx, command, "recording")
 	if err != nil {

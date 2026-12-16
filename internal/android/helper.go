@@ -85,7 +85,11 @@ func (t *tailWriter) String() string {
 
 func (a *androidBackend) startHelper(ctx context.Context) (*androidHelper, error) {
 	// A recording whose session and recorder were both killed is still on the device.
-	if _, err := a.run(ctx, "shell", helperClearScript+"\nrm -f "+recordDevicePrefix+"*.mp4"); err != nil {
+	clear := helperClearScript
+	if a.phone {
+		clear += "\n" + phoneRecordClearScript
+	}
+	if _, err := a.run(ctx, "shell", clear+"\nrm -f "+recordDevicePrefix+"*.mp4"); err != nil {
 		return nil, fmt.Errorf("check for an earlier Android screen helper: %w", err)
 	}
 	directory, err := os.MkdirTemp("", "nidus-device-helper-*")
@@ -112,8 +116,12 @@ func (a *androidBackend) startHelper(ctx context.Context) (*androidHelper, error
 		return nil, err
 	}
 	// This adb process holds the device lock until the helper has exited, even if the runner dies.
-	cmd := exec.Command("adb", "-s", a.serial, "shell", "-T",
-		"CLASSPATH="+helperDevicePath, "exec", "app_process", "/", "--nice-name="+helperProcess, helperClass, helperDevicePath)
+	args := []string{"-s", a.serial, "shell", "-T",
+		"CLASSPATH=" + helperDevicePath, "exec", "app_process", "/", "--nice-name=" + helperProcess, helperClass, helperDevicePath}
+	if a.phone {
+		args = append(args, "phone")
+	}
+	cmd := exec.Command("adb", args...)
 	cmd.ExtraFiles = []*os.File{a.lock}
 	// Terminal signals go to the runner, which stops the helper in order.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -306,6 +314,10 @@ func (a *androidBackend) stopHelper(h *androidHelper) error {
 		<-h.exited
 	}
 	if err != nil {
+		if a.phone && a.disconnected() {
+			// Nothing can be asked of an unplugged phone. The next session clears what was left.
+			return nil
+		}
 		return fmt.Errorf("could not confirm the Android screen helper stopped: %w", err)
 	}
 	return nil

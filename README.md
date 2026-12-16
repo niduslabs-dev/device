@@ -32,7 +32,7 @@ Then teach your agent to use it:
 npx skills add niduslabs-dev/skills -g -s device
 ```
 
-It runs on macOS, and on Linux for Android. [Other ways to install](https://niduslabs.dev/device/docs#install)
+It runs on macOS, and on Linux for Android. Android phones over USB work experimentally: [docs/android-phones.md](docs/android-phones.md). [Other ways to install](https://niduslabs.dev/device/docs#install)
 
 ## Use
 
