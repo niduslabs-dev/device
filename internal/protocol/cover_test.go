@@ -82,7 +82,7 @@ func TestTapsOnCoveredElements(t *testing.T) {
 
 func TestPublishedElementsHideTreePlaces(t *testing.T) {
 	e := &Executor{}
-	shown := e.publish(Result{Elements: []Element{{Label: "A", Role: "button", Blocks: true, Order: 2, End: 3, Width: 10, Height: 10}}})
+	shown := e.publish(Result{Elements: []Element{{Label: "A", Role: "button", Blocks: true, Order: 2, End: 3, Width: 10, Height: 10}}}, printed{}, "")
 	if element := shown.Elements[0]; element.Order != 0 || element.End != 0 || element.Blocks {
 		t.Fatalf("%+v", element)
 	}

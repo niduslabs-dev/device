@@ -35,6 +35,17 @@ func actionableWithoutLabel(role string) bool {
 	return false
 }
 
+func isToggle(role string) bool {
+	switch role {
+	case "switch", "checkbox", "radio":
+		return true
+	}
+	return false
+}
+
+// toggleValues are the words for the states iOS gives as digits.
+var toggleValues = map[string]string{"0": "off", "1": "on"}
+
 func isField(role string) bool {
 	switch role {
 	case "text-field", "secure-text-field", "text-view", "search-field":
@@ -71,6 +82,9 @@ next:
 			continue
 		}
 		element.Role = roleName(element.Role)
+		if word, ok := toggleValues[element.Value]; ok && isToggle(element.Role) {
+			element.Value = word
+		}
 		element.Label = strings.Join(strings.Fields(element.Label), " ")
 		if element.Label == "" && !actionableWithoutLabel(element.Role) {
 			continue

@@ -14,7 +14,7 @@ func TestIdenticalRowsGetTheTextThatTellsThemApart(t *testing.T) {
 	raw = append(raw, row(100, "Open Coffee", "Coffee", "$4.50")...)
 	raw = append(raw, row(144, "Open Coffee", "Coffee", "$7.25")...)
 	raw = append(raw, row(188, "Open Lunch", "Lunch", "$12.00")...)
-	published := (&Executor{}).publish(Result{Elements: raw}).Elements
+	published := (&Executor{}).publish(Result{Elements: raw}, printed{}, "").Elements
 	got := map[string]string{}
 	for _, element := range published {
 		if element.Role == "button" {
@@ -36,7 +36,7 @@ func TestIdenticalLinesWithNothingToTellThemApartStayAsTheyAre(t *testing.T) {
 		{Role: "button", Label: "Delete", X: 0, Y: 0, Width: 100, Height: 40},
 		{Role: "button", Label: "Delete", X: 0, Y: 100, Width: 100, Height: 40},
 	}
-	for _, element := range (&Executor{}).publish(Result{Elements: raw}).Elements {
+	for _, element := range (&Executor{}).publish(Result{Elements: raw}, printed{}, "").Elements {
 		if element.Detail != "" {
 			t.Fatalf("%+v got a detail", element)
 		}
@@ -48,7 +48,7 @@ func TestAUniqueLineGetsNoDetail(t *testing.T) {
 		{Role: "button", Label: "Coffee", X: 0, Y: 0, Width: 200, Height: 40},
 		{Role: "text", Label: "$4.50", X: 220, Y: 10, Width: 60, Height: 20},
 	}
-	if detail := (&Executor{}).publish(Result{Elements: raw}).Elements[0].Detail; detail != "" {
+	if detail := (&Executor{}).publish(Result{Elements: raw}, printed{}, "").Elements[0].Detail; detail != "" {
 		t.Fatalf("detail = %q", detail)
 	}
 }

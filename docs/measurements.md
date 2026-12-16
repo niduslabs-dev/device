@@ -4,6 +4,29 @@
 
 On the same simulator or emulator, run the same read-only Splito flow with each tool and restore the opening screen between trials. Record cold startup separately from warm tap-to-observed-result latency. Report the number of trials, median, p95, and any missed, duplicated or stale results. Use exact device IDs and run only one tool on a device at a time.
 
+## Output size
+
+2026-12-17. What an agent reads over a fixed 10-step flow in Settings, printing the whole screen after every action (0.2.0) and printing only what changed. Stdout of the 10 actions, one run each; `open` is not counted.
+
+- iOS (iPhone 18 Pro simulator, iOS 27.3): General, Keyboard, Sound switch off and on, scroll down, scroll up, Auto-Capitalization switch off and on, back, back.
+- Android (Android 16 emulator, headless): scroll down, scroll up, Network & internet, Data Saver, its switch on and off, back, back, scroll down, scroll up.
+
+| | Whole screens | Changes | Saved |
+| --- | ---: | ---: | ---: |
+| iOS, lines | 311 | 167 | 46% |
+| iOS, bytes | 11,740 | 6,356 | 46% |
+| Android, lines | 162 | 153 | 6% |
+| Android, bytes | 6,097 | 5,223 | 14% |
+
+One switch tap:
+
+| | Whole screen | Changes |
+| --- | ---: | ---: |
+| iOS, Keyboard (39 elements) | 39 lines, 1,464 bytes | 3 lines, 87 bytes |
+| Android, Data Saver (7 elements) | 7 lines, 521 bytes | 2 lines, 74 bytes |
+
+- New screens and full-page scrolls are printed whole, so they cost the same as before. The saving is in actions that stay on a screen, and grows with the screen.
+
 ## First measurements
 
 Settings runs on a MacBook Pro (Mac15,6). A tap counted only when the expected label appeared in a fresh snapshot.

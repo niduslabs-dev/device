@@ -16,7 +16,7 @@ func TestRecordStopMovesTheVideo(t *testing.T) {
 	executor := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
 		return Result{Path: recorded}, nil
 	}}}
-	ref := executor.publish(fakeScreen("Open")).Elements[0].Ref
+	ref := executor.publish(fakeScreen("Open"), printed{}, "").Elements[0].Ref
 	target := filepath.Join(directory, "flow.mp4")
 	response := executor.Execute(context.Background(), Request{Op: "record-stop", Path: target})
 	if response.Failure != nil || response.Path != target {

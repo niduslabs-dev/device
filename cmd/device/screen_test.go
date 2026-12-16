@@ -1,0 +1,54 @@
+package main
+
+import (
+	"testing"
+
+	"niduslabs.dev/device/internal/protocol"
+)
+
+func TestScreenText(t *testing.T) {
+	long := protocol.Element{Ref: "e1", Role: "text", Label: "A paragraph that stays on the screen and is long enough to be worth leaving out of a diff"}
+	added := protocol.Element{Ref: "e41", Role: "text", Label: "You won't get reminders"}
+	toggle := protocol.Element{Ref: "e12", Role: "switch", Label: "Notifications", Value: "off"}
+	elements := []protocol.Element{long, toggle, added}
+	whole := elementLine(long) + "\n" + elementLine(toggle) + "\n" + elementLine(added) + "\n"
+	for _, test := range []struct {
+		name    string
+		result  protocol.Result
+		printed string
+	}{
+		{"full", protocol.Result{Elements: elements}, whole},
+		{"a note", protocol.Result{Elements: elements, Note: "The system dialog is gone."}, "The system dialog is gone.\n" + whole},
+		{"no change", protocol.Result{Elements: elements, Changes: &protocol.Changes{Unchanged: 3}}, "no change\n"},
+		{"moved", protocol.Result{Elements: elements, Changes: &protocol.Changes{Unchanged: 3, Moved: true}}, "  moved, 3 unchanged\n"},
+		{"changed and new", protocol.Result{Elements: elements, Changes: &protocol.Changes{
+			Changed: []protocol.Change{{Ref: "e12", Label: "Notifications", Value: "on"}}, Added: []string{"e41"}, Unchanged: 1,
+		}}, "~ e12  switch  \"Notifications\"  on → off\n+ e41  text  \"You won't get reminders\"\n  1 unchanged\n"},
+		{"gone", protocol.Result{Elements: elements, Changes: &protocol.Changes{
+			Removed: []protocol.Element{{Ref: "e9", Role: "button", Label: "Undo"}}, Unchanged: 3,
+		}}, "- e9  button  \"Undo\"\n  3 unchanged\n"},
+		{"longer than the screen", protocol.Result{Elements: []protocol.Element{toggle}, Changes: &protocol.Changes{
+			Removed: []protocol.Element{long}, Unchanged: 1,
+		}}, elementLine(toggle) + "\n"},
+	} {
+		if got := screenText(test.result); got != test.printed {
+			t.Errorf("%s:\n%s\nwant:\n%s", test.name, got, test.printed)
+		}
+	}
+}
+
+func TestChangedLine(t *testing.T) {
+	for _, test := range []struct {
+		before protocol.Change
+		now    protocol.Element
+		want   string
+	}{
+		{protocol.Change{Label: "Play"}, protocol.Element{Ref: "e5", Role: "button", Label: "Pause"}, `e5  button  "Play" → "Pause"`},
+		{protocol.Change{Label: "Name", Value: "a"}, protocol.Element{Ref: "e2", Role: "text-field", Label: "Name", Value: "abc"}, `e2  text-field  "Name"  = "a" → "abc"`},
+		{protocol.Change{Value: "off"}, protocol.Element{Ref: "e3", Role: "switch", Value: "on", Detail: "Sound"}, `e3  switch  off → on  ("Sound")`},
+	} {
+		if got := changedLine(test.before, test.now); got != test.want {
+			t.Errorf("got  %s\nwant %s", got, test.want)
+		}
+	}
+}

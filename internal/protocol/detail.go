@@ -5,13 +5,18 @@ import (
 	"strings"
 )
 
-// lineKey is what an element's printed line says, without its ref.
+// lineKey is what an element's printed line says, without its ref and without the state of a
+// toggle, so that toggles are told apart the same way whether they are on or off.
 func (e Element) lineKey() string {
 	name := e.Label
 	if name == "" {
 		name = "#" + e.ID
 	}
-	return e.Role + "\x00" + name + "\x00" + e.Value
+	value := e.Value
+	if isToggle(e.Role) {
+		value = ""
+	}
+	return e.Role + "\x00" + name + "\x00" + value
 }
 
 // addDetails sets Detail on elements that would otherwise print the same line as another one: the

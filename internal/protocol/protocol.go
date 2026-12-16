@@ -115,7 +115,11 @@ type Element struct {
 type Result struct {
 	Elements  []Element `json:"elements,omitempty"`
 	FrameUnit string    `json:"frame_unit,omitempty"`
-	Path      string    `json:"path,omitempty"`
+	// Changes is set when the screen is the last printed one with something changed. Without it the
+	// screen is to be printed in full. Note is a line to print above the screen.
+	Changes *Changes `json:"changes,omitempty"`
+	Note    string   `json:"note,omitempty"`
+	Path    string   `json:"path,omitempty"`
 	// Text is an answer that is not a screen, such as logs.
 	Text string `json:"text,omitempty"`
 	// Components is a React tree, and Omitted how many more components there were.
@@ -247,11 +251,24 @@ type Executor struct {
 	lastRef   int
 }
 
-// publish gives the useful elements of a screen new refs. Ref numbers are never reused in a session.
-func (e *Executor) publish(screen Result) Result {
+// printed is a published screen: as the backend read it, and the elements shown with refs.
+type printed struct {
+	screen   Result
+	elements []Element
+}
+
+// publish gives the useful elements of a screen their refs. An element that is certainly one of the
+// previous printed screen keeps its ref and every other one gets a new number, so a ref number is
+// never reused in a session. The result says what changed since previous, if it is the same screen.
+func (e *Executor) publish(screen Result, previous printed, scrolled string) Result {
 	elements := compact(screen.Elements)
 	addDetails(elements, screen.Elements)
-	for index := range elements {
+	matched := matchElements(previous.elements, previous.screen.Elements, elements, screen.Elements, scrolled)
+	for index, from := range matched {
+		if from >= 0 {
+			elements[index].Ref = previous.elements[from].Ref
+			continue
+		}
 		e.lastRef++
 		elements[index].Ref = fmt.Sprintf("e%d", e.lastRef)
 	}
@@ -260,10 +277,28 @@ func (e *Executor) publish(screen Result) Result {
 	for index, element := range elements {
 		shown[index] = element.visible()
 	}
-	return Result{Elements: shown, FrameUnit: screen.FrameUnit}
+	result := Result{Elements: shown, FrameUnit: screen.FrameUnit}
+	if dialogLabel(previous.elements) != "" && dialogLabel(elements) == "" {
+		result.Note = "The system dialog is gone."
+	}
+	switch {
+	case len(matched) > 0 && !newScreen(matched, len(previous.elements)):
+		result.Changes = changesBetween(previous.elements, elements, matched)
+	case previous.screen.Elements != nil && len(previous.elements) == 0 && len(elements) == 0:
+		result.Changes = &Changes{}
+	}
+	return result
+}
+
+// full is a published screen that is to be printed whole.
+func full(result Result) Result {
+	result.Changes = nil
+	return result
 }
 
 func (e *Executor) forget() { e.screen, e.published = Result{}, nil }
+
+func (e *Executor) last() printed { return printed{screen: e.screen, elements: e.published} }
 
 func (e *Executor) resolve(ref string) (Element, bool) {
 	for _, element := range e.published {
@@ -282,6 +317,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path}
 	switch request.Op {
 	case "see":
+		previous := e.last()
 		e.forget()
 		readCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 		defer cancel()
@@ -289,10 +325,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if err != nil {
 			return readFailure(err)
 		}
-		return Response{Result: e.publish(screen)}
+		return Response{Result: full(e.publish(screen, previous, ""))}
 	case "wait":
+		previous := e.last()
 		e.forget()
-		return e.awaitLabel(ctx, request.Label, request.Timeout,
+		return e.awaitLabel(ctx, previous, request.Label, request.Timeout,
 			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
 	case "record-start", "record-stop":
 		return e.record(ctx, request)
@@ -369,6 +406,10 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.Op == "open" || request.Op == "relaunch" {
 		timeout = OpenTimeout
 	}
+	previous := e.last()
+	if request.Op == "open" || request.Op == "relaunch" {
+		previous = printed{}
+	}
 	before := e.screen
 	if request.Expect == "" && request.Op != "open" && request.Op != "relaunch" && len(before.Elements) > 0 {
 		// The screen may have changed by itself since it was printed. Settling compares with what
@@ -400,14 +441,18 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	e.forget()
 	if request.Expect != "" {
-		return e.awaitLabel(ctx, request.Expect, expectTimeout,
+		return e.awaitLabel(ctx, previous, request.Expect, expectTimeout,
 			"expect_not_seen", fmt.Sprintf("The tap was sent, but %q did not appear.", request.Expect))
 	}
 	wait := unchangedWait
 	if acted.Inert {
 		wait = inertWait
 	}
-	return e.settle(ctx, before, wait)
+	scrolled := ""
+	if request.Op == "scroll" || request.Op == "swipe" {
+		scrolled = request.Direction
+	}
+	return e.settle(ctx, previous, scrolled, before, wait)
 }
 
 func staleRef(ref string) Response {
@@ -461,7 +506,7 @@ func (e *Executor) pause(ctx context.Context, limit time.Duration) {
 
 // awaitLabel reads the screen until the expected label is in a fresh read. A Watcher's quick reads
 // can catch an animation halfway, so with one it also waits for the labelled element to hold still.
-func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time.Duration, code, message string) Response {
+func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected string, timeout time.Duration, code, message string) Response {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last, match Result
@@ -477,10 +522,10 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time
 			case !hasVisibleLabel(screen, expected):
 				match = Result{}
 			case !quick:
-				return Response{Result: e.publish(screen)}
+				return Response{Result: e.publish(screen, previous, "")}
 			case match.Elements != nil && sameElements(visibleLabels(screen, expected), visibleLabels(match, expected)):
 				if time.Since(sameSince) >= expectQuiet {
-					return Response{Result: e.publish(screen)}
+					return Response{Result: e.publish(screen, previous, "")}
 				}
 			default:
 				match, sameSince = screen, time.Now()
@@ -489,7 +534,7 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time
 				}
 			}
 			if match.Elements != nil && time.Since(firstMatch) >= expectCap {
-				return Response{Result: e.publish(screen)}
+				return Response{Result: e.publish(screen, previous, "")}
 			}
 		} else if ctx.Err() == nil {
 			readErr = err
@@ -504,11 +549,11 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time
 		e.pause(ctx, limit)
 	}
 	if match.Elements != nil {
-		return Response{Result: e.publish(match)}
+		return Response{Result: e.publish(match, previous, "")}
 	}
 	response := failure(code, "%s", message)
 	if read {
-		response.Result = e.publish(last)
+		response.Result = full(e.publish(last, previous, ""))
 	} else if readErr != nil {
 		response.Failure.Message += fmt.Sprintf(" The screen could not be read: %v", readErr)
 	}
@@ -517,7 +562,7 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time
 
 // settle reads the screen until it has read the same for settleQuiet. A screen that still matches
 // the one from before the action counts only after unchanged, because the action may not have shown yet.
-func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Duration) Response {
+func (e *Executor) settle(ctx context.Context, previous printed, scrolled string, before Result, unchanged time.Duration) Response {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	start := time.Now()
@@ -536,7 +581,7 @@ func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Dur
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
 			if readStart.Sub(sameSince) >= settleQuiet && (changed || time.Since(start) >= unchanged) {
-				return Response{Result: e.publish(screen)}
+				return Response{Result: e.publish(screen, previous, scrolled)}
 			}
 		case ctx.Err() == nil:
 			readErr = err
@@ -551,7 +596,7 @@ func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Dur
 		e.pause(ctx, limit)
 	}
 	if read {
-		return Response{Result: e.publish(last)}
+		return Response{Result: e.publish(last, previous, scrolled)}
 	}
 	if readErr == nil {
 		readErr = ctx.Err()

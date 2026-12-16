@@ -498,6 +498,9 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 		label = attrs["text"]
 	}
 	role := attrs["class"]
+	if checked := attrs["checked"]; checked != "" && !strings.Contains(role, "EditText") {
+		value = map[string]string{"true": "on", "false": "off"}[checked]
+	}
 	if label == "" && attrs["resource-id"] == "" && role == "" {
 		return protocol.Element{}, false
 	}

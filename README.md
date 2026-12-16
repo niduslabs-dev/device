@@ -3,7 +3,7 @@
 A command-line tool that lets a coding agent use an app in the iOS Simulator or the Android emulator: read the screen as text, tap, type, scroll, take screenshots and read a dev build's React components.
 
 - One session holds one device, so two agents can't drive the same simulator at once.
-- Every action prints the new screen, so there is no separate "look again" step.
+- Every action prints what it changed, or the new screen, so there is no separate "look again" step.
 - One binary. No server, no daemon, no config file.
 
 ```
@@ -56,7 +56,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> back`
 - `device <id> relaunch [app]` stops and starts the app opened in this session, or the one named, and prints the screen.
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
-- `device <id> see` reads the screen again.
+- `device <id> see` reads the screen again and prints all of it.
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
 - `device <id> record start` records the screen and prints where the video will be. `device <id> record stop [path]` ends it and prints the mp4's path. `done` and idle expiry finish a running recording at the printed path. If the session's process is killed, the recorder stops by itself (on Android that video is discarded).
 - `device <id> logs [--last <duration>]` prints what the opened app logged in the last minute, or in `30s` to `1h`. At most the newest 200 lines. On iOS, lines from Apple's frameworks are left out.
@@ -74,11 +74,21 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 
 ## Output
 
-- Every action prints the new screen, one element per line: `e3  button  "Account"`. A text field's contents follow as `= "..."`.
-- Refs belong to the last printed screen. A ref from an older screen sends nothing.
+- A screen is printed one element per line: `e3  button  "Account"`. A text field's contents and a toggle's state follow as `= "..."`.
+- After an action on the same screen, only what changed is printed: `+` new, `-` gone, `~` changed, then how many elements didn't.
+
+  ```
+  ~ e12  switch  "Notifications"  on → off
+  + e41  text  "You won't get reminders"
+    38 unchanged
+  ```
+
+- If nothing readable changed, that is one line: `no change`. If elements only moved, the count says so: `moved, 38 unchanged`.
+- The whole screen is printed after `open`, `relaunch` and `see`, with a failure that comes with a screen, when fewer than half the elements are still there, when a system dialog came or went, and whenever listing the changes would be longer.
+- An element keeps its ref for as long as it is certainly the same element, so a ref not mentioned in a diff still works. When in doubt, such as a reused list row or one of several identical rows that moved, it gets a new number. A number is never reused, and a ref that is no longer on the screen sends nothing.
 - When two elements would print the same line, each gets the first text within or beside it that tells them apart: `e4  button  "Open Coffee"  ("$4.50")`.
 - A system dialog, such as a permission prompt or Android's "keeps stopping", starts with a `system-dialog` line, followed by its text and buttons: `e8  system-dialog  "Allow “Notes” to use your location?"`. Answer it by tapping a button's ref. If the dialog appeared or went away after the last printed screen, a tap sends nothing and says so.
-- `--json` prints elements with their frames (points on iOS, pixels on Android). Errors come as `{"error":{"code":"…","message":"…"}}`.
+- `--json` always prints every element with its frame (points on iOS, pixels on Android), plus `changes` when the text output would be a diff. Errors come as `{"error":{"code":"…","message":"…"}}`.
 
 ## Error codes
 
@@ -98,6 +108,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 ## Limits
 
 - Covered refs are found from the last printed screen's tree, counting controls painted after the ref. A view on top that isn't a control isn't detected.
+- `no change` means nothing in the printed elements changed. State that the accessibility tree doesn't carry, such as a colour, doesn't show up. Take a `shot` when that matters.
 - The keyboard's keys are listed on iOS and not on Android. Android also leaves out elements that are wholly under the keyboard.
 - On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
 - iOS `type` replaces text with Select All and Delete. iOS `back` needs a single Back button.

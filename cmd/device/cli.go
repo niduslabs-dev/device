@@ -33,7 +33,7 @@ device <id> swipe left|right [<ref>]
 device <id> back
 device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> wait <label> [--timeout <seconds>]
-device <id> see                  read the screen again
+device <id> see                  print the whole screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
 device <id> perf                 the opened app's CPU, memory and janky frames
@@ -44,6 +44,9 @@ device <id> record stop [path]   stop and print the video's path
 device <id> done
 device update [version]          install the latest release, or the one named
 device --version
+
+An action prints what changed (+ new, - gone, ~ changed), or the whole screen when it is a new one.
+Refs stay the same while the element does.
 
 Add --json for machine-readable output.`
 
@@ -435,13 +438,85 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 		fmt.Fprintln(stdout, response.Path)
 		return
 	}
-	if len(response.Elements) == 0 {
-		fmt.Fprintln(stdout, "(nothing readable on screen)")
-	}
-	for _, element := range response.Elements {
-		fmt.Fprintln(stdout, elementLine(element))
-	}
+	io.WriteString(stdout, screenText(response.Result))
 }
+
+// screenText is the screen as it is printed: what changed, or the whole of it when the result has
+// no changes or listing them would take more room.
+func screenText(result protocol.Result) string {
+	var whole strings.Builder
+	if result.Note != "" {
+		fmt.Fprintln(&whole, result.Note)
+	}
+	if len(result.Elements) == 0 {
+		fmt.Fprintln(&whole, "(nothing readable on screen)")
+	}
+	for _, element := range result.Elements {
+		fmt.Fprintln(&whole, elementLine(element))
+	}
+	if result.Changes == nil {
+		return whole.String()
+	}
+	if diff := changeLines(result); len(diff) <= whole.Len() {
+		return diff
+	}
+	return whole.String()
+}
+
+func changeLines(result protocol.Result) string {
+	changes := result.Changes
+	if len(changes.Added)+len(changes.Changed)+len(changes.Removed) == 0 && !changes.Moved {
+		return "no change\n"
+	}
+	byRef := make(map[string]protocol.Element, len(result.Elements))
+	for _, element := range result.Elements {
+		byRef[element.Ref] = element
+	}
+	var out strings.Builder
+	for _, change := range changes.Changed {
+		fmt.Fprintln(&out, "~ "+changedLine(change, byRef[change.Ref]))
+	}
+	for _, ref := range changes.Added {
+		fmt.Fprintln(&out, "+ "+elementLine(byRef[ref]))
+	}
+	for _, element := range changes.Removed {
+		fmt.Fprintln(&out, "- "+elementLine(element))
+	}
+	moved := ""
+	if changes.Moved {
+		moved = "moved, "
+	}
+	fmt.Fprintf(&out, "  %s%d unchanged\n", moved, changes.Unchanged)
+	return out.String()
+}
+
+func changedLine(before protocol.Change, now protocol.Element) string {
+	line := now.Ref + "  " + now.Role
+	switch {
+	case before.Label != now.Label:
+		line += fmt.Sprintf("  %q → %q", before.Label, now.Label)
+	case now.Label != "":
+		line += fmt.Sprintf("  %q", now.Label)
+	case now.ID != "":
+		line += "  #" + now.ID
+	}
+	switch {
+	case before.Value == now.Value:
+		if now.Value != "" {
+			line += fmt.Sprintf("  = %q", now.Value)
+		}
+	case isToggleState(before.Value) && isToggleState(now.Value):
+		line += "  " + before.Value + " → " + now.Value
+	default:
+		line += fmt.Sprintf("  = %q → %q", before.Value, now.Value)
+	}
+	if now.Detail != "" {
+		line += fmt.Sprintf("  (%q)", now.Detail)
+	}
+	return line
+}
+
+func isToggleState(value string) bool { return value == "on" || value == "off" }
 
 func elementLine(element protocol.Element) string {
 	line := element.Ref + "  " + element.Role

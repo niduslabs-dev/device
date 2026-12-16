@@ -35,18 +35,21 @@ func see(t *testing.T, e *Executor) []Element {
 	return response.Elements
 }
 
-func TestRefsBelongToTheLastPrintedScreen(t *testing.T) {
-	actions := 0
+func TestARefThatIsNoLongerPrintedSendsNothing(t *testing.T) {
+	actions, label := 0, "Open"
 	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
 		if command.Op != "snapshot" {
 			actions++
 		}
-		return fakeScreen("Open"), nil
+		return fakeScreen(label), nil
 	}}}
 	first := see(t, e)
-	second := see(t, e)
-	if first[0].Ref != "e1" || second[0].Ref != "e2" {
-		t.Fatalf("refs were reused: %v, %v", first, second)
+	if again := see(t, e); first[0].Ref != "e1" || again[0].Ref != "e1" {
+		t.Fatalf("an unchanged element changed its ref: %v, %v", first, again)
+	}
+	label = "Close"
+	if other := see(t, e); other[0].Ref != "e2" {
+		t.Fatalf("another element got %v", other)
 	}
 	for _, request := range []Request{{Op: "tap", Ref: "e1"}, {Op: "type", Ref: "e1", Text: "x"}, {Op: "tap", Ref: "e99"}} {
 		response := e.Execute(context.Background(), request)
@@ -106,7 +109,7 @@ func TestMutationsDispatchOnce(t *testing.T) {
 				calls++
 				return Result{}, test.err
 			}}}
-			ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+			ref := e.publish(fakeScreen("Open"), printed{}, "").Elements[0].Ref
 			request := test.request
 			if request.Op == "tap" || request.Op == "type" {
 				request.Ref = ref
@@ -136,7 +139,7 @@ func TestMissingLabelReturnsTheScreen(t *testing.T) {
 		}
 		return fakeScreen("Loading"), nil
 	}}}
-	ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+	ref := e.publish(fakeScreen("Open"), printed{}, "").Elements[0].Ref
 	response := e.Execute(ctx, Request{Op: "tap", Ref: ref, Expect: "Details"})
 	if taps != 1 || response.Failure == nil || response.Failure.Code != "expect_not_seen" {
 		t.Fatalf("got %d taps and %+v", taps, response.Failure)
@@ -162,7 +165,7 @@ func TestSettleWaitsForTheChangeToStop(t *testing.T) {
 		}
 		return fakeScreen("Done"), nil
 	}}}
-	e.publish(fakeScreen("Open"))
+	e.publish(fakeScreen("Open"), printed{}, "")
 	response := e.Execute(context.Background(), Request{Op: "back"})
 	if response.Failure != nil || response.Elements[0].Label != "Done" {
 		t.Fatalf("got %+v after %d reads and %s", response, reads, time.Since(start))
@@ -181,7 +184,7 @@ func TestOnlyAnInertActionSettlesEarlyOnTheOldScreen(t *testing.T) {
 			}
 			return fakeScreen("Late"), nil
 		}}}
-		ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+		ref := e.publish(fakeScreen("Open"), printed{}, "").Elements[0].Ref
 		response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref})
 		want := "Late"
 		if inert {
@@ -216,7 +219,7 @@ func TestExpectWaitsForAMovingLabelToHoldStill(t *testing.T) {
 		screen.Elements[0].X = min(reads, 4) * 10
 		return screen, nil
 	}}}}
-	ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+	ref := e.publish(fakeScreen("Open"), printed{}, "").Elements[0].Ref
 	response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Details"})
 	if response.Failure != nil || response.Elements[0].X != 40 {
 		t.Fatalf("got %+v after %d reads", response, reads)
@@ -227,7 +230,7 @@ func TestSettleAcceptsAnUnchangedScreenLate(t *testing.T) {
 	e := &Executor{Backend: fakeBackend{call: func(context.Context, Command) (Result, error) {
 		return fakeScreen("Open"), nil
 	}}}
-	e.publish(fakeScreen("Open"))
+	e.publish(fakeScreen("Open"), printed{}, "")
 	start := time.Now()
 	response := e.Execute(context.Background(), Request{Op: "scroll", Direction: "up"})
 	if response.Failure != nil || time.Since(start) < unchangedWait {

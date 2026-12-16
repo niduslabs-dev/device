@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- After an action on the same screen, only what changed is printed. Refs stay the same while the element does.
+- Switches, checkboxes and radio buttons show `on` or `off`, on Android too.
+
 ## 0.2.0
 
 - `react [filter]` prints a dev build's React components with their props and state.

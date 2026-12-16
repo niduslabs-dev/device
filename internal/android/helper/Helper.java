@@ -494,6 +494,9 @@ public final class Helper {
                 xml.append(" showing-hint=\"true\"");
             }
         }
+        if (node.isCheckable()) {
+            xml.append(" checked=\"").append(node.isChecked()).append('"');
+        }
         if (takesTouch(node)) {
             xml.append(" takes=\"true\"");
         }

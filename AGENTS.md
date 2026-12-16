@@ -19,7 +19,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `lock.go`: state directory, socket and lock paths, the file lock.
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
-- `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, hit testing (`cover.go`), settling and compact screens. No platform code.
+- `internal/protocol/`: requests, the `Backend` interface, refs, matching a screen to the last printed one (`diff.go`), verified taps, hit testing (`cover.go`), settling and compact screens. No platform code. The CLI renders a diff or the whole screen (`screenText` in `cmd/device/cli.go`).
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`.
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
@@ -47,6 +47,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
 - An iOS start that fails must have exited and been uninstalled before the fallback runner starts.
 - iOS system alerts are SpringBoard's and are not in the app's tree: the runner checks for one on every command and reads it instead of the app. Android's are the active window, marked by the owning package in `Helper.java`. On both, a tap is refused if a system dialog appeared or went away since the last read.
+- An element keeps its ref only when `matchElements` is certain it is the same element; a wrong match sends a tap meant for one row to another. Loosening it needs a test for the recycled-row and duplicate cases in `diff_test.go`. Matching is against the last published screen, and nothing is matched after `open`, `relaunch`, an unknown outcome, or a system dialog coming or going.
+- Toggles carry their state as their value (`on`/`off`) on both platforms. Without it a toggle prints as `no change`, which invites a second tap that undoes it.
 - A mutation is dispatched once and never retried. A backend error is an unknown outcome unless it wraps `ErrNotSent`, `ErrUnsupported` or `ErrBackendStopped`.
 - A tap or type on a ref is hit-tested against the last printed screen before anything is sent. Backends fill in `Order` and `End` (paint order, over the whole tree, not just the elements they return), `Blocks` (takes a touch) and a `keyboard` element while the software keyboard is up. Screens are compared without those fields.
 - An action without `--expect` reads the screen once more before it is sent, and settling compares with that read. Comparing with the last printed screen returns the pre-action screen when the screen changed by itself in between (`settle_test.go`).
