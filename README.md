@@ -113,7 +113,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
 - iOS `type` replaces text with Select All and Delete. iOS `back` needs a single Back button.
 - Android `type` sets the text through accessibility. It doesn't focus the field or bring up the keyboard.
-- A system dialog can take a second or two to appear, after the tap's screen is printed. Use `tap --expect`, `wait` or `see`. Android's permission prompts also ignore taps in their first moment: if the prompt is still there, tap again.
+- A system dialog can take a second or two to appear, after the tap's screen is printed. Use `tap --expect`, `wait` or `see`. A dialog is printed once it has stopped moving, and a tap on one of its buttons goes to where the button is now, or sends nothing if it is another dialog by then.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
 - An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
 

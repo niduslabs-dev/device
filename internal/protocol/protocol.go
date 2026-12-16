@@ -30,6 +30,10 @@ const (
 	settleQuiet = 150 * time.Millisecond
 	// unchangedWait is how long a screen must look like it did before an action to count as settled.
 	unchangedWait = time.Second
+	// dialogQuiet is how long a system dialog must read the same before it is printed or touched. A
+	// dialog slides and grows into place, and until it has, its buttons are somewhere else.
+	dialogQuiet = 400 * time.Millisecond
+	dialogCap   = 3 * time.Second
 	// inertWait replaces unchangedWait after an action that had nothing to react to it.
 	inertWait = 200 * time.Millisecond
 	// A screen with the expected label is returned once the label has held still for expectQuiet,
@@ -325,7 +329,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if err != nil {
 			return readFailure(err)
 		}
-		return Response{Result: full(e.publish(screen, previous, ""))}
+		return Response{Result: full(e.publish(e.holdStill(ctx, screen), previous, ""))}
 	case "wait":
 		previous := e.last()
 		e.forget()
@@ -390,6 +394,12 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if request.Op == "type" {
 			if field, inside := fieldAround(e.published, element); inside {
 				return failure("not_sent", "%s is a %s inside the text field %s, so nothing was sent. To type, use %s.", element.Ref, element.Role, field.Ref, field.Ref)
+			}
+		}
+		if request.Op != "type" && showsDialog(e.screen) {
+			var refusal Response
+			if element, refusal, ok = e.inDialog(ctx, element); !ok {
+				return refusal
 			}
 		}
 		x, y, cover, clear := aim(e.screen.Elements, element, aimMargins[e.screen.FrameUnit])
@@ -466,13 +476,69 @@ func (e *Executor) readBefore(ctx context.Context) (Result, bool) {
 	return screen, err == nil
 }
 
+func showsDialog(screen Result) bool {
+	return slices.ContainsFunc(screen.Elements, func(element Element) bool { return element.Role == systemDialogRole })
+}
+
+// holdStill returns the screen as it is once it has stopped moving, if it shows a system dialog, and
+// as it was given otherwise.
+func (e *Executor) holdStill(ctx context.Context, screen Result) Result {
+	if !showsDialog(screen) {
+		return screen
+	}
+	ctx, cancel := context.WithTimeout(ctx, dialogCap)
+	defer cancel()
+	since := time.Now()
+	for ctx.Err() == nil {
+		e.pause(ctx, max(dialogQuiet-time.Since(since), time.Millisecond))
+		next, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		switch {
+		case errors.Is(err, ErrBackendStopped):
+			return screen
+		case err != nil:
+		case !sameElements(next.Elements, screen.Elements):
+			screen, since = next, time.Now()
+		case time.Since(since) >= dialogQuiet:
+			return next
+		}
+	}
+	return screen
+}
+
+// inDialog finds where a printed element of a system dialog is once the dialog holds still, because
+// a touch at its old place can land on another of the dialog's buttons. It refuses unless the same
+// dialog is up with exactly one element of that role, label and id.
+func (e *Executor) inDialog(ctx context.Context, element Element) (Element, Response, bool) {
+	screen, ok := e.readBefore(ctx)
+	if !ok {
+		return Element{}, failure("not_sent", "the system dialog could not be read again, so nothing was sent. Run see."), false
+	}
+	screen = e.holdStill(ctx, screen)
+	elements := compact(screen.Elements)
+	var found []Element
+	for _, now := range elements {
+		if now.Role == element.Role && now.Label == element.Label && now.ID == element.ID {
+			found = append(found, now)
+		}
+	}
+	if len(found) == 1 && dialogLabel(elements) == dialogLabel(e.published) {
+		e.screen = screen
+		found[0].Ref = element.Ref
+		return found[0], Response{}, true
+	}
+	message := "the system dialog changed after it was printed, so nothing was sent. This is it now."
+	if !showsDialog(screen) {
+		message = "the system dialog is gone, so nothing was sent. This is the screen now."
+	}
+	response := failure("not_sent", "%s", message)
+	response.Result = full(e.publish(screen, e.last(), ""))
+	return Element{}, response, false
+}
+
 // dialogChanged refuses an action on a ref when a system dialog appeared or went away between the
 // printed screen and now, because the ref's point now belongs to something else.
 func dialogChanged(printed, current Result) (Response, bool) {
-	isDialog := func(screen Result) bool {
-		return slices.ContainsFunc(screen.Elements, func(element Element) bool { return element.Role == systemDialogRole })
-	}
-	switch was, now := isDialog(printed), isDialog(current); {
+	switch was, now := showsDialog(printed), showsDialog(current); {
 	case now && !was:
 		return failure("not_sent", "a system dialog appeared over the app, so nothing was sent. Run see, then tap one of its buttons."), true
 	case was && !now:
@@ -522,10 +588,10 @@ func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected st
 			case !hasVisibleLabel(screen, expected):
 				match = Result{}
 			case !quick:
-				return Response{Result: e.publish(screen, previous, "")}
+				return Response{Result: e.publish(e.holdStill(ctx, screen), previous, "")}
 			case match.Elements != nil && sameElements(visibleLabels(screen, expected), visibleLabels(match, expected)):
 				if time.Since(sameSince) >= expectQuiet {
-					return Response{Result: e.publish(screen, previous, "")}
+					return Response{Result: e.publish(e.holdStill(ctx, screen), previous, "")}
 				}
 			default:
 				match, sameSince = screen, time.Now()
@@ -534,7 +600,7 @@ func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected st
 				}
 			}
 			if match.Elements != nil && time.Since(firstMatch) >= expectCap {
-				return Response{Result: e.publish(screen, previous, "")}
+				return Response{Result: e.publish(e.holdStill(ctx, screen), previous, "")}
 			}
 		} else if ctx.Err() == nil {
 			readErr = err
@@ -581,7 +647,7 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
 			if readStart.Sub(sameSince) >= settleQuiet && (changed || time.Since(start) >= unchanged) {
-				return Response{Result: e.publish(screen, previous, scrolled)}
+				return Response{Result: e.publish(e.holdStill(ctx, screen), previous, scrolled)}
 			}
 		case ctx.Err() == nil:
 			readErr = err
@@ -596,7 +662,7 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 		e.pause(ctx, limit)
 	}
 	if read {
-		return Response{Result: e.publish(last, previous, scrolled)}
+		return Response{Result: e.publish(e.holdStill(context.WithoutCancel(ctx), last), previous, scrolled)}
 	}
 	if readErr == nil {
 		readErr = ctx.Err()
