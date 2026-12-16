@@ -60,6 +60,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
 - `device <id> record start` records the screen and prints where the video will be. `device <id> record stop [path]` ends it and prints the mp4's path. `done` and idle expiry finish a running recording at the printed path. If the session's process is killed, the recorder stops by itself (on Android that video is discarded).
 - `device <id> logs [--last <duration>]` prints what the opened app logged in the last minute, or in `30s` to `1h`. At most the newest 200 lines. On iOS, lines from Apple's frameworks are left out.
+- `device <id> perf` prints the opened app's CPU over one second and its memory. On Android it adds frames drawn and how many were janky since the app started or the last `perf`. The simulator doesn't report frames.
 - `device <id> done` releases the device.
 - `device update [version]` and `device --version`, see [Update](#update).
 

@@ -34,6 +34,7 @@ device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
+device <id> perf                 the opened app's CPU, memory and janky frames
 device <id> record start         record the screen to a video
 device <id> record stop [path]   stop and print the video's path
 device <id> done
@@ -213,7 +214,7 @@ func parse(args []string) (command, error) {
 		default:
 			err = usageError("usage: device <id> record start, or record stop [path]")
 		}
-	case "back", "see", "done":
+	case "back", "see", "done", "perf":
 		err = want(0, parsed.verb)
 	case "shot":
 		if len(rest) > 1 {

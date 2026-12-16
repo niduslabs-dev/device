@@ -162,6 +162,8 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		return protocol.Result{}, a.startRecording(ctx, r.Path)
 	case "record-stop":
 		return a.stopRecording()
+	case "perf":
+		return a.perf(ctx)
 	case "snapshot":
 		return a.snapshot(ctx, r.Quick)
 	default:

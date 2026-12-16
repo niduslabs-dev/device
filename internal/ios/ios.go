@@ -347,6 +347,8 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return protocol.Result{}, b.startRecording(ctx, request.Path)
 	case "record-stop":
 		return b.stopRecording()
+	case "perf":
+		return b.perf(ctx)
 	}
 	if request.Op == "logs" {
 		return b.logs(ctx, request.Last)
