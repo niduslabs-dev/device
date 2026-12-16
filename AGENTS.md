@@ -34,6 +34,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 - Recheck the hit test on a new Xcode: in Settings, a tap on the row under the floating search field must be refused, and with the keyboard up in an app with a tab bar, a tap on a tab must say it is under the keyboard. iOS `type` into a field that already has text must replace it (it relies on Command-A).
 
+- Recheck system dialogs on a new Xcode: trigger a permission prompt in any app; `see` must start with a `system-dialog` line. It relies on SpringBoard exposing the prompt as an alert.
+
 - Reads that follow an action wait out animations with the private `-[XCUIApplication _waitForQuiescence]` (`waitUntilIdle` in `Runner.swift`). Without it nothing fails, but the first verified tap after an app launches prints a screen halfway through the push. Recheck: terminate Settings, `open` it, `tap` General with `--expect About`; the printed screen must have the Back button and none of the first page's rows.
 
 ## Invariants

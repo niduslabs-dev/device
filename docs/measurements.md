@@ -239,3 +239,15 @@ Options, not implemented:
 - **Drop xcodebuild.** Already measured as no faster (see "Tried and not kept"), and it adds private launch details.
 - **Keep accessibility on.** Up to 0.37 s, but it's a persistent simulator setting that changes how apps under test run.
 - **Keep a runner warm across sessions.** Removes nearly all 2.8 s from a repeat `use`. It's a design change: a process outliving `done`, against one owner per device and clean release.
+
+## The read before an unverified action
+
+Measured 2026-12-17 against the previous release, on the same Mac, simulator and emulator, with a small native test app (a button that opens an alert, then its OK button). Two interleaved rounds of 8 per binary, medians.
+
+| Step | iOS before | iOS after | Android before | Android after |
+| --- | ---: | ---: | ---: | ---: |
+| `tap --expect` | 0.67 s | 0.70 s | 0.23 s | 0.22 s |
+| `tap` without `--expect` | 0.90 s | 1.03 s | 0.29 s | 0.30 s |
+
+- A tap without `--expect` reads the screen once more before it is sent, which is what the extra iOS time is.
+- The iOS numbers also include the check for a system dialog on every command.
