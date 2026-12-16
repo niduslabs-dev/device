@@ -19,9 +19,9 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `lock.go`: state directory, socket and lock paths, the file lock.
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
-- `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, settling and compact screens. No platform code.
+- `internal/protocol/`: requests, the `Backend` interface, refs, verified taps, hit testing (`cover.go`), settling and compact screens. No platform code.
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
-- `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes and Back.
+- `internal/android/`: `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text and Back.
 - After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it. Building the CLI doesn't need Java.
 - `./internal/ios/build-runner.sh` writes the runner archive into `internal/ios/prebuilt/` for go:embed. It is gitignored and named by a hash of the runner source, so run it again after editing `apple/` and before building a binary to release. The CLI must build and work without it.
 
@@ -29,6 +29,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 - The runner starts with the two search paths from Xcode's xctestrun file moved to `DYLD_FALLBACK_*_PATH` (`withFallbackSearchPaths` in `internal/ios/runner.go`). That relies on the shape of the file and on XCTest's libraries not being in the simulator runtime. A file of another shape is used as is, and a cached runner that doesn't start with the change is retried without it, so a break shows up as a slow `use`, not a failure.
 - Recheck on each new Xcode: run `build-runner.sh`, time `use ios` against the previous Xcode's numbers in [docs/measurements.md](docs/measurements.md) (about 2.5 s; 3 s or more suggests the change no longer applies, much more suggests it fails first), then run `open`, a verified `tap --expect` and `type`.
+
+- Recheck the hit test on a new Xcode: in Settings, a tap on the row under the floating search field must be refused, and with the keyboard up in an app with a tab bar, a tap on a tab must say it is under the keyboard. iOS `type` into a field that already has text must replace it (it relies on Command-A).
 
 - Reads that follow an action wait out animations with the private `-[XCUIApplication _waitForQuiescence]` (`waitUntilIdle` in `Runner.swift`). Without it nothing fails, but the first verified tap after an app launches prints a screen halfway through the push. Recheck: terminate Settings, `open` it, `tap` General with `--expect About`; the printed screen must have the Back button and none of the first page's rows.
 
@@ -40,6 +42,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
 - An iOS start that fails must have exited and been uninstalled before the fallback runner starts.
 - A mutation is dispatched once and never retried. A backend error is an unknown outcome unless it wraps `ErrNotSent`, `ErrUnsupported` or `ErrBackendStopped`.
+- A tap or type on a ref is hit-tested against the last printed screen before anything is sent. Backends fill in `Order` and `End` (paint order, over the whole tree, not just the elements they return), `Blocks` (takes a touch) and a `keyboard` element while the software keyboard is up. Screens are compared without those fields.
+- Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
 - Never log session ids, tokens or text entered on a device.
 
