@@ -367,3 +367,95 @@ func TestWhichResponsesCarryChanges(t *testing.T) {
 		t.Fatalf("the print after an unknown outcome: %+v", response)
 	}
 }
+
+func TestAFieldKeepsItsRefWhenAButtonComesOrGoesBesideIt(t *testing.T) {
+	screen := func(focused bool) []Element {
+		elements := rows(200, "A", "B", "C", "D", "E", "F")
+		field := row("text-field", "Search", 100)
+		if !focused {
+			return append([]Element{field}, elements...)
+		}
+		field.Width = 250
+		return append([]Element{field, {Role: "button", Label: "Hide keyboard", X: 255, Y: 100, Width: 45, Height: 40}}, elements...)
+	}
+	for _, focused := range []bool{true, false} {
+		first, second := after(screen(!focused), screen(focused), "")
+		kept(t, first, second, "Search", "A", "B", "C", "D", "E", "F")
+	}
+}
+
+func TestARecycledRowsFieldIsRenumbered(t *testing.T) {
+	screen := func(name string) []Element {
+		return append(rows(0, "A", "B", "C", "D", "E", "F"),
+			Element{Role: "text", Label: name, X: 0, Y: 800, Width: 200, Height: 40},
+			Element{Role: "text-field", Label: "Amount", X: 250, Y: 800, Width: 50, Height: 40})
+	}
+	first, second := after(screen("Alice"), screen("Bob"), "")
+	renumbered(t, first, second, "Amount", "Bob")
+}
+
+func TestAnElementKeepsItsRefWhenItsNamesakeGoes(t *testing.T) {
+	screen := func(tab bool) []Element {
+		elements := rows(100, "A", "B", "C", "D", "E", "F")
+		title := []Element{row("other", "Search", 0), row("text", "Account", 0)}
+		title[0].Width, title[1].X, title[1].Width = 100, 250, 50
+		elements = append(title, elements...)
+		if tab {
+			elements = append(elements, row("other", "Search", 900))
+		}
+		return elements
+	}
+	first, second := after(screen(true), screen(false), "")
+	if second.Elements[0].Ref != first.Elements[0].Ref {
+		t.Fatalf("the title was renumbered: %+v", second.Elements)
+	}
+	first, second = after(screen(false), screen(true), "")
+	if second.Elements[0].Ref != first.Elements[0].Ref {
+		t.Fatalf("the title was renumbered: %+v", second.Elements)
+	}
+	if ref := second.Elements[len(second.Elements)-1].Ref; slices.Contains(refs(first.Elements), ref) {
+		t.Fatalf("the new tab has %s, a ref from the screen before", ref)
+	}
+}
+
+func TestATextThatChangesInPlaceIsOneChange(t *testing.T) {
+	screen := func(label string) []Element {
+		return append(rows(0, "A", "B", "C", "D"),
+			row("text", "Friends", 300), row("text", "Groups", 350), row("text", "Expenses", 400), row("text", label, 500))
+	}
+	first, second := after(screen("2 results"), screen("13 results"), "")
+	kept(t, first, second, "A", "B", "C", "D")
+	if !slices.Equal(second.Changes.Changed, []Change{{Ref: "e8", Label: "2 results"}}) || len(second.Changes.Added)+len(second.Changes.Removed) != 0 {
+		t.Fatalf("changes: %+v", second.Changes)
+	}
+	first, second = after(screen("2 results"), screen("13 results"), "down")
+	renumbered(t, first, second, "13 results")
+}
+
+func TestATextThatChangesInPlaceIsRenumberedWhenInDoubt(t *testing.T) {
+	screen := func(change func(elements []Element) []Element, label string) []Element {
+		return change(append(rows(0, "A", "B", "C", "D", "E", "F"), row("text", label, 500)))
+	}
+	cases := map[string]func([]Element) []Element{
+		"a control is under it": func(elements []Element) []Element {
+			return append(elements, Element{Role: "other", Blocks: true, X: 0, Y: 490, Width: 300, Height: 60})
+		},
+		"another text changed too": func(elements []Element) []Element {
+			return append(elements, row("text", "also "+elements[6].Label, 600))
+		},
+		"a control is near it": func(elements []Element) []Element {
+			return append(elements, row("button", "Follow", 550))
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			first, second := after(screen(change, "Alice"), screen(change, "Bob"), "")
+			renumbered(t, first, second, "Bob")
+		})
+	}
+	moved := func(elements []Element) []Element { return elements }
+	now := screen(moved, "Bob")
+	now[6].Y = 700
+	first, second := after(screen(moved, "Alice"), now, "")
+	renumbered(t, first, second, "Bob")
+}

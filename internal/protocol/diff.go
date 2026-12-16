@@ -108,6 +108,7 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 				matched[index], taken[was] = was, true
 			}
 		}
+		matchInPlace(matched, old, oldRaw, elements, raw)
 	}
 
 	// An element is gone or new only if nothing on the other screen reads the same. What tells it
@@ -136,7 +137,8 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 	}
 	var doubtful []int
 	for index, from := range matched {
-		if from < 0 || (isField(elements[index].Role) && elements[index].sameFrame(old[from])) {
+		if from < 0 || (isField(elements[index].Role) && elements[index].X == old[from].X && elements[index].Y == old[from].Y && elements[index].Height == old[from].Height) ||
+			isInertText(elements[index], raw) {
 			continue
 		}
 		before := anyOf(gone, from-substitutionReach, from) && anyOf(fresh, index-substitutionReach, index)
@@ -151,6 +153,9 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 
 	if scrolled == "" {
 		matchDuplicates(matched, old, oldRaw, elements, raw, oldGroups, groups)
+		if len(doubtful) == 0 {
+			matchChangedText(matched, old, oldRaw, elements, raw)
+		}
 	}
 
 	// A scroll is still the same screen however little of it is left. Anything else that keeps this
@@ -161,6 +166,103 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 		}
 	}
 	return matched
+}
+
+// matchInPlace pairs elements that are exactly where they were, with the same name and the same
+// texts beside them, whatever tells them apart from namesakes elsewhere. It also pairs a text field
+// that stayed put while something appeared or went beside it, which can change its width.
+func matchInPlace(matched []int, old, oldRaw, elements, raw []Element) {
+	taken := usedOld(matched, len(old))
+	for index, element := range elements {
+		if matched[index] >= 0 {
+			continue
+		}
+		field := isField(element.Role)
+		// A control in the place of a namesake can be another row's that moved up.
+		if !field && !((element.Role == "text" || element.Role == "other") && takesNoTouch(element, raw)) {
+			continue
+		}
+		same := func(a, b Element) bool {
+			if a.Role != b.Role || a.Label != b.Label || a.ID != b.ID {
+				return false
+			}
+			if field {
+				return a.X == b.X && a.Y == b.Y && a.Height == b.Height
+			}
+			return a.sameFrame(b)
+		}
+		was, wasCount := only(old, element, same)
+		_, isCount := only(elements, element, same)
+		if wasCount != 1 || isCount != 1 || taken[was] {
+			continue
+		}
+		before, now := textsAlong(old[was], oldRaw), textsAlong(element, raw)
+		if slices.Equal(before, now) || (field && (containsAll(before, now) || containsAll(now, before))) {
+			matched[index], taken[was] = was, true
+		}
+	}
+}
+
+func only(elements []Element, like Element, same func(a, b Element) bool) (int, int) {
+	found, count := -1, 0
+	for index, element := range elements {
+		if same(element, like) {
+			found = index
+			count++
+		}
+	}
+	return found, count
+}
+
+func containsAll(texts, wanted []string) bool {
+	return !slices.ContainsFunc(wanted, func(text string) bool { return !slices.Contains(texts, text) })
+}
+
+func isInertText(element Element, raw []Element) bool {
+	return element.Role == "text" && takesNoTouch(element, raw)
+}
+
+// takesNoTouch reports whether an element is not a control and has no control under it.
+func takesNoTouch(element Element, raw []Element) bool {
+	if element.Blocks {
+		return false
+	}
+	middle := point{element.X + element.Width/2, element.Y + element.Height/2}
+	return !slices.ContainsFunc(raw, func(other Element) bool {
+		return other.Blocks && middle.x >= other.X && middle.x < other.X+other.Width &&
+			middle.y >= other.Y && middle.y < other.Y+other.Height
+	})
+}
+
+// matchChangedText pairs a text that reads differently in the same place, when it is the only
+// element of either screen without a partner and it takes no touch.
+func matchChangedText(matched []int, old, oldRaw, elements, raw []Element) {
+	taken := usedOld(matched, len(old))
+	was, is := -1, -1
+	for index := range old {
+		if !taken[index] {
+			if was >= 0 {
+				return
+			}
+			was = index
+		}
+	}
+	for index, from := range matched {
+		if from < 0 {
+			if is >= 0 {
+				return
+			}
+			is = index
+		}
+	}
+	if was < 0 || is < 0 {
+		return
+	}
+	before, now := old[was], elements[is]
+	if before.ID == now.ID && before.X == now.X && before.Y == now.Y && before.Height == now.Height &&
+		isInertText(before, oldRaw) && isInertText(now, raw) {
+		matched[is] = was
+	}
 }
 
 func newScreen(matched []int, oldCount int) bool {
