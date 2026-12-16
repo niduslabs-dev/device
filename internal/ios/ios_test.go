@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"niduslabs.dev/device/internal/protocol"
 )
 
 func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
@@ -31,5 +33,33 @@ func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("recovery removed its marker: %v", err)
+	}
+}
+
+func TestMightReact(t *testing.T) {
+	screen := []protocol.Element{
+		{Role: "navigation-bar", Width: 400, Height: 100},
+		{Role: "text", X: 20, Y: 40, Width: 100, Height: 30},
+		{Role: "button", Y: 200, Width: 400, Height: 50},
+		{Role: "text", X: 20, Y: 210, Width: 100, Height: 30},
+		{Role: "other", Y: 300, Width: 400, Height: 50},
+	}
+	for _, test := range []struct {
+		name string
+		x, y int
+		want bool
+	}{
+		{"title", 50, 50, false},
+		{"empty space", 390, 700, false},
+		{"button", 300, 220, true},
+		{"text inside a button", 50, 220, true},
+		{"unknown role", 50, 320, true},
+	} {
+		if got := mightReact(screen, test.x, test.y); got != test.want {
+			t.Errorf("%s: got %v", test.name, got)
+		}
+	}
+	if !mightReact(nil, 1, 1) {
+		t.Error("a screen that was never read cannot make a tap inert")
 	}
 }

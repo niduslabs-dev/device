@@ -104,32 +104,32 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: tap coordinates must be non-negative", protocol.ErrNotSent)
 		}
-		if !a.helper.alive() {
-			return protocol.Result{}, a.helper.stoppedError()
-		}
-		_, err := a.run(ctx, "shell", "input", "tap", strconv.Itoa(r.X), strconv.Itoa(r.Y))
-		return protocol.Result{}, err
+		answer, err := a.helper.input(ctx, fmt.Sprintf("tap %d %d", r.X, r.Y))
+		return protocol.Result{Inert: string(answer) == "inert"}, err
 	case "fill":
 		return protocol.Result{}, protocol.ErrUnsupported
 	case "scroll":
-		return protocol.Result{}, a.scroll(ctx, r.Direction)
+		err := a.scroll(ctx, r.Direction)
+		return protocol.Result{Inert: err == nil}, err
 	case "back":
-		if !a.helper.alive() {
-			return protocol.Result{}, a.helper.stoppedError()
-		}
-		_, err := a.run(ctx, "shell", "input", "keyevent", "4")
+		_, err := a.helper.input(ctx, "back")
 		return protocol.Result{}, err
 	case "screenshot":
 		return a.screenshot(ctx, r.Path)
 	case "snapshot":
-		return a.snapshot(ctx)
+		return a.snapshot(ctx, r.Quick)
 	default:
 		return protocol.Result{}, fmt.Errorf("unsupported Android operation %q", r.Op)
 	}
 }
 
+// WaitChange returns at the next accessibility event, or after limit.
+func (a *androidBackend) WaitChange(ctx context.Context, limit time.Duration) {
+	a.helper.query(ctx, "wait "+strconv.FormatInt(limit.Milliseconds(), 10))
+}
+
 func (a *androidBackend) scroll(ctx context.Context, direction string) error {
-	screen, err := a.snapshot(ctx)
+	screen, err := a.snapshot(ctx, false)
 	if err != nil {
 		return fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
 	}
@@ -141,8 +141,7 @@ func (a *androidBackend) scroll(ctx context.Context, direction string) error {
 	if direction == "up" {
 		from, to = to, from
 	}
-	x := strconv.Itoa(width / 2)
-	_, err = a.run(ctx, "shell", "input", "swipe", x, strconv.Itoa(from), x, strconv.Itoa(to), strconv.FormatInt(scrollDuration.Milliseconds(), 10))
+	_, err = a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", width/2, from, width/2, to, scrollDuration.Milliseconds()))
 	return err
 }
 
@@ -172,8 +171,12 @@ func (a *androidBackend) screenshot(ctx context.Context, path string) (protocol.
 	return protocol.Result{Path: path}, nil
 }
 
-func (a *androidBackend) snapshot(ctx context.Context) (protocol.Result, error) {
-	b, err := a.helper.snapshot(ctx)
+func (a *androidBackend) snapshot(ctx context.Context, quick bool) (protocol.Result, error) {
+	request := "snapshot"
+	if quick {
+		request = "peek"
+	}
+	b, err := a.helper.query(ctx, request)
 	if err != nil {
 		return protocol.Result{}, err
 	}

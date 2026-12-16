@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ func TestStatusWhileTapWaits(t *testing.T) {
 	verifyStarted := make(chan struct{})
 	verifyRelease := make(chan struct{})
 	tapped := false
+	var verifying sync.Once
 	r := &runner{
 		view:  Status{Device: "android:emulator-5554", Owner: "test", Op: "ready", Reserved: true},
 		token: "test",
@@ -49,7 +51,7 @@ func TestStatusWhileTapWaits(t *testing.T) {
 			if !tapped {
 				return fakeSnapshot("Open"), nil
 			}
-			close(verifyStarted)
+			verifying.Do(func() { close(verifyStarted) })
 			select {
 			case <-verifyRelease:
 				return fakeSnapshot("Details"), nil

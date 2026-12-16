@@ -40,7 +40,7 @@ func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := backend.Call(ctx, protocol.Command{Op: "tap"}); err != nil {
+		if _, err := backend.Call(ctx, protocol.Command{Op: "open", App: "com.example.app"}); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -48,7 +48,7 @@ func TestADBRetainsDeviceAfterRunnerDies(t *testing.T) {
 
 	directory := t.TempDir()
 	adb := filepath.Join(directory, "adb")
-	if err := os.WriteFile(adb, []byte("#!/bin/sh\nd=\"$NIDUS_DEVICE_ADB_PROCESS_FIXTURE\"\nif [ \"$1\" = start-server ]; then\n  if { true >&3; } 2>/dev/null; then : > \"$d/leaked\"; fi\n  : > \"$d/started\"\n  exit 0\nfi\ncase \"$3 $4\" in\n\"shell -T\") echo 'ready 1'; exec /bin/cat >/dev/null ;;\n\"shell input\") : > \"$d/ready\"; exec /bin/sleep 2 ;;\nesac\n"), 0700); err != nil {
+	if err := os.WriteFile(adb, []byte("#!/bin/sh\nd=\"$NIDUS_DEVICE_ADB_PROCESS_FIXTURE\"\nif [ \"$1\" = start-server ]; then\n  if { true >&3; } 2>/dev/null; then : > \"$d/leaked\"; fi\n  : > \"$d/started\"\n  exit 0\nfi\ncase \"$3 $4\" in\n\"shell -T\") echo 'ready 1'; exec /bin/cat >/dev/null ;;\n\"shell pm\") : > \"$d/ready\"; exec /bin/sleep 2 ;;\nesac\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := os.OpenFile(filepath.Join(directory, "lock"), os.O_CREATE|os.O_RDWR, 0600)

@@ -43,9 +43,9 @@ done`
 var errHelperStopped = fmt.Errorf("Android screen helper stopped; %w", protocol.ErrBackendStopped)
 
 type helperResponse struct {
-	id   int
-	ok   bool
-	body []byte
+	id     int
+	status string
+	body   []byte
 }
 
 // androidHelper is the screen reader running on the device behind one adb process.
@@ -184,7 +184,7 @@ func readHelperResponse(reader *bufio.Reader) (helperResponse, error) {
 		return helperResponse{}, err
 	}
 	fields := strings.Fields(string(header))
-	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err") {
+	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err" && fields[0] != "unsent") {
 		return helperResponse{}, errors.New("invalid helper response header")
 	}
 	id, idErr := strconv.Atoi(fields[1])
@@ -196,7 +196,7 @@ func readHelperResponse(reader *bufio.Reader) (helperResponse, error) {
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return helperResponse{}, err
 	}
-	return helperResponse{id: id, ok: fields[0] == "ok", body: body}, nil
+	return helperResponse{id: id, status: fields[0], body: body}, nil
 }
 
 func (h *androidHelper) stoppedError() error {
@@ -215,32 +215,72 @@ func (h *androidHelper) alive() bool {
 	}
 }
 
-func (h *androidHelper) snapshot(ctx context.Context) ([]byte, error) {
+// send writes one request. An error means the helper never got it.
+func (h *androidHelper) send(request string) (int, error) {
 	if !h.alive() {
-		return nil, h.stoppedError()
+		return 0, h.stoppedError()
 	}
 	h.lastID++
-	id := h.lastID
-	if _, err := fmt.Fprintf(h.stdin, "%d snapshot\n", id); err != nil {
-		return nil, h.stoppedError()
+	if _, err := fmt.Fprintf(h.stdin, "%d %s\n", h.lastID, request); err != nil {
+		return 0, h.stoppedError()
 	}
+	return h.lastID, nil
+}
+
+func (h *androidHelper) receive(ctx context.Context, id int) (helperResponse, error) {
 	for {
 		select {
 		case response := <-h.responses:
 			// An earlier request may have timed out before its answer arrived.
-			if response.id != id {
-				continue
+			if response.id == id {
+				return response, nil
 			}
-			if !response.ok {
-				return nil, fmt.Errorf("Android screen read failed: %s", response.body)
-			}
-			return response.body, nil
 		case <-h.exited:
-			return nil, h.stoppedError()
+			return helperResponse{}, h.stoppedError()
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return helperResponse{}, ctx.Err()
 		}
 	}
+}
+
+// read makes a request that sends no input.
+func (h *androidHelper) query(ctx context.Context, request string) ([]byte, error) {
+	id, err := h.send(request)
+	if err != nil {
+		return nil, err
+	}
+	response, err := h.receive(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if response.status != "ok" {
+		return nil, fmt.Errorf("Android screen read failed: %s", response.body)
+	}
+	return response.body, nil
+}
+
+// input makes a request that sends input. Once the helper has the request, any failure except
+// its own "unsent" answer leaves the outcome unknown.
+func (h *androidHelper) input(ctx context.Context, request string) ([]byte, error) {
+	id, err := h.send(request)
+	if err != nil {
+		return nil, err
+	}
+	response, err := h.receive(ctx, id)
+	if err != nil {
+		if ctx.Err() != nil {
+			// The helper might still be about to send it. Closing stdin makes it exit.
+			h.stdin.Close()
+		}
+		return nil, fmt.Errorf("no answer from the Android helper: %v", err)
+	}
+	switch response.status {
+	case "ok":
+		return response.body, nil
+	case "unsent":
+		return nil, fmt.Errorf("%w: %s", protocol.ErrNotSent, response.body)
+	}
+	return nil, fmt.Errorf("Android input failed: %s", response.body)
 }
 
 func (a *androidBackend) stopHelper(h *androidHelper) error {

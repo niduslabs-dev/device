@@ -1,15 +1,17 @@
 package ios
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +21,6 @@ import (
 
 const (
 	iosRunnerBundle      = "dev.niduslabs.device.runner.xctrunner"
-	iosPollInterval      = 25 * time.Millisecond
 	iosHeartbeatInterval = 500 * time.Millisecond
 	iosStopTimeout       = 8 * time.Second
 	iosReadyTimeout      = 60 * time.Second
@@ -34,8 +35,19 @@ type iosBackend struct {
 	stopped       chan struct{}
 	stopHeartbeat chan struct{}
 	exitErr       error
+	conn          net.Conn
+	replies       chan iosReply
 	sequence      int
 	aborted       bool
+	// screen is the last snapshot, which is what tap coordinates come from.
+	screen []protocol.Element
+}
+
+type iosReply struct {
+	ID int `json:"id"`
+	protocol.Result
+	Error   string `json:"error"`
+	NotSent bool   `json:"not_sent"`
 }
 
 func New(device string, lock *os.File) (protocol.Backend, error) {
@@ -108,6 +120,12 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 	if err := os.WriteFile(heartbeat, nil, 0600); err != nil {
 		return err
 	}
+	listener, err := b.listen()
+	if err != nil {
+		return err
+	}
+	// Closing the listener removes the socket. The runner connects once.
+	defer listener.Close()
 	log, err := os.Create(filepath.Join(dir, "xcodebuild.log"))
 	if err != nil {
 		return err
@@ -117,7 +135,7 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 		"-destination", "platform=iOS Simulator,id="+b.device,
 		"-derivedDataPath", filepath.Join(dir, "derived"),
 		"-parallel-testing-enabled", "NO", "-test-timeouts-enabled", "NO")
-	command.Env = iosEnvironment("TEST_RUNNER_NIDUS_DEVICE_IPC=" + dir)
+	command.Env = iosEnvironment("TEST_RUNNER_NIDUS_DEVICE_IPC="+dir, "TEST_RUNNER_NIDUS_DEVICE_SOCKET="+b.socketPath())
 	command.Stdout, command.Stderr = log, log
 	command.ExtraFiles = []*os.File{b.lock}
 	// Terminal signals go to the owning process, which stops the runner in order.
@@ -151,7 +169,7 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), iosReadyTimeout)
 	defer cancel()
-	_, readyErr := b.waitForFile(ctx, filepath.Join(dir, "ready"))
+	readyErr := b.accept(ctx, listener)
 	if readyErr == nil {
 		return nil
 	}
@@ -180,6 +198,85 @@ func (b *iosBackend) attempt(install func(directory string) error) error {
 	return errors.Join(readyErr, os.RemoveAll(dir))
 }
 
+// socketPath is short, because a Unix socket path holds about 100 bytes.
+func (b *iosBackend) socketPath() string {
+	name := filepath.Base(b.lock.Name())
+	return filepath.Join(filepath.Dir(b.lock.Name()), name[:min(len(name), 12)]+".ios-sock")
+}
+
+func (b *iosBackend) listen() (net.Listener, error) {
+	path := b.socketPath()
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("listen for the iOS XCTest runner: %w", err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	return listener, nil
+}
+
+// accept waits for the runner to connect, which is how it says that it is ready.
+func (b *iosBackend) accept(ctx context.Context, listener net.Listener) error {
+	type accepted struct {
+		conn net.Conn
+		err  error
+	}
+	result := make(chan accepted, 1)
+	go func() {
+		conn, err := listener.Accept()
+		result <- accepted{conn, err}
+	}()
+	var err error
+	select {
+	case got := <-result:
+		if got.err == nil {
+			b.serve(got.conn)
+		}
+		return got.err
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-b.stopped:
+		err = b.stoppedError()
+	}
+	listener.Close()
+	if got := <-result; got.conn != nil {
+		got.conn.Close()
+	}
+	return err
+}
+
+func (b *iosBackend) serve(conn net.Conn) {
+	replies := make(chan iosReply)
+	b.conn, b.replies = conn, replies
+	go func() {
+		defer close(replies)
+		defer conn.Close()
+		decoder := json.NewDecoder(bufio.NewReader(conn))
+		for {
+			var reply iosReply
+			if err := decoder.Decode(&reply); err != nil {
+				return
+			}
+			select {
+			case replies <- reply:
+			case <-b.stopped:
+				return
+			}
+		}
+	}()
+}
+
+func (b *iosBackend) stoppedError() error {
+	if b.exitErr == nil {
+		return errors.New("iOS XCTest runner ended without a response")
+	}
+	return fmt.Errorf("iOS XCTest runner stopped: %w (log: %s)", b.exitErr, filepath.Join(b.dir, "xcodebuild.log"))
+}
+
 func logTail(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -194,7 +291,7 @@ func iosEnvironment(extra ...string) []string {
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
 		switch name {
-		case "CC", "CXX", "CPPFLAGS", "LDFLAGS", "LIBRARY_PATH", "TEST_RUNNER_NIDUS_DEVICE_IPC":
+		case "CC", "CXX", "CPPFLAGS", "LDFLAGS", "LIBRARY_PATH", "TEST_RUNNER_NIDUS_DEVICE_IPC", "TEST_RUNNER_NIDUS_DEVICE_SOCKET":
 			continue
 		case "PATH":
 			var paths []string
@@ -233,28 +330,21 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on simulator %s", protocol.ErrNotSent, request.App, b.device)
 		}
 	}
-	if _, err := b.waitForFile(ctx, filepath.Join(b.dir, "ready")); err != nil {
-		return protocol.Result{}, err
-	}
 	if err := ctx.Err(); err != nil {
 		return protocol.Result{}, err
 	}
-	payload, err := json.Marshal(request)
+	b.sequence++
+	payload, err := json.Marshal(struct {
+		ID int `json:"id"`
+		protocol.Command
+	}{b.sequence, request})
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	index := strconv.Itoa(b.sequence + 1)
-	input := filepath.Join(b.dir, "request-"+index+".json")
-	pending := input + ".pending"
-	if err := os.WriteFile(pending, payload, 0600); err != nil {
-		return protocol.Result{}, err
+	if _, err := b.conn.Write(append(payload, '\n')); err != nil {
+		return protocol.Result{}, fmt.Errorf("send to the iOS XCTest runner: %w", err)
 	}
-	if err := os.Rename(pending, input); err != nil {
-		return protocol.Result{}, err
-	}
-	b.sequence++
-	response := filepath.Join(b.dir, "response-"+index+".json")
-	data, err := b.waitForFile(ctx, response)
+	reply, err := b.receive(ctx, b.sequence)
 	if err != nil {
 		if ctx.Err() != nil && request.Op != "snapshot" {
 			// Stop accepting actions after a mutation times out. It might already be in progress.
@@ -263,43 +353,62 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		}
 		return protocol.Result{}, err
 	}
-	os.Remove(response)
-	var reply struct {
-		protocol.Result
-		Error   string `json:"error"`
-		NotSent bool   `json:"not_sent"`
-	}
-	if err := json.Unmarshal(data, &reply); err != nil {
-		return protocol.Result{}, fmt.Errorf("decode iOS XCTest response: %w", err)
-	}
 	if reply.Error != "" {
 		if reply.NotSent {
 			return protocol.Result{}, fmt.Errorf("%w: %s", protocol.ErrNotSent, reply.Error)
 		}
 		return protocol.Result{}, errors.New(reply.Error)
 	}
+	switch request.Op {
+	case "snapshot":
+		b.screen = reply.Elements
+	case "tap":
+		reply.Inert = !mightReact(b.screen, request.X, request.Y)
+	case "scroll":
+		reply.Inert = true
+	}
 	return reply.Result, nil
 }
 
-func (b *iosBackend) waitForFile(ctx context.Context, path string) ([]byte, error) {
-	ticker := time.NewTicker(iosPollInterval)
-	defer ticker.Stop()
+func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {
 	for {
-		data, err := os.ReadFile(path)
-		if !errors.Is(err, os.ErrNotExist) {
-			return data, err
-		}
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-b.stopped:
-			if b.exitErr == nil {
-				return nil, errors.New("iOS XCTest runner ended without a response")
+		case reply, open := <-b.replies:
+			if !open {
+				select {
+				case <-b.stopped:
+					return iosReply{}, b.stoppedError()
+				case <-ctx.Done():
+					return iosReply{}, ctx.Err()
+				case <-time.After(iosStopTimeout):
+					return iosReply{}, errors.New("the iOS XCTest runner closed its connection")
+				}
 			}
-			return nil, fmt.Errorf("iOS XCTest runner stopped: %w (log: %s)", b.exitErr, filepath.Join(b.dir, "xcodebuild.log"))
-		case <-ticker.C:
+			// A read may have timed out before its answer arrived.
+			if reply.ID == id {
+				return reply, nil
+			}
+		case <-b.stopped:
+			return iosReply{}, b.stoppedError()
+		case <-ctx.Done():
+			return iosReply{}, ctx.Err()
 		}
 	}
+}
+
+// staticRoles are the roles of elements that usually do nothing when tapped.
+var staticRoles = []string{"text", "image", "window", "navigation-bar", "toolbar", "collection-view", "scroll-view", "table"}
+
+// mightReact reports whether anything at the point could respond to a tap. An empty screen
+// says nothing about the point, so it counts as something that could.
+func mightReact(screen []protocol.Element, x, y int) bool {
+	for _, element := range screen {
+		inside := x >= element.X && x < element.X+element.Width && y >= element.Y && y < element.Y+element.Height
+		if inside && !slices.Contains(staticRoles, element.Role) {
+			return true
+		}
+	}
+	return len(screen) == 0
 }
 
 func (b *iosBackend) Close() error {

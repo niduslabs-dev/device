@@ -143,19 +143,69 @@ func TestMissingLabelReturnsTheScreen(t *testing.T) {
 }
 
 func TestSettleWaitsForTheChangeToStop(t *testing.T) {
-	screens := []string{"Open", "Open", "Half", "Done", "Done"}
+	start := time.Now()
 	reads := 0
 	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
 		if command.Op != "snapshot" {
 			return Result{}, nil
 		}
-		screen := fakeScreen(screens[min(reads, len(screens)-1)])
 		reads++
-		return screen, nil
+		switch elapsed := time.Since(start); {
+		case elapsed < 500*time.Millisecond:
+			return fakeScreen("Open"), nil
+		case elapsed < 600*time.Millisecond:
+			return fakeScreen("Half"), nil
+		}
+		return fakeScreen("Done"), nil
 	}}}
 	e.publish(fakeScreen("Open"))
 	response := e.Execute(context.Background(), Request{Op: "back"})
-	if response.Failure != nil || response.Elements[0].Label != "Done" || reads != 5 {
+	if response.Failure != nil || response.Elements[0].Label != "Done" {
+		t.Fatalf("got %+v after %d reads and %s", response, reads, time.Since(start))
+	}
+}
+
+func TestOnlyAnInertActionSettlesEarlyOnTheOldScreen(t *testing.T) {
+	for _, inert := range []bool{true, false} {
+		start := time.Now()
+		e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+			if command.Op != "snapshot" {
+				return Result{Inert: inert}, nil
+			}
+			if time.Since(start) < 700*time.Millisecond {
+				return fakeScreen("Open"), nil
+			}
+			return fakeScreen("Late"), nil
+		}}}
+		ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+		response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref})
+		want := "Late"
+		if inert {
+			want = "Open"
+		}
+		if response.Failure != nil || response.Elements[0].Label != want {
+			t.Fatalf("inert %v: got %+v after %s", inert, response, time.Since(start))
+		}
+		if inert && time.Since(start) >= 700*time.Millisecond {
+			t.Fatalf("an inert tap took %s to settle", time.Since(start))
+		}
+	}
+}
+
+func TestExpectReturnsTheScreenOnceItHoldsStill(t *testing.T) {
+	reads := 0
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		if command.Op != "snapshot" {
+			return Result{}, nil
+		}
+		reads++
+		screen := fakeScreen("Details")
+		screen.Elements[0].X = min(reads, 4) * 10
+		return screen, nil
+	}}}
+	ref := e.publish(fakeScreen("Open")).Elements[0].Ref
+	response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Details"})
+	if response.Failure != nil || response.Elements[0].X != 40 {
 		t.Fatalf("got %+v after %d reads", response, reads)
 	}
 }

@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 
 private struct Command: Decodable {
+    let id: Int
     let op: String
     let app: String?
     let x: Int?
@@ -44,6 +45,7 @@ private struct Element: Encodable {
         case .collectionView: "collection-view"
         case .table: "table"
         case .window: "window"
+        case .toolbar: "toolbar"
         case .other: "other"
         default: "xctest-\(snapshot.elementType.rawValue)"
         }
@@ -60,6 +62,7 @@ private struct Element: Encodable {
 }
 
 private struct Reply: Encodable {
+    var id = 0
     var elements: [Element] = []
     var frame_unit = "point"
     var error: String?
@@ -68,12 +71,87 @@ private struct Reply: Encodable {
     static func notSent(_ error: String) -> Reply { Reply(error: error, not_sent: true) }
 }
 
+/// The connection to the owning process. Messages are one JSON object per line.
+private final class Connection {
+    private let descriptor: Int32
+    private var buffer = Data()
+    private let chunkSize = 64 * 1024
+
+    init?(path: String) {
+        descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return nil }
+        var enabled: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            close(descriptor)
+            return nil
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            close(descriptor)
+            return nil
+        }
+    }
+
+    deinit { close(descriptor) }
+
+    /// False once the owner has closed its end or died.
+    var isOpen: Bool {
+        var byte: UInt8 = 0
+        let count = recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+        return count > 0 || (count < 0 && (errno == EAGAIN || errno == EINTR))
+    }
+
+    /// Waits up to the timeout for a whole line.
+    func readLine(timeout milliseconds: Int32) -> Data? {
+        if let line = bufferedLine() { return line }
+        var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        guard poll(&poller, 1, milliseconds) > 0 else { return nil }
+        var chunk = [UInt8](repeating: 0, count: chunkSize)
+        let count = read(descriptor, &chunk, chunkSize)
+        guard count > 0 else { return nil }
+        buffer.append(contentsOf: chunk[..<count])
+        return bufferedLine()
+    }
+
+    private func bufferedLine() -> Data? {
+        guard let end = buffer.firstIndex(of: UInt8(ascii: "\n")) else { return nil }
+        let line = Data(buffer[buffer.startIndex..<end])
+        buffer = Data(buffer[buffer.index(after: end)...])
+        return line
+    }
+
+    func send(_ message: Data) -> Bool {
+        let line = message + [UInt8(ascii: "\n")]
+        return line.withUnsafeBytes { bytes in
+            var sent = 0
+            while sent < bytes.count {
+                let count = write(descriptor, bytes.baseAddress! + sent, bytes.count - sent)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { return false }
+                sent += count
+            }
+            return true
+        }
+    }
+}
+
 private struct Lease {
     let root: URL
+    let connection: Connection
     private let staleInterval: TimeInterval = 3
 
     var isActive: Bool {
-        guard !FileManager.default.fileExists(atPath: root.appending(path: "stop").path),
+        guard connection.isOpen,
+              !FileManager.default.fileExists(atPath: root.appending(path: "stop").path),
               let stamp = try? root.appending(path: "heartbeat").resourceValues(forKeys: [.contentModificationDateKey]),
               let modified = stamp.contentModificationDate else { return false }
         let age = Date().timeIntervalSince(modified)
@@ -88,36 +166,30 @@ private struct Lease {
 nonisolated final class NidusDeviceRunner: XCTestCase {
     @MainActor
     func testServe() async throws {
-        let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["NIDUS_DEVICE_IPC"])
+        let environment = ProcessInfo.processInfo.environment
+        let directory = try XCTUnwrap(environment["NIDUS_DEVICE_IPC"])
+        let socket = try XCTUnwrap(environment["NIDUS_DEVICE_SOCKET"])
         let root = URL(filePath: directory, directoryHint: .isDirectory)
-        let files = FileManager.default
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
-        let pollInterval: Duration = .milliseconds(25)
-        let lease = Lease(root: root)
+        let leaseCheckInterval: Int32 = 50
+        let connection = try XCTUnwrap(Connection(path: socket))
+        let lease = Lease(root: root, connection: connection)
         let session = Session(lease: lease)
-        var sequence = 1
-        guard lease.isActive else { return }
-        try Data().write(to: root.appending(path: "ready"), options: .atomic)
         while lease.isActive {
-            let input = root.appending(path: "request-\(sequence).json")
-            guard files.fileExists(atPath: input.path) else {
-                try await Task.sleep(for: pollInterval)
+            guard let line = connection.readLine(timeout: leaseCheckInterval) else {
+                await Task.yield()
                 continue
             }
-            let reply: Reply
+            let command = try decoder.decode(Command.self, from: line)
+            var reply: Reply
             do {
-                let command = try decoder.decode(Command.self, from: Data(contentsOf: input))
                 reply = try session.perform(command)
             } catch {
                 reply = Reply(error: error.localizedDescription)
             }
-            try encoder.encode(reply).write(
-                to: root.appending(path: "response-\(sequence).json"),
-                options: .atomic
-            )
-            try files.removeItem(at: input)
-            sequence += 1
+            reply.id = command.id
+            guard try connection.send(encoder.encode(reply)) else { return }
         }
     }
 

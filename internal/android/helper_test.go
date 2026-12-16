@@ -126,7 +126,7 @@ exit 7`)
 		t.Fatalf("expected a stopped helper, got %v", err)
 	}
 	for _, op := range []string{"tap", "back", "scroll", "snapshot"} {
-		if _, err := a.Call(context.Background(), protocol.Command{Op: op}); !errors.Is(err, errHelperStopped) {
+		if _, err := a.Call(context.Background(), protocol.Command{Op: op}); !errors.Is(err, protocol.ErrBackendStopped) {
 			t.Fatalf("%s after helper death: %v", op, err)
 		}
 	}
@@ -136,6 +136,49 @@ exit 7`)
 	r := &protocol.Executor{Backend: a}
 	if response := r.Execute(context.Background(), protocol.Request{Op: "see"}); response.Failure == nil || response.Failure.Code != "backend_stopped" {
 		t.Fatalf("expected backend_stopped, got %+v", response.Failure)
+	}
+}
+
+func TestAndroidInputOutcomes(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		answer  string
+		unknown bool
+		notSent bool
+		inert   bool
+	}{
+		{name: "sent", answer: `printf 'ok %s 0\n' "$id"`},
+		{name: "inert", answer: `printf 'ok %s 5\ninert' "$id"`, inert: true},
+		{name: "refused", answer: `printf 'unsent %s 9\nno window' "$id"`, notSent: true},
+		{name: "failed", answer: `printf 'err %s 9\nno window' "$id"`, unknown: true},
+		{name: "helper died with it", answer: `exit 7`, unknown: true},
+		{name: "no answer in time", answer: `:`, unknown: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := fakeADB(t, "")
+			script := answerSnapshot + `while read id op rest; do echo "$op" >> "` + directory + `/requests"
+` + test.answer + `
+done`
+			data, err := os.ReadFile(filepath.Join(directory, "adb"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(directory, "adb"), append(data, script...), 0700); err != nil {
+				t.Fatal(err)
+			}
+			a := openFakeAndroid(t)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			result, err := a.Call(ctx, protocol.Command{Op: "tap", X: 1, Y: 2})
+			unknown := err != nil && !errors.Is(err, protocol.ErrNotSent) && !errors.Is(err, protocol.ErrBackendStopped) && !errors.Is(err, protocol.ErrUnsupported)
+			if unknown != test.unknown || errors.Is(err, protocol.ErrNotSent) != test.notSent || result.Inert != test.inert {
+				t.Fatalf("got %+v, %v", result, err)
+			}
+			requests, _ := os.ReadFile(filepath.Join(directory, "requests"))
+			if string(requests) != "tap\n" {
+				t.Fatalf("helper got %q", requests)
+			}
+		})
 	}
 }
 

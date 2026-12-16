@@ -18,9 +18,20 @@ const (
 	OpenTimeout     = 60 * time.Second
 	expectTimeout   = 10 * time.Second
 	settleTimeout   = 5 * time.Second
-	pollInterval    = 150 * time.Millisecond
+	// pollInterval is the pause between reads of a backend that cannot say when its screen changes.
+	pollInterval = 30 * time.Millisecond
+	// changeWait is the longest a backend that can say when its screen changes waits between reads.
+	changeWait = 100 * time.Millisecond
+	// settleQuiet is how long a screen must read the same to count as settled.
+	settleQuiet = 150 * time.Millisecond
 	// unchangedWait is how long a screen must look like it did before an action to count as settled.
 	unchangedWait = time.Second
+	// inertWait replaces unchangedWait after an action that had nothing to react to it.
+	inertWait = 200 * time.Millisecond
+	// A screen with the expected label is returned once the label has held still for expectQuiet,
+	// or once the label has been there for expectCap.
+	expectQuiet = 50 * time.Millisecond
+	expectCap   = 700 * time.Millisecond
 )
 
 var (
@@ -48,7 +59,9 @@ type Request struct {
 // Command is one operation for a backend: open, tap, fill, scroll, back, snapshot or screenshot.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
-	Op        string `json:"op"`
+	Op string `json:"op"`
+	// Quick asks a snapshot to read at once, without waiting for the screen to go quiet.
+	Quick     bool   `json:"-"`
 	App       string `json:"app,omitempty"`
 	X         int    `json:"x"`
 	Y         int    `json:"y"`
@@ -73,6 +86,8 @@ type Result struct {
 	Elements  []Element `json:"elements,omitempty"`
 	FrameUnit string    `json:"frame_unit,omitempty"`
 	Path      string    `json:"path,omitempty"`
+	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
+	Inert bool `json:"-"`
 }
 
 // Response is the answer to a Request. A failure can come with the screen as it was last read.
@@ -84,6 +99,12 @@ type Response struct {
 type Backend interface {
 	Call(context.Context, Command) (Result, error)
 	Close() error
+}
+
+// Watcher is a Backend that knows when its screen changes.
+type Watcher interface {
+	// WaitChange returns once the screen may have changed since the last snapshot began, or after limit.
+	WaitChange(ctx context.Context, limit time.Duration)
 }
 
 func DecodeRequest(reader io.Reader) (Request, error) {
@@ -132,13 +153,18 @@ func (e Element) hasVisibleRect() bool {
 		e.X <= math.MaxInt-e.Width && e.Y <= math.MaxInt-e.Height
 }
 
-func hasVisibleLabel(result Result, label string) bool {
+func visibleLabels(result Result, label string) []Element {
+	var found []Element
 	for _, element := range result.Elements {
 		if element.Label == label && element.hasVisibleRect() {
-			return true
+			found = append(found, element)
 		}
 	}
-	return false
+	return found
+}
+
+func hasVisibleLabel(result Result, label string) bool {
+	return len(visibleLabels(result, label)) > 0
 }
 
 // Executor runs requests against a backend and owns the refs of the last published screen.
@@ -219,7 +245,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	before := e.screen
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
-	_, err := e.Backend.Call(actionCtx, command)
+	acted, err := e.Backend.Call(actionCtx, command)
 	cancel()
 	switch {
 	case err == nil:
@@ -238,7 +264,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.Expect != "" {
 		return e.awaitLabel(ctx, request.Expect)
 	}
-	return e.settle(ctx, before)
+	wait := unchangedWait
+	if acted.Inert {
+		wait = inertWait
+	}
+	return e.settle(ctx, before, wait)
 }
 
 func readFailure(err error) Response {
@@ -250,8 +280,13 @@ func readFailure(err error) Response {
 	}
 }
 
-func pause(ctx context.Context) {
-	timer := time.NewTimer(pollInterval)
+// pause waits until another read of the screen is worth making.
+func (e *Executor) pause(ctx context.Context, limit time.Duration) {
+	if watcher, ok := e.Backend.(Watcher); ok {
+		watcher.WaitChange(ctx, max(min(limit, changeWait), time.Millisecond))
+		return
+	}
+	timer := time.NewTimer(min(limit, pollInterval))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -259,26 +294,49 @@ func pause(ctx context.Context) {
 	}
 }
 
+// awaitLabel reads the screen until the expected label is in a fresh read. It then keeps reading
+// until the labelled element holds still, so the refs are not from the middle of an animation.
 func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	ctx, cancel := context.WithTimeout(ctx, expectTimeout)
 	defer cancel()
-	var last Result
+	var last, match Result
 	var readErr error
+	var firstMatch, sameSince time.Time
 	read := false
 	for ctx.Err() == nil {
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
 		if err == nil {
-			if hasVisibleLabel(screen, expected) {
+			last, read = screen, true
+			switch {
+			case !hasVisibleLabel(screen, expected):
+				match = Result{}
+			case match.Elements != nil && slices.Equal(visibleLabels(screen, expected), visibleLabels(match, expected)):
+				if time.Since(sameSince) >= expectQuiet {
+					return Response{Result: e.publish(screen)}
+				}
+			default:
+				match, sameSince = screen, time.Now()
+				if firstMatch.IsZero() {
+					firstMatch = sameSince
+				}
+			}
+			if match.Elements != nil && time.Since(firstMatch) >= expectCap {
 				return Response{Result: e.publish(screen)}
 			}
-			last, read = screen, true
 		} else if ctx.Err() == nil {
 			readErr = err
 			if errors.Is(err, ErrBackendStopped) {
 				break
 			}
 		}
-		pause(ctx)
+		limit := changeWait
+		if match.Elements != nil {
+			limit = expectQuiet - time.Since(sameSince)
+		}
+		e.pause(ctx, limit)
+	}
+	if match.Elements != nil {
+		return Response{Result: e.publish(match)}
 	}
 	response := failure("expect_not_seen", "The tap was sent, but %q did not appear.", expected)
 	if read {
@@ -289,23 +347,27 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	return response
 }
 
-// settle reads the screen until two reads in a row match. A screen that still matches the one
-// from before the action counts only after unchangedWait, because the action may not have shown yet.
-func (e *Executor) settle(ctx context.Context, before Result) Response {
+// settle reads the screen until it has read the same for settleQuiet. A screen that still matches
+// the one from before the action counts only after unchanged, because the action may not have shown yet.
+func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Duration) Response {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	start := time.Now()
 	var last Result
+	var sameSince time.Time
 	var readErr error
 	read := false
 	for ctx.Err() == nil {
+		readStart := time.Now()
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
 		switch {
 		case err == nil:
-			stable := read && slices.Equal(screen.Elements, last.Elements)
+			if !read || !slices.Equal(screen.Elements, last.Elements) {
+				last, read, sameSince = screen, true, time.Now()
+				break
+			}
 			changed := !slices.Equal(screen.Elements, before.Elements)
-			last, read = screen, true
-			if stable && (changed || time.Since(start) >= unchangedWait) {
+			if readStart.Sub(sameSince) >= settleQuiet && (changed || time.Since(start) >= unchanged) {
 				return Response{Result: e.publish(screen)}
 			}
 		case ctx.Err() == nil:
@@ -314,7 +376,11 @@ func (e *Executor) settle(ctx context.Context, before Result) Response {
 		if errors.Is(err, ErrBackendStopped) {
 			break
 		}
-		pause(ctx)
+		limit := changeWait
+		if read && time.Since(sameSince) < settleQuiet {
+			limit = settleQuiet - time.Since(sameSince)
+		}
+		e.pause(ctx, limit)
 	}
 	if read {
 		return Response{Result: e.publish(last)}

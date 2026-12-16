@@ -9,6 +9,12 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.io.BufferedReader;
 import java.io.File;
@@ -18,15 +24,27 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Reads the screen for the Device CLI. Run with app_process as the shell user.
+ * Reads the screen and sends input for the Device CLI. Run with app_process as the shell user.
  *
- * <p>Prints "ready PID" once connected. Each "ID snapshot" line on stdin is answered with "ok ID
- * LENGTH" or "err ID LENGTH", a newline, and LENGTH bytes. The process exits when stdin closes.
+ * <p>Prints "ready PID" once connected. Each line on stdin is "ID REQUEST", where REQUEST is one of:
+ *
+ * <ul>
+ *   <li>snapshot: the screen, once accessibility events have paused
+ *   <li>peek: the screen as it is now
+ *   <li>wait MS: returns at the first accessibility event since the last read began, or after MS
+ *   <li>tap X Y: answers "inert" if nothing at that point takes input
+ *   <li>back
+ *   <li>swipe X1 Y1 X2 Y2 MS
+ * </ul>
+ *
+ * <p>The answer is "ok ID LENGTH", "err ID LENGTH" or, for input that was never sent, "unsent ID
+ * LENGTH", then a newline and LENGTH bytes. The process exits when stdin closes.
  */
 public final class Helper {
     private static final long IDLE_MS = 100;
@@ -34,7 +52,20 @@ public final class Helper {
     private static final long ROOT_CAP_MS = 2000;
     private static final long ROOT_POLL_MS = 25;
     private static final int MAX_DEPTH = 512;
-    private static final String EOF = "";
+    private static final long SWIPE_STEP_MS = 10;
+
+    /** Counts accessibility events. Guarded by eventLock. */
+    private long events;
+
+    private long eventsAtRead;
+    private final Object eventLock = new Object();
+
+    /** Thrown when a request fails before any input was sent. */
+    private static final class Unsent extends Exception {
+        Unsent(String message) {
+            super(message);
+        }
+    }
 
     private final UiAutomation automation;
     private final Display display;
@@ -108,7 +139,18 @@ public final class Helper {
                 (Display)
                         displays.getMethod("getRealDisplay", int.class)
                                 .invoke(manager, Display.DEFAULT_DISPLAY);
-        return new Helper(automation, display);
+        final Helper helper = new Helper(automation, display);
+        automation.setOnAccessibilityEventListener(
+                new UiAutomation.OnAccessibilityEventListener() {
+                    @Override
+                    public void onAccessibilityEvent(AccessibilityEvent event) {
+                        synchronized (helper.eventLock) {
+                            helper.events++;
+                            helper.eventLock.notifyAll();
+                        }
+                    }
+                });
+        return helper;
     }
 
     private void answer(String request, OutputStream out) throws IOException {
@@ -116,10 +158,10 @@ public final class Helper {
         String status = "ok";
         byte[] body;
         try {
-            if (fields.length != 2 || !fields[1].equals("snapshot")) {
-                throw new IllegalArgumentException("unknown request");
-            }
-            body = snapshot().getBytes(StandardCharsets.UTF_8);
+            body = perform(fields).getBytes(StandardCharsets.UTF_8);
+        } catch (Unsent error) {
+            status = "unsent";
+            body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
         } catch (Exception error) {
             status = "err";
             body = String.valueOf(error).getBytes(StandardCharsets.UTF_8);
@@ -130,11 +172,173 @@ public final class Helper {
         out.flush();
     }
 
-    private String snapshot() throws Exception {
+    private String perform(String[] fields) throws Exception {
+        String op = fields.length > 1 ? fields[1] : "";
+        switch (op) {
+            case "snapshot":
+                idle();
+                return snapshot();
+            case "peek":
+                return snapshot();
+            case "wait":
+                await(Long.parseLong(fields[2]));
+                return "";
+            case "tap":
+                return tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]));
+            case "back":
+                back();
+                return "";
+            case "swipe":
+                swipe(
+                        Integer.parseInt(fields[2]),
+                        Integer.parseInt(fields[3]),
+                        Integer.parseInt(fields[4]),
+                        Integer.parseInt(fields[5]),
+                        Long.parseLong(fields[6]));
+                return "";
+            default:
+                throw new Unsent("unknown request");
+        }
+    }
+
+    private void idle() throws Exception {
         try {
             automation.waitForIdle(IDLE_MS, IDLE_CAP_MS);
         } catch (TimeoutException ignored) {
         }
+    }
+
+    private void await(long limit) throws InterruptedException {
+        long deadline = SystemClock.uptimeMillis() + limit;
+        synchronized (eventLock) {
+            long left = limit;
+            while (events == eventsAtRead && left > 0) {
+                eventLock.wait(left);
+                left = deadline - SystemClock.uptimeMillis();
+            }
+        }
+    }
+
+    private String tap(int x, int y) throws Exception {
+        boolean inert;
+        try {
+            // A tap during a transition can be dropped, so let the screen go quiet first.
+            idle();
+            inert = !takesInput(root(), x, y, 0);
+        } catch (Exception error) {
+            throw new Unsent(String.valueOf(error));
+        }
+        long down = SystemClock.uptimeMillis();
+        if (!touch(down, MotionEvent.ACTION_DOWN, x, y)) {
+            throw new IllegalStateException("the touch was not accepted");
+        }
+        if (!touch(down, MotionEvent.ACTION_UP, x, y)) {
+            throw new IllegalStateException("the end of the touch was not accepted");
+        }
+        return inert ? "inert" : "";
+    }
+
+    private void back() throws Exception {
+        try {
+            idle();
+        } catch (Exception error) {
+            throw new Unsent(String.valueOf(error));
+        }
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+            KeyEvent event =
+                    new KeyEvent(
+                            down,
+                            SystemClock.uptimeMillis(),
+                            action,
+                            KeyEvent.KEYCODE_BACK,
+                            0,
+                            0,
+                            KeyCharacterMap.VIRTUAL_KEYBOARD,
+                            0,
+                            KeyEvent.FLAG_FROM_SYSTEM,
+                            InputDevice.SOURCE_KEYBOARD);
+            if (!inject(event)) {
+                throw new IllegalStateException("the Back key was not accepted");
+            }
+        }
+    }
+
+    private void swipe(int x1, int y1, int x2, int y2, long duration) throws Exception {
+        long down = SystemClock.uptimeMillis();
+        if (!touch(down, MotionEvent.ACTION_DOWN, x1, y1)) {
+            throw new IllegalStateException("the touch was not accepted");
+        }
+        long elapsed;
+        while ((elapsed = SystemClock.uptimeMillis() - down) < duration) {
+            float part = (float) elapsed / duration;
+            touch(down, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * part, y1 + (y2 - y1) * part);
+            Thread.sleep(SWIPE_STEP_MS);
+        }
+        if (!touch(down, MotionEvent.ACTION_UP, x2, y2)) {
+            throw new IllegalStateException("the end of the swipe was not accepted");
+        }
+    }
+
+    private boolean touch(long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            return inject(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    /**
+     * Waits until the event is handled, without waiting for the animations it starts where the
+     * platform allows that.
+     */
+    private boolean inject(InputEvent event) {
+        if (injectWithoutAnimations == null) {
+            return automation.injectInputEvent(event, true);
+        }
+        try {
+            return (Boolean) injectWithoutAnimations.invoke(automation, event, true, false);
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            throw new IllegalStateException(error.getCause());
+        } catch (IllegalAccessException error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    private static final Method injectWithoutAnimations = findInject();
+
+    private static Method findInject() {
+        try {
+            return UiAutomation.class.getMethod(
+                    "injectInputEvent", InputEvent.class, boolean.class, boolean.class);
+        } catch (NoSuchMethodException error) {
+            return null;
+        }
+    }
+
+    private static boolean takesInput(AccessibilityNodeInfo node, int x, int y, int depth) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (bounds.contains(x, y)
+                && (node.isClickable()
+                        || node.isLongClickable()
+                        || node.isCheckable()
+                        || node.isEditable())) {
+            return true;
+        }
+        int count = depth < MAX_DEPTH ? node.getChildCount() : 0;
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null && child.isVisibleToUser() && takesInput(child, x, y, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private AccessibilityNodeInfo root() throws Exception {
         long deadline = SystemClock.uptimeMillis() + ROOT_CAP_MS;
         AccessibilityNodeInfo root;
         while (true) {
@@ -144,13 +348,20 @@ public final class Helper {
             }
             root = automation.getRootInActiveWindow();
             if (root != null) {
-                break;
+                return root;
             }
             if (SystemClock.uptimeMillis() >= deadline) {
                 throw new IllegalStateException("no active window");
             }
             Thread.sleep(ROOT_POLL_MS);
         }
+    }
+
+    private String snapshot() throws Exception {
+        synchronized (eventLock) {
+            eventsAtRead = events;
+        }
+        AccessibilityNodeInfo root = root();
         Point size = new Point();
         display.getRealSize(size);
         StringBuilder xml = new StringBuilder(64 * 1024);
