@@ -339,6 +339,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		}
 		return protocol.Result{Path: request.Path}, nil
 	}
+	if request.Op == "logs" {
+		return b.logs(ctx, request.Last)
+	}
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
@@ -430,6 +433,38 @@ func (b *iosBackend) terminate(ctx context.Context, request *protocol.Command) e
 	}
 	request.Op, request.App = "open", bundle
 	return nil
+}
+
+// logs reads what the opened app logged, without the lines Apple's frameworks log in its process.
+func (b *iosBackend) logs(ctx context.Context, last time.Duration) (protocol.Result, error) {
+	if b.app == "" {
+		return protocol.Result{}, errors.New("open an app first")
+	}
+	container, err := b.simctl(ctx, "get_app_container", b.device, b.app, "app").Output()
+	if err != nil {
+		return protocol.Result{}, fmt.Errorf("find app %q: %w", b.app, err)
+	}
+	plist := filepath.Join(strings.TrimSpace(string(container)), "Info.plist")
+	name, err := exec.CommandContext(ctx, "plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", plist).Output()
+	if err != nil {
+		return protocol.Result{}, fmt.Errorf("read the app's executable name: %w", err)
+	}
+	output, err := b.simctl(ctx, "spawn", b.device, "log", "show",
+		"--last", fmt.Sprintf("%ds", int(last.Seconds())), "--style", "compact",
+		"--predicate", logPredicate(strings.TrimSpace(string(name)))).Output()
+	if err != nil {
+		return protocol.Result{}, fmt.Errorf("read the simulator's log: %w", err)
+	}
+	text := string(output)
+	if strings.HasPrefix(text, "Timestamp") {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	return protocol.Result{Text: text}, nil
+}
+
+func logPredicate(process string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(process)
+	return `process == "` + escaped + `" AND eventType == logEvent AND NOT (subsystem BEGINSWITH "com.apple.")`
 }
 
 // appForScheme finds the installed app that opens links with the scheme.

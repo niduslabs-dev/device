@@ -13,3 +13,13 @@ func TestPackageOfAResolvedLink(t *testing.T) {
 		}
 	}
 }
+
+func TestUidOfTheNamedPackage(t *testing.T) {
+	listed := []byte("package:com.example.app.debug uid:10234\npackage:com.example.app uid:10123\n")
+	if got := uidOf(listed, "com.example.app"); got != "10123" {
+		t.Fatalf("got %q", got)
+	}
+	if got := uidOf(listed, "com.example"); got != "" {
+		t.Fatalf("got %q for a package that isn't listed", got)
+	}
+}

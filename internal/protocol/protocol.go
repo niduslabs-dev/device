@@ -61,10 +61,12 @@ type Request struct {
 	Label     string `json:"label,omitempty"`
 	// Timeout is how long a wait lasts.
 	Timeout time.Duration `json:"timeout,omitempty"`
+	// Last is how far back logs go.
+	Last time.Duration `json:"last,omitempty"`
 }
 
 // Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back,
-// snapshot or screenshot. A swipe with no points goes across the middle of the screen.
+// snapshot, screenshot or logs. A swipe with no points goes across the middle of the screen.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
 	Op string `json:"op"`
@@ -81,6 +83,8 @@ type Command struct {
 	Text      string `json:"text,omitempty"`
 	Direction string `json:"direction,omitempty"`
 	Path      string `json:"path,omitempty"`
+	// Last is how far back logs go.
+	Last time.Duration `json:"last,omitempty"`
 }
 
 type Element struct {
@@ -106,6 +110,8 @@ type Result struct {
 	Elements  []Element `json:"elements,omitempty"`
 	FrameUnit string    `json:"frame_unit,omitempty"`
 	Path      string    `json:"path,omitempty"`
+	// Text is an answer that is not a screen, such as logs.
+	Text string `json:"text,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 }
@@ -180,6 +186,10 @@ func (r Request) Validate() error {
 		}
 		if r.Timeout <= 0 || r.Timeout > MaxWait {
 			return fmt.Errorf("wait takes a timeout of up to %s", MaxWait)
+		}
+	case "logs":
+		if r.Last <= 0 || r.Last > MaxLogs {
+			return fmt.Errorf("logs go back up to %s", MaxLogs)
 		}
 	case "see", "back", "relaunch":
 	default:
@@ -267,6 +277,14 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		e.forget()
 		return e.awaitLabel(ctx, request.Label, request.Timeout,
 			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
+	case "logs":
+		logsCtx, cancel := context.WithTimeout(ctx, logsTimeout)
+		defer cancel()
+		result, err := e.Backend.Call(logsCtx, Command{Op: "logs", Last: request.Last})
+		if err != nil {
+			return readFailure(err)
+		}
+		return Response{Result: Result{Text: boundLog(result.Text)}}
 	case "shot":
 		command.Op = "screenshot"
 		shotCtx, cancel := context.WithTimeout(ctx, actionTimeout)

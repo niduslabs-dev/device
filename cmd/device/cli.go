@@ -33,6 +33,7 @@ device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
+device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
 device <id> done
 device update [version]          install the latest release, or the one named
 device --version
@@ -56,8 +57,8 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout string
-	var hasExpect, hasOwner, hasTimeout bool
+	var expect, owner, timeout, last string
+	var hasExpect, hasOwner, hasTimeout, hasLast bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -67,7 +68,7 @@ func parse(args []string) (command, error) {
 			index = len(args)
 		case argument == "--json":
 			parsed.json = true
-		case name == "--expect" || name == "--as" || name == "--timeout":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -83,6 +84,8 @@ func parse(args []string) (command, error) {
 				owner, hasOwner = value, true
 			case "--timeout":
 				timeout, hasTimeout = value, true
+			case "--last":
+				last, hasLast = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -99,7 +102,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner || hasTimeout {
+		if hasExpect || hasOwner || hasTimeout || hasLast {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -108,7 +111,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "update" {
-		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast {
 			return parsed, usageError("usage: device update [version]")
 		}
 		parsed.verb = "update"
@@ -118,7 +121,7 @@ func parse(args []string) (command, error) {
 		return parsed, nil
 	}
 	if words[0] == "use" {
-		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout {
+		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast {
 			return parsed, usageError("usage: device use ios|android --as <name>")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
@@ -186,6 +189,17 @@ func parse(args []string) (command, error) {
 				err = usageError(fmt.Sprintf("--timeout takes seconds, up to %.0f", protocol.MaxWait.Seconds()))
 			}
 		}
+	case "logs":
+		if err = want(0, "logs [--last <duration>]"); err == nil {
+			request.Last = protocol.DefaultLogs
+		}
+		if err == nil && hasLast {
+			var parseErr error
+			request.Last, parseErr = time.ParseDuration(last)
+			if parseErr != nil || request.Last < time.Second || request.Last > protocol.MaxLogs {
+				err = usageError("--last takes a duration from 1s to 1h, such as 30s or 5m")
+			}
+		}
 	case "back", "see", "done":
 		err = want(0, parsed.verb)
 	case "shot":
@@ -202,6 +216,9 @@ func parse(args []string) (command, error) {
 	}
 	if err == nil && hasTimeout && parsed.verb != "wait" {
 		err = usageError("--timeout is only supported for wait")
+	}
+	if err == nil && hasLast && parsed.verb != "logs" {
+		err = usageError("--last is only supported for logs")
 	}
 	parsed.request = request
 	return parsed, err
@@ -362,6 +379,10 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 		if len(response.Elements) == 0 {
 			return
 		}
+	}
+	if response.Text != "" {
+		fmt.Fprintln(stdout, response.Text)
+		return
 	}
 	if response.Path != "" {
 		fmt.Fprintln(stdout, response.Path)

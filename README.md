@@ -58,6 +58,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
 - `device <id> see` reads the screen again.
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
+- `device <id> logs [--last <duration>]` prints what the opened app logged in the last minute, or in `30s` to `1h`. At most the newest 200 lines. On iOS, lines from Apple's frameworks are left out.
 - `device <id> done` releases the device.
 - `device update [version]` and `device --version`, see [Update](#update).
 

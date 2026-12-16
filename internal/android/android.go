@@ -147,6 +147,8 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		return protocol.Result{}, err
 	case "screenshot":
 		return a.screenshot(ctx, r.Path)
+	case "logs":
+		return a.logs(ctx, r.Last)
 	case "snapshot":
 		return a.snapshot(ctx, r.Quick)
 	default:
@@ -196,6 +198,48 @@ func (a *androidBackend) swipe(ctx context.Context, r protocol.Command) error {
 	}
 	_, err := a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", x1, y1, x2, y2, swipeDuration.Milliseconds()))
 	return err
+}
+
+// logs reads what the opened app logged. It filters by the app's user id, which also finds lines
+// from a process that has since crashed.
+func (a *androidBackend) logs(ctx context.Context, last time.Duration) (protocol.Result, error) {
+	if a.app == "" {
+		return protocol.Result{}, errors.New("open an app first")
+	}
+	listed, err := a.run(ctx, "shell", "cmd", "package", "list", "packages", "-U", a.app)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	uid := uidOf(listed, a.app)
+	if uid == "" {
+		return protocol.Result{}, fmt.Errorf("app %q is not installed on %s", a.app, a.serial)
+	}
+	script := fmt.Sprintf("logcat -d -v time --uid=%s -T $(( $(date +%%s) - %d )).000 | tail -n 2000", uid, int(last.Seconds()))
+	output, err := a.run(ctx, "shell", script)
+	if err != nil {
+		return protocol.Result{}, fmt.Errorf("read logcat: %w", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(output), "\n") {
+		if !strings.HasPrefix(line, "--------- ") {
+			lines = append(lines, line)
+		}
+	}
+	return protocol.Result{Text: strings.Join(lines, "\n")}, nil
+}
+
+func uidOf(listed []byte, app string) string {
+	for _, line := range strings.Split(string(listed), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "package:"+app {
+			if uid, found := strings.CutPrefix(fields[1], "uid:"); found {
+				if _, err := strconv.Atoi(uid); err == nil {
+					return uid
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // packageOf reads the package from resolve-activity's answer, whose last line is package/activity.
