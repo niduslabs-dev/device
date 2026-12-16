@@ -27,6 +27,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 - A device has one driver for its whole workflow. Keep the lock until cleanup is safe.
 - The lock is a `flock` on a file. Child processes that touch the device get the file in `ExtraFiles`, so the lock outlives a killed runner for as long as they run. Never pass it to a process that can start a daemon (`adb start-server` runs without it).
+- `xcodebuild`, `xcrun` and `simctl` get the lock and start no daemon that keeps it (checked on Xcode 27.3 by sampling `lsof` on the lock file through a reservation, a release and a killed runner). Recheck the same way before giving the lock to a new command.
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
 - A reference tap dispatches once and can report an uncertain outcome.
 - Never log session tokens or text entered on a device.
