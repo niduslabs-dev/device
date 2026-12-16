@@ -63,7 +63,8 @@ type Request struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-// Command is one operation for a backend: open, tap, fill, scroll, back, snapshot or screenshot.
+// Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back,
+// snapshot or screenshot. A swipe with no points goes across the middle of the screen.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
 	Op string `json:"op"`
@@ -75,6 +76,8 @@ type Command struct {
 	App       string `json:"app,omitempty"`
 	X         int    `json:"x"`
 	Y         int    `json:"y"`
+	X2        int    `json:"x2,omitempty"`
+	Y2        int    `json:"y2,omitempty"`
 	Text      string `json:"text,omitempty"`
 	Direction string `json:"direction,omitempty"`
 	Path      string `json:"path,omitempty"`
@@ -155,13 +158,17 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.App) == "" {
 			return errors.New("open requires an app identifier")
 		}
-	case "tap", "type":
+	case "tap", "type", "hold":
 		if r.Ref == "" {
 			return fmt.Errorf("%s requires a ref", r.Op)
 		}
 	case "scroll":
 		if r.Direction != "up" && r.Direction != "down" {
 			return errors.New("scroll takes up or down")
+		}
+	case "swipe":
+		if r.Direction != "left" && r.Direction != "right" {
+			return errors.New("swipe takes left or right")
 		}
 	case "shot":
 		if strings.TrimSpace(r.Path) == "" {
@@ -174,7 +181,7 @@ func (r Request) Validate() error {
 		if r.Timeout <= 0 || r.Timeout > MaxWait {
 			return fmt.Errorf("wait takes a timeout of up to %s", MaxWait)
 		}
-	case "see", "back":
+	case "see", "back", "relaunch":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
@@ -269,10 +276,23 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			return readFailure(err)
 		}
 		return Response{Result: result}
-	case "tap", "type":
+	case "swipe":
+		if request.Ref == "" {
+			break
+		}
 		element, ok := e.resolve(request.Ref)
 		if !ok {
-			return failure("stale_ref", "%s is not on the last printed screen, so nothing was sent. Run see for current refs.", request.Ref)
+			return staleRef(request.Ref)
+		}
+		from, to, cover, clear := swipePath(e.screen.Elements, element, request.Direction, aimMargins[e.screen.FrameUnit])
+		if !clear {
+			return coveredFailure(e.screen.Elements, element, cover)
+		}
+		command.X, command.Y, command.X2, command.Y2 = from.x, from.y, to.x, to.y
+	case "tap", "type", "hold":
+		element, ok := e.resolve(request.Ref)
+		if !ok {
+			return staleRef(request.Ref)
 		}
 		if request.Expect != "" && hasVisibleLabel(e.screen, request.Expect) {
 			return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect)
@@ -293,11 +313,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 
 	timeout := actionTimeout
-	if request.Op == "open" {
+	if request.Op == "open" || request.Op == "relaunch" {
 		timeout = OpenTimeout
 	}
 	before := e.screen
-	if request.Expect == "" && request.Op != "open" && len(before.Elements) > 0 {
+	if request.Expect == "" && request.Op != "open" && request.Op != "relaunch" && len(before.Elements) > 0 {
 		// The screen may have changed by itself since it was printed. Settling compares with what
 		// is there now, or a slow action's unchanged screen would pass for its result.
 		if current, ok := e.readBefore(ctx); ok {
@@ -335,6 +355,10 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		wait = inertWait
 	}
 	return e.settle(ctx, before, wait)
+}
+
+func staleRef(ref string) Response {
+	return failure("stale_ref", "%s is not on the last printed screen, so nothing was sent. Run see for current refs.", ref)
 }
 
 func (e *Executor) readBefore(ctx context.Context) (Result, bool) {

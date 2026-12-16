@@ -39,6 +39,8 @@ type iosBackend struct {
 	replies       chan iosReply
 	sequence      int
 	aborted       bool
+	// app is the bundle id of the app opened in this session.
+	app string
 	// screen is the last snapshot, which is what tap coordinates come from.
 	screen []protocol.Element
 }
@@ -340,7 +342,11 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
-	if scheme, isURL := protocol.Scheme(request.App); request.Op == "open" && isURL {
+	if request.Op == "relaunch" {
+		if err := b.terminate(ctx, &request); err != nil {
+			return protocol.Result{}, err
+		}
+	} else if scheme, isURL := protocol.Scheme(request.App); request.Op == "open" && isURL {
 		bundle, err := b.appForScheme(ctx, scheme)
 		if err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
@@ -392,6 +398,10 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return protocol.Result{}, errors.New(reply.Error)
 	}
 	switch request.Op {
+	case "open":
+		b.app = request.App
+	case "swipe":
+		reply.Inert = true
 	case "snapshot":
 		b.screen = reply.Elements
 	case "tap":
@@ -400,6 +410,26 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = true
 	}
 	return reply.Result, nil
+}
+
+// terminate stops the app to relaunch and turns the request into the open that starts it again.
+func (b *iosBackend) terminate(ctx context.Context, request *protocol.Command) error {
+	bundle := request.App
+	if bundle == "" {
+		bundle = b.app
+	}
+	if bundle == "" {
+		return fmt.Errorf("%w: open an app first, or name one: relaunch <bundle id>", protocol.ErrNotSent)
+	}
+	if strings.HasPrefix(bundle, "-") || b.simctl(ctx, "get_app_container", b.device, bundle, "app").Run() != nil {
+		return fmt.Errorf("%w: app %q is not installed on simulator %s", protocol.ErrNotSent, bundle, b.device)
+	}
+	output, err := b.simctl(ctx, "terminate", b.device, bundle).CombinedOutput()
+	if err != nil && !bytes.Contains(output, []byte("found nothing to terminate")) {
+		return fmt.Errorf("stop the app: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	request.Op, request.App = "open", bundle
+	return nil
 }
 
 // appForScheme finds the installed app that opens links with the scheme.

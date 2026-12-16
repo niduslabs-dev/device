@@ -25,8 +25,11 @@ device use ios|android --as <name>   reserve a device, prints a short id
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
 device <id> tap <ref> [--expect <label>]
 device <id> type <ref> <text>    replace a field's text
+device <id> hold <ref>           long press
 device <id> scroll up|down
+device <id> swipe left|right [<ref>]
 device <id> back
+device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
@@ -147,9 +150,30 @@ func parse(args []string) (command, error) {
 		if err = want(2, "type <ref> <text>"); err == nil {
 			request.Ref, request.Text = rest[0], rest[1]
 		}
+	case "hold":
+		if err = want(1, "hold <ref>"); err == nil {
+			request.Ref = rest[0]
+		}
 	case "scroll":
 		if err = want(1, "scroll up|down"); err == nil {
 			request.Direction = rest[0]
+		}
+	case "swipe":
+		switch len(rest) {
+		case 1:
+			request.Direction = rest[0]
+		case 2:
+			request.Direction, request.Ref = rest[0], rest[1]
+		default:
+			err = usageError("usage: device <id> swipe left|right [<ref>]")
+		}
+	case "relaunch":
+		switch len(rest) {
+		case 0:
+		case 1:
+			request.App = rest[0]
+		default:
+			err = usageError("usage: device <id> relaunch [app]")
 		}
 	case "wait":
 		if err = want(1, "wait <label> [--timeout <seconds>]"); err == nil {

@@ -50,8 +50,11 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 - `device <id> open <app>` takes a bundle id or package name, or a link with a scheme, such as `myapp://settings`. On iOS a link opens in the one installed app that declares its scheme, and `http` links in Safari.
 - `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet. If another control or the keyboard covers the ref, it taps a clear part of the ref or sends nothing and says what is on top.
 - `device <id> type <ref> <text>` replaces a field's text. A ref that is a button inside a field, such as iOS's "Clear text", sends nothing. Put `--` before text that starts with `--`.
+- `device <id> hold <ref>` long-presses, with the same covering check as `tap`.
 - `device <id> scroll up|down`
+- `device <id> swipe left|right [<ref>]` swipes across the ref, or across the middle of the screen.
 - `device <id> back`
+- `device <id> relaunch [app]` stops and starts the app opened in this session, or the one named, and prints the screen.
 - `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
 - `device <id> see` reads the screen again.
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.

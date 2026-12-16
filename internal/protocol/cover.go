@@ -84,6 +84,39 @@ func aim(screen []Element, target Element, margin int) (x, y int, cover Element,
 	return 0, 0, cover, false
 }
 
+type point struct{ x, y int }
+
+// swipeFractions are how far along a ref's width a swipe over it starts and ends, the longest first.
+var swipeFractions = [][2]float64{{0.85, 0.15}, {0.7, 0.1}, {0.55, 0.05}}
+
+// swipePath picks a horizontal swipe over the target that starts on a clear part of it. With none
+// it returns what covers the longest swipe's start.
+func swipePath(screen []Element, target Element, direction string, margin int) (from, to point, cover Element, ok bool) {
+	_, y, cover, clear := aim(screen, target, margin)
+	if !clear {
+		return point{}, point{}, cover, false
+	}
+	for index, fractions := range swipeFractions {
+		start, end := fractions[0], fractions[1]
+		if direction == "right" {
+			start, end = 1-start, 1-end
+		}
+		from := point{target.X + int(float64(target.Width)*start), y}
+		to := point{target.X + int(float64(target.Width)*end), y}
+		blocking, blocked := Element{}, false
+		if target.Order > 0 {
+			blocking, blocked = coverAt(screen, target, from.x, from.y)
+		}
+		if !blocked {
+			return from, to, Element{}, true
+		}
+		if index == 0 {
+			cover = blocking
+		}
+	}
+	return point{}, point{}, cover, false
+}
+
 // clearAround reports whether nothing covers the target at the point or margin away from it.
 func clearAround(screen []Element, target Element, x, y, margin int) bool {
 	for _, dx := range []int{-margin, 0, margin} {

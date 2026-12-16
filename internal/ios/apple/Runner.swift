@@ -7,6 +7,8 @@ private struct Command: Decodable {
     let app: String?
     let x: Int?
     let y: Int?
+    let x2: Int?
+    let y2: Int?
     let text: String?
     let direction: String?
     let idle: Bool?
@@ -232,6 +234,7 @@ nonisolated final class NidusDeviceRunner: XCTestCase {
 private final class Session {
     private let lease: Lease
     private let backWait: TimeInterval = 1
+    private let holdDuration: TimeInterval = 1
     /// An idle check that takes longer than this waited for something.
     private let idleThreshold: TimeInterval = 0.05
     private var app: XCUIApplication?
@@ -293,7 +296,7 @@ private final class Session {
                 }
             }
             return Reply(elements: elements)
-        case "tap", "fill":
+        case "tap", "hold", "fill":
             guard let x = command.x, let y = command.y else {
                 return .notSent("\(command.op) requires x and y")
             }
@@ -307,8 +310,25 @@ private final class Session {
                 return .notSent("the element is outside the app")
             }
             let origin = target.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let place = origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY))
             try lease.check()
-            origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY)).tap()
+            if command.op == "hold" {
+                place.press(forDuration: holdDuration)
+            } else {
+                place.tap()
+            }
+            return Reply()
+        case "swipe":
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let frame = app.frame
+            var from = app.coordinate(withNormalizedOffset: CGVector(dx: command.direction == "left" ? 0.85 : 0.15, dy: 0.5))
+            var to = app.coordinate(withNormalizedOffset: CGVector(dx: command.direction == "left" ? 0.15 : 0.85, dy: 0.5))
+            if let x2 = command.x2, let y2 = command.y2, let x = command.x, let y = command.y {
+                from = origin.withOffset(CGVector(dx: CGFloat(x) - frame.minX, dy: CGFloat(y) - frame.minY))
+                to = origin.withOffset(CGVector(dx: CGFloat(x2) - frame.minX, dy: CGFloat(y2) - frame.minY))
+            }
+            try lease.check()
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             return Reply()
         case "back":
             // A screen that is still animating in has no hittable Back button yet.

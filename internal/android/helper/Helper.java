@@ -44,6 +44,7 @@ import java.util.concurrent.TimeoutException;
  *   <li>peek: the screen as it is now
  *   <li>wait MS: returns at the first accessibility event since the last read began, or after MS
  *   <li>tap X Y: answers "inert" if nothing at that point takes input
+ *   <li>hold X Y: a long press
  *   <li>text X Y TEXT: replaces the text of the field at that point. TEXT is base64 of UTF-8, or -
  *       for none
  *   <li>back
@@ -60,6 +61,8 @@ public final class Helper {
     private static final long ROOT_POLL_MS = 25;
     private static final int MAX_DEPTH = 512;
     private static final long SWIPE_STEP_MS = 10;
+    /** Well past the platform's long-press timeout of 400 ms. */
+    private static final long HOLD_MS = 900;
 
     /** Counts accessibility events. Guarded by eventLock. */
     private long events;
@@ -196,7 +199,10 @@ public final class Helper {
                 await(Long.parseLong(fields[2]));
                 return "";
             case "tap":
-                return tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]));
+                return tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), 0);
+            case "hold":
+                tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), HOLD_MS);
+                return "";
             case "text":
                 setText(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), fields[4]);
                 return "";
@@ -234,7 +240,7 @@ public final class Helper {
         }
     }
 
-    private String tap(int x, int y) throws Exception {
+    private String tap(int x, int y, long heldMs) throws Exception {
         boolean inert;
         try {
             // A tap during a transition can be dropped, so let the screen go quiet first.
@@ -250,6 +256,9 @@ public final class Helper {
         long down = SystemClock.uptimeMillis();
         if (!touch(down, MotionEvent.ACTION_DOWN, x, y)) {
             throw new IllegalStateException("the touch was not accepted");
+        }
+        if (heldMs > 0) {
+            Thread.sleep(heldMs);
         }
         if (!touch(down, MotionEvent.ACTION_UP, x, y)) {
             throw new IllegalStateException("the end of the touch was not accepted");

@@ -24,6 +24,7 @@ import (
 const (
 	actionTimeout        = 10 * time.Second
 	scrollDuration       = 400 * time.Millisecond
+	swipeDuration        = 250 * time.Millisecond
 	maxUIXML             = 4 << 20
 	maxAndroidScreenshot = 32 << 20
 )
@@ -34,6 +35,8 @@ type androidBackend struct {
 	serial string
 	lock   *os.File
 	helper *androidHelper
+	// app is the package of the app opened in this session, when it is known.
+	app string
 }
 
 func New(device string, lock *os.File) (protocol.Backend, error) {
@@ -103,8 +106,22 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 		if _, err := a.run(ctx, "shell", "pm", "path", r.App); err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, r.App, a.serial)
 		}
-		_, err := a.run(ctx, "shell", "monkey", "--pct-syskeys", "0", "-p", r.App, "-c", "android.intent.category.LAUNCHER", "1")
+		err := a.launch(ctx, r.App)
+		if err == nil {
+			a.app = r.App
+		}
 		return protocol.Result{}, err
+	case "relaunch":
+		return protocol.Result{}, a.relaunch(ctx, r.App)
+	case "hold":
+		if r.X < 0 || r.Y < 0 {
+			return protocol.Result{}, fmt.Errorf("%w: hold coordinates must be non-negative", protocol.ErrNotSent)
+		}
+		_, err := a.helper.input(ctx, fmt.Sprintf("hold %d %d", r.X, r.Y))
+		return protocol.Result{}, err
+	case "swipe":
+		err := a.swipe(ctx, r)
+		return protocol.Result{Inert: err == nil}, err
 	case "tap":
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: tap coordinates must be non-negative", protocol.ErrNotSent)
@@ -137,6 +154,64 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 	}
 }
 
+func (a *androidBackend) launch(ctx context.Context, app string) error {
+	_, err := a.run(ctx, "shell", "monkey", "--pct-syskeys", "0", "-p", app, "-c", "android.intent.category.LAUNCHER", "1")
+	return err
+}
+
+func (a *androidBackend) relaunch(ctx context.Context, app string) error {
+	if app == "" {
+		app = a.app
+	}
+	if app == "" {
+		return fmt.Errorf("%w: open an app first, or name one: relaunch <package>", protocol.ErrNotSent)
+	}
+	if !androidPackageName.MatchString(app) {
+		return fmt.Errorf("%w: relaunch takes a package name, such as com.android.settings", protocol.ErrNotSent)
+	}
+	if _, err := a.run(ctx, "shell", "pm", "path", app); err != nil {
+		return fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, app, a.serial)
+	}
+	if _, err := a.run(ctx, "shell", "am", "force-stop", app); err != nil {
+		return err
+	}
+	if err := a.launch(ctx, app); err != nil {
+		return err
+	}
+	a.app = app
+	return nil
+}
+
+func (a *androidBackend) swipe(ctx context.Context, r protocol.Command) error {
+	x1, y1, x2, y2 := r.X, r.Y, r.X2, r.Y2
+	if x1 == 0 && x2 == 0 {
+		width, height, err := a.size(ctx)
+		if err != nil {
+			return err
+		}
+		x1, x2, y1, y2 = width*85/100, width*15/100, height/2, height/2
+		if r.Direction == "right" {
+			x1, x2 = x2, x1
+		}
+	}
+	_, err := a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", x1, y1, x2, y2, swipeDuration.Milliseconds()))
+	return err
+}
+
+// packageOf reads the package from resolve-activity's answer, whose last line is package/activity.
+// It is empty when the system would ask which app to use.
+func packageOf(resolved []byte) string {
+	lines := strings.Fields(string(resolved))
+	if len(lines) == 0 {
+		return ""
+	}
+	name, _, found := strings.Cut(lines[len(lines)-1], "/")
+	if !found || !androidPackageName.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
 func (a *androidBackend) openURL(ctx context.Context, url string) error {
 	// adb joins its arguments into one command line for the device's shell.
 	intent := "-a android.intent.action.VIEW -d '" + strings.ReplaceAll(url, "'", `'\''`) + "'"
@@ -154,6 +229,7 @@ func (a *androidBackend) openURL(ctx context.Context, url string) error {
 	if bytes.Contains(started, []byte("Error")) {
 		return errors.New("Android did not confirm that the link was opened")
 	}
+	a.app = packageOf(resolved)
 	return nil
 }
 
@@ -162,14 +238,22 @@ func (a *androidBackend) WaitChange(ctx context.Context, limit time.Duration) {
 	a.helper.query(ctx, "wait "+strconv.FormatInt(limit.Milliseconds(), 10))
 }
 
-func (a *androidBackend) scroll(ctx context.Context, direction string) error {
+// size is the extent of what is on screen, in pixels.
+func (a *androidBackend) size(ctx context.Context) (width, height int, err error) {
 	screen, err := a.snapshot(ctx, false)
 	if err != nil {
-		return fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+		return 0, 0, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
 	}
-	var width, height int
 	for _, element := range screen.Elements {
 		width, height = max(width, element.X+element.Width), max(height, element.Y+element.Height)
+	}
+	return width, height, nil
+}
+
+func (a *androidBackend) scroll(ctx context.Context, direction string) error {
+	width, height, err := a.size(ctx)
+	if err != nil {
+		return err
 	}
 	from, to := height*7/10, height*3/10
 	if direction == "up" {
