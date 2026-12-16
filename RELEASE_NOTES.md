@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.5.0
+
+- New: Device runs on Linux, for Android emulators.
+- Downloads are per architecture: macOS and Linux, each on arm64 and amd64.
+- Install with Homebrew, `brew install niduslabs-dev/tap/device`, or with `curl -fsSL https://niduslabs.dev/device/install | sh`.
+- 0.4.0 and older can't `device update` to this release. Reinstall with one of the commands above.
+
 ## 0.4.0
 
 - New: `hide-keyboard` puts the software keyboard away. On iOS it closes the field's edit menu too.
