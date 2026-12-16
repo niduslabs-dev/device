@@ -169,7 +169,19 @@ Where the time goes, from a temporarily instrumented build:
 | iOS, Settings already used | 20/20 (2 runs) | 0 | 0 | 0 |
 | iOS, Settings just launched | 19/20 (every run) | 0 | 0 | 0 |
 
-- The one iOS failure is always the first push into General after a launch. About is readable before the push ends, so the printed screen is halfway through the animation and has no Back button. 89ecec9 fails the same way (3/3 runs each), so it predates this work. Not fixed.
+- The one iOS failure was always the first push into General after a launch. Fixed afterwards, see below.
+
+**First tap after a launch**, fixed 2026-12-16
+
+- Cause: XCTest's idle wait after a tap ends before the animation has begun when the app is still loading the next screen, as on a first push. The new label is in the tree at once with its final frame, the Back button appears about 0.4 s later and the old rows leave after about 0.55 s. Frames don't move meanwhile, so waiting for equal reads doesn't detect it.
+- Fix: reads that follow an action run XCTest's idle check after the snapshot, and read again if it had to wait.
+
+| | Clean first tap, fresh launches | First tap, median | Warm verified tap, median of 3 interleaved runs of 20 |
+| --- | ---: | ---: | ---: |
+| Before | 0/10 | 0.70 s (wrong screen) | 891 ms |
+| After | 10/10 | 1.27 s | 893 ms |
+
+- Android doesn't use the check. Same round trips, two interleaved runs of 20 per build: 20/20 each, medians 353 and 326 ms before, 323 and 344 ms after.
 
 **Owner killed with SIGKILL**, then `use` again:
 

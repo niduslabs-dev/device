@@ -61,7 +61,10 @@ type Request struct {
 type Command struct {
 	Op string `json:"op"`
 	// Quick asks a snapshot to read at once, without waiting for the screen to go quiet.
-	Quick     bool   `json:"-"`
+	Quick bool `json:"-"`
+	// Idle asks a snapshot to read again if the app turns out to be animating, once it has stopped.
+	// It is for reads that follow an action.
+	Idle      bool   `json:"idle,omitempty"`
 	App       string `json:"app,omitempty"`
 	X         int    `json:"x"`
 	Y         int    `json:"y"`
@@ -305,7 +308,7 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	read := false
 	_, quick := e.Backend.(Watcher)
 	for ctx.Err() == nil {
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick})
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
 		if err == nil {
 			last, read = screen, true
 			switch {
@@ -362,7 +365,7 @@ func (e *Executor) settle(ctx context.Context, before Result, unchanged time.Dur
 	read := false
 	for ctx.Err() == nil {
 		readStart := time.Now()
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
 		switch {
 		case err == nil:
 			if !read || !slices.Equal(screen.Elements, last.Elements) {

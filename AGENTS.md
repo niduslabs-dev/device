@@ -30,6 +30,8 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - The runner starts with the two search paths from Xcode's xctestrun file moved to `DYLD_FALLBACK_*_PATH` (`withFallbackSearchPaths` in `internal/ios/runner.go`). That relies on the shape of the file and on XCTest's libraries not being in the simulator runtime. A file of another shape is used as is, and a cached runner that doesn't start with the change is retried without it, so a break shows up as a slow `use`, not a failure.
 - Recheck on each new Xcode: run `build-runner.sh`, time `use ios` against the previous Xcode's numbers in [docs/measurements.md](docs/measurements.md) (about 2.5 s; 3 s or more suggests the change no longer applies, much more suggests it fails first), then run `open`, a verified `tap --expect` and `type`.
 
+- Reads that follow an action wait out animations with the private `-[XCUIApplication _waitForQuiescence]` (`waitUntilIdle` in `Runner.swift`). Without it nothing fails, but the first verified tap after an app launches prints a screen halfway through the push. Recheck: terminate Settings, `open` it, `tap` General with `--expect About`; the printed screen must have the Back button and none of the first page's rows.
+
 ## Invariants
 
 - A device has one driver for its whole workflow. Keep the lock until cleanup is safe.

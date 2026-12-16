@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +267,48 @@ func TestDecodeRequest(t *testing.T) {
 		if _, err := DecodeRequest(strings.NewReader(input)); (err == nil) != valid {
 			t.Errorf("%s: %v", input, err)
 		}
+	}
+}
+
+// animatingBackend answers like a backend whose app is halfway through a push: the new label is
+// readable at once, and the screen is only whole in a read that waited for the animation.
+type animatingBackend struct{ acted bool }
+
+func (b *animatingBackend) Call(_ context.Context, command Command) (Result, error) {
+	element := func(role, label string, y int) Element {
+		return Element{Role: role, Label: label, Y: y, Width: 100, Height: 40}
+	}
+	switch {
+	case command.Op != "snapshot":
+		b.acted = true
+		return Result{}, nil
+	case !b.acted:
+		return Result{Elements: []Element{element("button", "General", 100)}}, nil
+	case !command.Idle:
+		return Result{Elements: []Element{element("button", "General", 100), element("button", "About", 200)}}, nil
+	}
+	return Result{Elements: []Element{element("button", "Back", 0), element("button", "About", 200)}}, nil
+}
+
+func (b *animatingBackend) Close() error { return nil }
+
+func TestReadsAfterAnActionWaitForAnimations(t *testing.T) {
+	for name, expect := range map[string]string{"verified tap": "About", "settled tap": ""} {
+		t.Run(name, func(t *testing.T) {
+			backend := &animatingBackend{}
+			executor := &Executor{Backend: backend}
+			before := executor.Execute(context.Background(), Request{Op: "see"})
+			response := executor.Execute(context.Background(), Request{Op: "tap", Ref: before.Elements[0].Ref, Expect: expect})
+			if response.Failure != nil {
+				t.Fatal(response.Failure.Message)
+			}
+			var labels []string
+			for _, element := range response.Elements {
+				labels = append(labels, element.Label)
+			}
+			if !slices.Equal(labels, []string{"Back", "About"}) {
+				t.Fatalf("published %q, want the screen after the animation", labels)
+			}
+		})
 	}
 }

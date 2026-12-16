@@ -69,7 +69,7 @@ On Android, use `android` and `com.android.settings`.
 ## Limits
 
 - XCTest can include elements covered by another view.
-- After `--expect`, the screen is printed as soon as the label appears, so it can include elements of the previous screen that are still animating out.
+- On Android, after `--expect` the screen is printed as soon as the label holds still, so it can include elements of the previous screen that are still animating out. iOS waits for the animation to end.
 - iOS text replacement needs a clear control in the field. iOS `back` needs a single Back button.
 - Android has no `type` yet.
 - An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.

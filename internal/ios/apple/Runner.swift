@@ -9,6 +9,7 @@ private struct Command: Decodable {
     let y: Int?
     let text: String?
     let direction: String?
+    let idle: Bool?
 }
 
 private struct Element: Encodable {
@@ -198,6 +199,8 @@ nonisolated final class NidusDeviceRunner: XCTestCase {
 private final class Session {
     private let lease: Lease
     private let backWait: TimeInterval = 1
+    /// An idle check that takes longer than this waited for something.
+    private let idleThreshold: TimeInterval = 0.05
     private var app: XCUIApplication?
 
     init(lease: Lease) {
@@ -223,9 +226,16 @@ private final class Session {
 
         switch command.op {
         case "snapshot":
-            let snapshot = try app.snapshot()
-            var elements: [Element] = []
-            appendChildren(of: snapshot, on: snapshot.frame, to: &elements)
+            var elements = try read(app)
+            if command.idle == true {
+                // XCTest's wait after an event can end before the animation it causes has begun.
+                let start = Date()
+                waitUntilIdle(app)
+                if Date().timeIntervalSince(start) > idleThreshold {
+                    try lease.check()
+                    elements = try read(app)
+                }
+            }
             return Reply(elements: elements)
         case "tap", "fill":
             guard let x = command.x, let y = command.y else {
@@ -298,6 +308,21 @@ private final class Session {
             field.typeText(text)
         }
         return Reply()
+    }
+
+    private func read(_ app: XCUIApplication) throws -> [Element] {
+        let snapshot = try app.snapshot()
+        var elements: [Element] = []
+        appendChildren(of: snapshot, on: snapshot.frame, to: &elements)
+        return elements
+    }
+
+    /// Waits as XCTest does after an event, until the app is idle with no animations running.
+    /// Does nothing on an Xcode without the private method.
+    private func waitUntilIdle(_ app: XCUIApplication) {
+        let selector = NSSelectorFromString("_waitForQuiescence")
+        guard app.responds(to: selector) else { return }
+        app.perform(selector)
     }
 
     private func appendChildren(
