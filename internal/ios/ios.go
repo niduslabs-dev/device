@@ -691,8 +691,20 @@ func (b *iosBackend) close() error {
 	case <-b.stopped:
 		return errors.Join(stopErr, b.removeRunner())
 	case <-timer.C:
-		return errors.Join(stopErr, errors.New("iOS XCTest process did not exit and still owns the device"))
 	}
+	// After a session that relaunched apps, xcodebuild looks for their crash reports for a while
+	// before it exits. Once the runner itself is gone there is nothing to wait for.
+	select {
+	case <-b.disconnected:
+		b.kill()
+		select {
+		case <-b.stopped:
+			return errors.Join(stopErr, b.removeRunner())
+		case <-time.After(iosStopTimeout):
+		}
+	default:
+	}
+	return errors.Join(stopErr, errors.New("iOS XCTest process did not exit and still owns the device"))
 }
 
 func (b *iosBackend) simctl(ctx context.Context, args ...string) *exec.Cmd {
