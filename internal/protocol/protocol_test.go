@@ -192,9 +192,18 @@ func TestOnlyAnInertActionSettlesEarlyOnTheOldScreen(t *testing.T) {
 	}
 }
 
-func TestExpectReturnsTheScreenOnceItHoldsStill(t *testing.T) {
+type watchingBackend struct{ fakeBackend }
+
+func (watchingBackend) WaitChange(ctx context.Context, limit time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(limit):
+	}
+}
+
+func TestExpectWaitsForAMovingLabelToHoldStill(t *testing.T) {
 	reads := 0
-	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+	e := &Executor{Backend: watchingBackend{fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
 		if command.Op != "snapshot" {
 			return Result{}, nil
 		}
@@ -202,7 +211,7 @@ func TestExpectReturnsTheScreenOnceItHoldsStill(t *testing.T) {
 		screen := fakeScreen("Details")
 		screen.Elements[0].X = min(reads, 4) * 10
 		return screen, nil
-	}}}
+	}}}}
 	ref := e.publish(fakeScreen("Open")).Elements[0].Ref
 	response := e.Execute(context.Background(), Request{Op: "tap", Ref: ref, Expect: "Details"})
 	if response.Failure != nil || response.Elements[0].X != 40 {

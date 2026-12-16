@@ -294,8 +294,8 @@ func (e *Executor) pause(ctx context.Context, limit time.Duration) {
 	}
 }
 
-// awaitLabel reads the screen until the expected label is in a fresh read. It then keeps reading
-// until the labelled element holds still, so the refs are not from the middle of an animation.
+// awaitLabel reads the screen until the expected label is in a fresh read. A Watcher's quick reads
+// can catch an animation halfway, so with one it also waits for the labelled element to hold still.
 func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	ctx, cancel := context.WithTimeout(ctx, expectTimeout)
 	defer cancel()
@@ -303,13 +303,16 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	var readErr error
 	var firstMatch, sameSince time.Time
 	read := false
+	_, quick := e.Backend.(Watcher)
 	for ctx.Err() == nil {
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
+		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick})
 		if err == nil {
 			last, read = screen, true
 			switch {
 			case !hasVisibleLabel(screen, expected):
 				match = Result{}
+			case !quick:
+				return Response{Result: e.publish(screen)}
 			case match.Elements != nil && slices.Equal(visibleLabels(screen, expected), visibleLabels(match, expected)):
 				if time.Since(sameSince) >= expectQuiet {
 					return Response{Result: e.publish(screen)}

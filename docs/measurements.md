@@ -109,3 +109,22 @@ Where the time goes, from a temporarily instrumented build:
 - A settled action costs the action plus 2 to 5 reads with a 150 ms pause between them. A tap that changes nothing waits out the full second: 1.2 s on iOS.
 - Android `tap --expect`: 37 ms for `adb shell input tap`, then a read of about 90 ms, the 150 ms pause, and a read of 60 to 360 ms that waits for the transition's accessibility events to stop.
 - Android `scroll`: 450 ms is the swipe.
+
+## Tried and not kept
+
+2026-12-16, same setup.
+
+**Launching the runner with `simctl launch` instead of `xcodebuild`**
+
+- It works, with `DYLD_FRAMEWORK_PATH` and `DYLD_LIBRARY_PATH` pointed at the simulator platform's XCTest.
+- It isn't faster. Install and launch until the runner connects: 2.95 s median (n=6). `xcodebuild test-without-building` until the test body runs: 2.76 s median (n=5).
+- With the app already installed it is still 2.7 s. The time is the runner app and XCTest starting up, not xcodebuild.
+
+**Skipping XCTest's idle wait after a tap**
+
+- It works, by overriding the private `-[XCUIApplicationProcess shouldSkipPostEventQuiescence]` during `tap()`.
+- `tap --expect` went from 926 to 715 ms and `back` from 1431 to 862 ms.
+- It breaks verified taps. The label is readable before the push animation ends, so the printed screen still lists the previous page's rows as refs, and the next `--expect` is refused because its label is "already on screen".
+- 10 round trips into General and back with no pause between calls: 12/20 taps passed with the skip, 20/20 without it on the same code, 20/20 on the build from before this work.
+- The idle wait is the push animation. A version that waits for the animation some other way waits just as long.
+- The ordinary benchmark, which pauses between trials, passed 20/20 with the skip. Test changes to tap timing back to back.
