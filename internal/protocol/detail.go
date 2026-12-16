@@ -1,0 +1,68 @@
+package protocol
+
+import (
+	"slices"
+	"strings"
+)
+
+// lineKey is what an element's printed line says, without its ref.
+func (e Element) lineKey() string {
+	name := e.Label
+	if name == "" {
+		name = "#" + e.ID
+	}
+	return e.Role + "\x00" + name + "\x00" + e.Value
+}
+
+// addDetails sets Detail on elements that would otherwise print the same line as another one: the
+// first text within or beside the element that the others don't all have. raw is the screen the
+// elements were compacted from.
+func addDetails(elements []Element, raw []Element) {
+	groups := map[string][]int{}
+	for index, element := range elements {
+		groups[element.lineKey()] = append(groups[element.lineKey()], index)
+	}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		texts := make([][]string, len(group))
+		for position, index := range group {
+			texts[position] = textsAlong(elements[index], raw)
+		}
+		for position, index := range group {
+			for _, text := range texts[position] {
+				shared := !slices.ContainsFunc(texts, func(other []string) bool { return !slices.Contains(other, text) })
+				if !shared {
+					elements[index].Detail = text
+					break
+				}
+			}
+		}
+	}
+}
+
+// textsAlong lists the labels of elements whose middle is level with the row, from left to right.
+func textsAlong(row Element, raw []Element) []string {
+	var along []Element
+	for _, element := range raw {
+		middle := element.Y + element.Height/2
+		if !element.hasVisibleRect() || element.Height > 2*row.Height || element.Role == keyboardRole ||
+			middle < row.Y || middle >= row.Y+row.Height {
+			continue
+		}
+		element.Label = strings.Join(strings.Fields(element.Label), " ")
+		if element.Label == "" || element.Label == row.Label || strings.Contains(element.Label, "scroll bar") {
+			continue
+		}
+		along = append(along, element)
+	}
+	slices.SortStableFunc(along, func(a, b Element) int { return a.X - b.X })
+	var texts []string
+	for _, element := range along {
+		if !slices.Contains(texts, element.Label) {
+			texts = append(texts, element.Label)
+		}
+	}
+	return texts
+}

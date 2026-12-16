@@ -362,6 +362,9 @@ func elementLine(element protocol.Element) string {
 	if element.Value != "" {
 		line += fmt.Sprintf("  = %q", element.Value)
 	}
+	if element.Detail != "" {
+		line += fmt.Sprintf("  (%q)", element.Detail)
+	}
 	return line
 }
 

@@ -69,6 +69,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 
 - Every action prints the new screen, one element per line: `e3  button  "Account"`. A text field's contents follow as `= "..."`.
 - Refs belong to the last printed screen. A ref from an older screen sends nothing.
+- When two elements would print the same line, each gets the first text within or beside it that tells them apart: `e4  button  "Open Coffee"  ("$4.50")`.
 - A system dialog, such as a permission prompt or Android's "keeps stopping", starts with a `system-dialog` line, followed by its text and buttons: `e8  system-dialog  "Allow “Notes” to use your location?"`. Answer it by tapping a button's ref. If the dialog appeared or went away after the last printed screen, a tap sends nothing and says so.
 - `--json` prints elements with their frames (points on iOS, pixels on Android). Errors come as `{"error":{"code":"…","message":"…"}}`.
 

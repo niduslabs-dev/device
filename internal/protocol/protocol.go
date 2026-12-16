@@ -80,10 +80,12 @@ type Command struct {
 }
 
 type Element struct {
-	Ref    string `json:"ref,omitempty"`
-	Role   string `json:"role"`
-	Label  string `json:"label"`
-	Value  string `json:"value,omitempty"`
+	Ref   string `json:"ref,omitempty"`
+	Role  string `json:"role"`
+	Label string `json:"label"`
+	Value string `json:"value,omitempty"`
+	// Detail tells apart elements that would otherwise print the same line.
+	Detail string `json:"detail,omitempty"`
 	ID     string `json:"id,omitempty"`
 	X      int    `json:"x"`
 	Y      int    `json:"y"`
@@ -213,6 +215,7 @@ type Executor struct {
 // publish gives the useful elements of a screen new refs. Ref numbers are never reused in a session.
 func (e *Executor) publish(screen Result) Result {
 	elements := compact(screen.Elements)
+	addDetails(elements, screen.Elements)
 	for index := range elements {
 		e.lastRef++
 		elements[index].Ref = fmt.Sprintf("e%d", e.lastRef)
