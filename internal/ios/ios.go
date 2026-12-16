@@ -340,7 +340,17 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
-	if request.Op == "open" {
+	if scheme, isURL := protocol.Scheme(request.App); request.Op == "open" && isURL {
+		bundle, err := b.appForScheme(ctx, scheme)
+		if err != nil {
+			return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+		}
+		if output, err := b.simctl(ctx, "openurl", b.device, request.App).CombinedOutput(); err != nil {
+			return protocol.Result{}, fmt.Errorf("open the link: %w: %s", err, strings.TrimSpace(string(output)))
+		}
+		// The runner reads the app that took the link.
+		request.App = bundle
+	} else if request.Op == "open" {
 		if request.App == "" || strings.HasPrefix(request.App, "-") {
 			return protocol.Result{}, fmt.Errorf("%w: open takes a bundle id, such as com.apple.Preferences", protocol.ErrNotSent)
 		}
@@ -390,6 +400,59 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = true
 	}
 	return reply.Result, nil
+}
+
+// appForScheme finds the installed app that opens links with the scheme.
+func (b *iosBackend) appForScheme(ctx context.Context, scheme string) (string, error) {
+	if scheme == "http" || scheme == "https" {
+		return "com.apple.mobilesafari", nil
+	}
+	listed, err := b.simctl(ctx, "listapps", b.device).Output()
+	if err != nil {
+		return "", fmt.Errorf("list installed apps: %w", err)
+	}
+	convert := exec.CommandContext(ctx, "plutil", "-convert", "json", "-o", "-", "-")
+	convert.Stdin = bytes.NewReader(listed)
+	converted, err := convert.Output()
+	if err != nil {
+		return "", fmt.Errorf("read the list of installed apps: %w", err)
+	}
+	var apps map[string]struct{ Path string }
+	if err := json.Unmarshal(converted, &apps); err != nil {
+		return "", fmt.Errorf("read the list of installed apps: %w", err)
+	}
+	var found []string
+	for bundle, app := range apps {
+		types, err := exec.CommandContext(ctx, "plutil", "-extract", "CFBundleURLTypes", "json", "-o", "-", filepath.Join(app.Path, "Info.plist")).Output()
+		if err != nil {
+			// An app that handles no links has no such key.
+			continue
+		}
+		if declaresScheme(types, scheme) {
+			found = append(found, bundle)
+		}
+	}
+	slices.Sort(found)
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no app on the simulator opens %s: links", scheme)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("more than one app opens %s: links: %s", scheme, strings.Join(found, ", "))
+}
+
+func declaresScheme(urlTypes []byte, scheme string) bool {
+	var types []struct{ CFBundleURLSchemes []string }
+	if json.Unmarshal(urlTypes, &types) != nil {
+		return false
+	}
+	for _, entry := range types {
+		if slices.ContainsFunc(entry.CFBundleURLSchemes, func(declared string) bool { return strings.EqualFold(declared, scheme) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {

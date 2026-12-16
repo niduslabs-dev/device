@@ -94,13 +94,16 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol.Result, error) {
 	switch r.Op {
 	case "open":
+		if _, isURL := protocol.Scheme(r.App); isURL {
+			return protocol.Result{}, a.openURL(ctx, r.App)
+		}
 		if !androidPackageName.MatchString(r.App) {
 			return protocol.Result{}, fmt.Errorf("%w: open takes a package name, such as com.android.settings", protocol.ErrNotSent)
 		}
 		if _, err := a.run(ctx, "shell", "pm", "path", r.App); err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, r.App, a.serial)
 		}
-		_, err := a.run(ctx, "shell", "monkey", "-p", r.App, "-c", "android.intent.category.LAUNCHER", "1")
+		_, err := a.run(ctx, "shell", "monkey", "--pct-syskeys", "0", "-p", r.App, "-c", "android.intent.category.LAUNCHER", "1")
 		return protocol.Result{}, err
 	case "tap":
 		if r.X < 0 || r.Y < 0 {
@@ -132,6 +135,26 @@ func (a *androidBackend) Call(ctx context.Context, r protocol.Command) (protocol
 	default:
 		return protocol.Result{}, fmt.Errorf("unsupported Android operation %q", r.Op)
 	}
+}
+
+func (a *androidBackend) openURL(ctx context.Context, url string) error {
+	// adb joins its arguments into one command line for the device's shell.
+	intent := "-a android.intent.action.VIEW -d '" + strings.ReplaceAll(url, "'", `'\''`) + "'"
+	resolved, err := a.run(ctx, "shell", "cmd package resolve-activity --brief "+intent)
+	if err != nil {
+		return fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+	}
+	if bytes.Contains(resolved, []byte("No activity found")) {
+		return fmt.Errorf("%w: no app on %s opens that link", protocol.ErrNotSent, a.serial)
+	}
+	started, err := a.run(ctx, "shell", "am start "+intent+" 2>&1")
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(started, []byte("Error")) {
+		return errors.New("Android did not confirm that the link was opened")
+	}
+	return nil
 }
 
 // WaitChange returns at the next accessibility event, or after limit.

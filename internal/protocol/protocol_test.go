@@ -333,3 +333,14 @@ func TestWait(t *testing.T) {
 		t.Fatalf("a timed out wait must fail with the last screen: %+v", response)
 	}
 }
+
+func TestScheme(t *testing.T) {
+	for target, want := range map[string]string{
+		"splito://friends?a=1": "splito", "HTTPS://example.com": "https", "mailto:a@b.c": "mailto", "exp+splito://x": "exp+splito",
+		"com.apple.Preferences": "", "com.android.settings": "", "": "",
+	} {
+		if got, isURL := Scheme(target); got != want || isURL != (want != "") {
+			t.Fatalf("%q: %q, %v", target, got, isURL)
+		}
+	}
+}

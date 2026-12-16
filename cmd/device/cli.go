@@ -18,7 +18,7 @@ import (
 
 const usage = `device                           who has what
 device use ios|android --as <name>   reserve a device, prints a short id
-device <id> open <app>           bundle id or package name
+device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
 device <id> tap <ref> [--expect <label>]
 device <id> type <ref> <text>    replace a field's text
 device <id> scroll up|down
@@ -118,7 +118,7 @@ func parse(args []string) (command, error) {
 	var err error
 	switch parsed.verb {
 	case "open":
-		if err = want(1, "open <app>"); err == nil {
+		if err = want(1, "open <app or link>"); err == nil {
 			request.App = rest[0]
 		}
 	case "tap":

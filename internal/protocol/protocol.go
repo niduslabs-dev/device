@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -131,6 +132,18 @@ func DecodeRequest(reader io.Reader) (Request, error) {
 		return Request{}, errors.New("send exactly one JSON request")
 	}
 	return request, request.Validate()
+}
+
+var urlScheme = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*):`)
+
+// Scheme returns the scheme of an open argument that is a URL, in lower case. Bundle ids and
+// package names have none.
+func Scheme(target string) (string, bool) {
+	match := urlScheme.FindStringSubmatch(target)
+	if match == nil {
+		return "", false
+	}
+	return strings.ToLower(match[1]), true
 }
 
 func (r Request) Validate() error {

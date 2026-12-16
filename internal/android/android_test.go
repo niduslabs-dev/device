@@ -3,6 +3,7 @@ package android
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -99,5 +100,37 @@ func TestAndroidFieldIsNamedByPlaceholder(t *testing.T) {
 		if err != nil || len(elements) != 1 || elements[0].Label != test.label || elements[0].Value != test.value {
 			t.Fatalf("%s: %+v, %v", test.attrs, elements, err)
 		}
+	}
+}
+
+func TestAndroidOpensLinks(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "commands")
+	adb := `#!/bin/sh
+[ "$*" = "start-server" ] && exit 0
+printf '%s\n' "$4" >>"` + log + `"
+case "$4" in
+*resolve-activity*nobody*) echo "No activity found" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "adb"), []byte(adb), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	backend := androidBackend{serial: "emulator-5554"}
+	_, err := backend.Call(context.Background(), protocol.Command{Op: "open", App: "nobody://x"})
+	if !errors.Is(err, protocol.ErrNotSent) {
+		t.Fatalf("a link nothing opens: %v", err)
+	}
+	os.Remove(log)
+	if _, err := backend.Call(context.Background(), protocol.Command{Op: "open", App: "splito://a?b=1&c=it's"}); err != nil {
+		t.Fatal(err)
+	}
+	commands, _ := os.ReadFile(log)
+	want := `cmd package resolve-activity --brief -a android.intent.action.VIEW -d 'splito://a?b=1&c=it'\''s'
+am start -a android.intent.action.VIEW -d 'splito://a?b=1&c=it'\''s' 2>&1
+`
+	if string(commands) != want {
+		t.Fatalf("got  %s\nwant %s", commands, want)
 	}
 }

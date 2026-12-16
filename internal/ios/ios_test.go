@@ -63,3 +63,12 @@ func TestMightReact(t *testing.T) {
 		t.Error("a screen that was never read cannot make a tap inert")
 	}
 }
+
+func TestDeclaresScheme(t *testing.T) {
+	types := []byte(`[{"CFBundleURLName":"x"},{"CFBundleURLSchemes":["Splito","exp+splito"]}]`)
+	for scheme, want := range map[string]bool{"splito": true, "exp+splito": true, "other": false} {
+		if declaresScheme(types, scheme) != want {
+			t.Fatalf("%s: want %v", scheme, want)
+		}
+	}
+}
