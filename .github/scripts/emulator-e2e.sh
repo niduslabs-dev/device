@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# A short run of the built binary against a booted emulator-5554 on Linux:
+#   emulator-e2e.sh path/to/device
+set -euo pipefail
+device=$1
+serial=emulator-5554
+work=$(mktemp -d)
+id=
+
+finish() {
+    [ -z "$id" ] || timeout 60 "$device" "$id" done >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap finish EXIT
+
+step() { printf '\n==> %s  (%ss)\n' "$1" "$SECONDS"; }
+fail() { printf '::error::%s\n' "$1"; exit 1; }
+d() { timeout 90 "$device" "$id" "$@"; }
+# ref <jq filter on an element> prints the ref of the first element on screen that matches.
+ref() { d see --json | jq -er "[.elements[] | select($1)][0].ref"; }
+has() { grep -qiE -- "$1" <<< "$2" || fail "expected /$1/ in:
+$2"; }
+
+step "use ios says it needs a Mac"
+if out=$("$device" use ios --as ci 2>&1); then fail "use ios succeeded on Linux"; fi
+[ "$(wc -l <<< "$out")" -eq 1 ] || fail "use ios printed more than one line: $out"
+has "need a Mac" "$out"
+
+step "use"
+id=$(timeout 90 "$device" use android --as ci)
+status=$("$device")
+has "$serial is taken by \"ci\"" "$status"
+if out=$("$device" use android --as second 2>&1); then fail "a second session got the device"; else code=$?; fi
+[ "$code" -eq 3 ] || fail "a taken device exited with $code, not 3: $out"
+
+step "open Settings"
+out=$(d open com.android.settings)
+echo "$out"
+
+step "verified tap"
+adb -s "$serial" shell am force-stop com.android.settings
+adb -s "$serial" shell am start -W -a android.settings.SETTINGS >/dev/null
+d wait "Network & internet" --timeout 30 >/dev/null
+row=$(ref '.label == "Network & internet"')
+out=$(d tap "$row" --expect "Airplane mode")
+echo "$out"
+has "Airplane mode" "$out"
+
+step "see and diff"
+adb -s "$serial" shell am start -W -a android.settings.DATE_SETTINGS >/dev/null
+out=$(d see)
+echo "$out"
+switch=$(ref '(.value == "on" or .value == "off") and (.role | test("Switch"))')
+out=$(d tap "$switch")
+echo "$out"
+has "(on → off|off → on)" "$out"
+has "unchanged" "$out"
+
+step "type"
+adb -s "$serial" shell am force-stop com.android.settings
+adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
+for _ in $(seq 15); do
+    field=$(ref '.role | test("EditText|AutoComplete")') && break
+    field=
+    sleep 1
+done
+[ -n "$field" ] || fail "no search field: $(d see)"
+d type "$field" "battery" >/dev/null
+out=$(d see)
+echo "$out"
+has '= "battery"' "$out"
+
+step "back"
+before=$out
+for _ in 1 2 3; do
+    out=$(d back)
+    out=$(d see)
+    [ "$out" != "$before" ] && break
+done
+echo "$out"
+[ "$out" != "$before" ] || fail "back changed nothing"
+
+step "screenshot"
+shot=$(d shot "$work/shot.png")
+[ "$(head -c 4 "$shot" | tail -c 3)" = PNG ] || fail "$shot is not a PNG"
+
+step "logs and perf"
+d open com.android.settings >/dev/null
+d logs --last 5m >/dev/null
+out=$(d perf)
+echo "$out"
+has "memory +[0-9]+ MB" "$out"
+
+step "record"
+d record start >/dev/null
+d scroll down >/dev/null
+sleep 2
+d scroll up >/dev/null
+video=$(d record stop "$work/video.mp4")
+[ -s "$video" ] || fail "no video at $video"
+
+step "done"
+d done
+ended=$id
+id=
+has "No devices are reserved" "$("$device")"
+if out=$("$device" "$ended" see 2>&1); then fail "a call worked after done"; fi
+
+step "a killed runner frees the device"
+id=$(timeout 90 "$device" use android --as doomed)
+d see >/dev/null
+pids=()
+for proc in /proc/[0-9]*; do
+    args=()
+    mapfile -d '' -t args 2>/dev/null < "$proc/cmdline" || continue
+    if [ "${#args[@]}" -eq 2 ] && [ "${args[0]}" = "$device" ] && [ "${args[1]}" = __run ]; then
+        pids+=("${proc#/proc/}")
+    fi
+done
+[ "${#pids[@]}" -eq 1 ] || fail "expected one runner, found ${#pids[@]}"
+kill -KILL "${pids[0]}"
+killed=$SECONDS
+id=
+id=$(timeout 90 "$device" use android --as survivor)
+echo "reserved again after $((SECONDS - killed))s"
+has "$serial is taken by \"survivor\"" "$("$device")"
+d see >/dev/null
+d done
+id=
+has "No devices are reserved" "$("$device")"
+
+step "passed"

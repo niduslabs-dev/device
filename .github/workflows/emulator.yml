@@ -1,0 +1,74 @@
+# Drives a real Android emulator on a GitHub-hosted Linux runner with the built binary.
+name: Emulator
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMAGE: "system-images;android-36;google_apis;x86_64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Build device
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/device" ./cmd/device
+
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install the emulator
+        timeout-minutes: 6
+        run: |
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          SDK=$ANDROID_HOME/cmdline-tools/latest/bin
+          (yes || true) | "$SDK/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$SDK/avdmanager" create avd -n ci -k "$IMAGE" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "ANDROID_AVD_HOME=$(dirname "$(find "$HOME" -name ci.avd -type d 2>/dev/null | head -1)")" >> "$GITHUB_ENV"
+
+      - name: Boot
+        timeout-minutes: 6
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 -camera-back none -camera-front none \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put global hide_error_dialogs 1
+
+      - name: End to end
+        timeout-minutes: 6
+        run: .github/scripts/emulator-e2e.sh "$RUNNER_TEMP/device"
+
+      - name: Logs of a failure
+        if: failure()
+        run: |
+          tail -n 40 "$RUNNER_TEMP/emulator.log" || true
+          tail -n 40 "$HOME"/.local/state/nidus-device/*.log || true
