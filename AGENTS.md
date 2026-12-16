@@ -73,7 +73,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 ## Checks
 
 - Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`. `GOOS=linux go vet ./...` catches most Linux-only breaks on a Mac.
-- CI runs the tests on macOS, Ubuntu amd64 and Ubuntu arm64. `.github/workflows/emulator.yml` drives a real emulator on Linux with `.github/scripts/emulator-e2e.sh`.
+- CI runs the tests on macOS, Ubuntu amd64 and Ubuntu arm64. `.github/workflows/emulator.yml` drives a real emulator on Linux with `.github/scripts/emulator-e2e.sh`, nightly and by hand (`gh workflow run emulator.yml`), not on every push.
 - Use local fixtures when testing actions and snapshots.
 - One agent drives a simulator or emulator at a time. Release your session with `done` after live checks.
 - Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE` (a Go duration). Neither is part of the CLI.

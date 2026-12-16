@@ -1,12 +1,13 @@
-# Drives a real Android emulator on a GitHub-hosted Linux runner with the built binary.
+# Drives a real Android emulator on a GitHub-hosted Linux runner with the built binary. It runs
+# nightly, by hand, and on pull requests that change it: a hosted emulator is too unsteady to block
+# every push.
 name: Emulator
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  schedule:
+    - cron: "23 21 * * *"
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths: [".github/workflows/emulator.yml", ".github/scripts/emulator-e2e.sh"]
   workflow_dispatch:
 
 permissions:

@@ -59,13 +59,16 @@ has "unchanged" "$out"
 
 step "type"
 # On a slow emulator the search screen can close again while it loads, and its field moves until
-# it has loaded. A type that found no field sent nothing, so it is safe to try again.
+# it has loaded. type replaces the field's text, so it is safe to try again.
 typed=
 for _ in $(seq 20); do
     if field=$(ref '.role == "text-field" or .role == "search-field"'); then
         if d type "$field" "battery" >/dev/null; then
-            typed=1
-            break
+            sleep 2
+            if grep -qF '= "battery"' <<< "$(d see)"; then
+                typed=1
+                break
+            fi
         fi
     else
         adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
