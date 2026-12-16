@@ -1,64 +1,76 @@
 # Device
 
-A local CLI for agents driving the iOS Simulator and Android emulator. One owner reserves a device, reads its screen and acts on it until they release it.
+A local CLI for agents driving the iOS Simulator and Android emulator. One session reserves a device, reads its screen and acts on it until it's done.
 
 ## Setup
 
-- Build: `go build -o device ./cmd/device` (Go 1.24 or newer).
-- iOS needs Xcode and a booted simulator. Device builds and starts its own XCTest runner for each reservation.
-- Android needs `adb` on PATH and a booted emulator running Android 14 or newer. Tested on Android 16.
+- Build the iOS runner, then the CLI (Go 1.24 or newer):
+
+```sh
+./internal/ios/build-runner.sh
+go build -o device ./cmd/device
+```
+
+- Without the first step the CLI still works. It builds the runner on first use (about 6 s) and caches it per Xcode version.
+- iOS needs Xcode and a booted simulator.
+- Android needs `adb` on PATH and a running emulator with Android 14 or newer. Tested on Android 16.
 
 ## Try it
 
-Use the same shell for the runner and its calls.
-
 ```sh
-target=android:emulator-5554   # or ios:<simulator UDID>
-export NIDUS_DEVICE_TOKEN="$(openssl rand -hex 24)"
-./device serve --device "$target" --owner "Android QA" &
-runner_pid=$!
-./device status --device "$target"
-printf '%s\n' '{"op":"open","app":"com.android.settings"}' | ./device call --device "$target"
-printf '%s\n' '{"op":"snapshot"}' | ./device call --device "$target"
-./device release --device "$target"
-wait "$runner_pid"
-unset NIDUS_DEVICE_TOKEN
+./device use ios --as "settings check"          # prints an id, say 3y3gq4ej
+./device 3y3gq4ej open com.apple.Preferences    # prints the screen: e7  button  "General"
+./device 3y3gq4ej tap e7 --expect About         # taps, waits for About, prints the new screen
+./device 3y3gq4ej back
+./device 3y3gq4ej done
 ```
 
-Wait for status to show `"op":"ready"` before the first call. On iOS, Settings is `com.apple.Preferences`.
+On Android, use `android` and `com.android.settings`.
 
 ## Commands
 
-- `serve --device <target> --owner <name>` reserves the device and keeps running until release. Exits with code 3 if the device is taken.
-- `status --device <target>` shows the owner and current operation. No token needed, from any terminal.
-- `call --device <target>` sends one JSON request from stdin. Calls run one at a time.
-- `release --device <target>` finishes the active call and ends the reservation. Wait for `serve` to exit before reserving again.
-- `call` and `release` need the token `serve` was started with. Direct platform tools are not blocked by a reservation.
+- `device` shows who has what.
+- `device use ios|android --as <name>` reserves the device and prints a short id once it's ready. If several are running, it lists them: pass `ios:<udid>` or `android:<serial>`. Exits with code 3 if the device is taken, and says by whom, for how long and when they last acted.
+- `device <id> open <app>` takes a bundle id or package name.
+- `device <id> tap <ref> [--expect <label>]` taps once. With `--expect` it waits for that exact label, which must not be on screen yet.
+- `device <id> type <ref> <text>` replaces a field's text. iOS only for now. Put `--` before text that starts with `--`.
+- `device <id> scroll up|down`
+- `device <id> back`
+- `device <id> see` reads the screen again.
+- `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
+- `device <id> done` releases the device.
 
-## Requests
+## Sessions
 
-- `{"op":"open","app":"<bundle or package id>"}`
-- `{"op":"snapshot"}` returns the elements on screen, each with a `ref`. A ref is valid until the next snapshot or action.
-- `{"op":"tap","ref":"…","expect":"…"}` taps once, then waits for the exact label and returns the new snapshot. Pick a label that isn't on screen yet.
-- `{"op":"tap","x":100,"y":200}` taps a point without verifying.
-- `{"op":"fill","ref":"…","text":"…"}` replaces a field's text (iOS).
-- `{"op":"back"}`
-- `{"op":"screenshot","path":"/absolute/path.png"}`. Relative paths resolve from the runner's working directory.
+- The id is the session and the credential. Commands work from any shell or folder.
+- A session ends after 10 minutes with no calls. A later call says it expired.
+- If a session's process is killed, the next `use` waits for its cleanup and takes over.
+- A reservation doesn't block direct platform tools.
 
-## Errors
+## Output
 
-- `stale_ref`: take a new snapshot.
+- Every action prints the new screen, one element per line: `e3  button  "Account"`. A text field's contents follow as `= "..."`.
+- Refs belong to the last printed screen. A ref from an older screen sends nothing.
+- `--json` prints elements with their frames (points on iOS, pixels on Android). Errors come as `{"error":{"code":"…","message":"…"}}`.
+
+## Error codes
+
+- `stale_ref`: run `see`.
 - `expect_already_visible`: the label was on screen before the tap, so nothing was sent.
-- `result_unseen`: the tap was sent and the label never appeared.
-- `outcome_unknown`: the action may or may not have reached the device. Look before retrying.
-- `backend_stopped`: release and reserve again.
-- `unsupported`: the platform can't do this. Nothing was sent.
+- `expect_not_seen`: the tap was sent and the label never appeared. The screen is printed.
+- `not_sent`: the action was refused before it reached the device.
+- `outcome_unknown`: the action may or may not have reached the device. Run `see` before retrying.
+- `screen_unread`: the action was sent and the new screen couldn't be read.
+- `backend_stopped`: run `done` and reserve again.
+- `unsupported`: the platform can't do this yet. Nothing was sent.
+- `call_running`: another call in this session hasn't finished. Nothing was sent.
+- `session_expired`, `session_done`, `session_stopped`, `unknown_session`: the id can't be used. Nothing was sent.
 
 ## Limits
 
-- iOS snapshots use points. XCTest can include elements covered by another view.
-- iOS text replacement needs a clear control in the field. Back needs a single accessible Back control.
-- Android snapshots use pixels. Android has no `fill` yet.
-- An Android reservation holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until release, and a reservation can't start while one of them is connected.
-- An Android snapshot waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
-- If the runner is killed, the device stays locked until the processes it left on the device have stopped.
+- XCTest can include elements covered by another view.
+- After `--expect`, the screen is printed as soon as the label appears, so it can include elements of the previous screen that are still animating out.
+- iOS text replacement needs a clear control in the field. iOS `back` needs a single Back button.
+- Android has no `type` yet.
+- An Android session holds the emulator's one UiAutomation connection. `uiautomator dump`, Maestro, Appium and agent-device can't read it until `done`, and a session can't start while one of them is connected.
+- An Android read waits for 100 ms without accessibility events, for at most 500 ms. A screen that is still loading is returned as it is.
