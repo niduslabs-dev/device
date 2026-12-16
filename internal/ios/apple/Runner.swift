@@ -17,8 +17,8 @@ private struct Command: Decodable {
 private struct Element: Encodable {
     let label: String
     let id: String
-    let role: String
-    let value: String?
+    var role: String
+    var value: String?
     let x: Int
     let y: Int
     let width: Int
@@ -506,20 +506,27 @@ private final class Session {
     }
 
     private func appendChildren(
-        of parent: any XCUIElementSnapshot, on screen: CGRect, order: inout Int, to elements: inout [Element]
+        of parent: any XCUIElementSnapshot, on screen: CGRect, order: inout Int, to elements: inout [Element],
+        inTabBar: Bool = false
     ) {
         for child in parent.children {
             order += 1
             var index: Int?
+            let inTabBar = inTabBar || child.elementType == .tabBar
             if var element = Element(child, on: screen),
                !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks || element.role == "keyboard" {
+                // A tab bar's tabs are buttons to XCTest.
+                if child.elementType == .tab || (inTabBar && child.elementType == .button) {
+                    element.role = "tab"
+                    element.value = child.isSelected ? "selected" : nil
+                }
                 element.order = order
                 index = elements.count
                 elements.append(element)
             }
             // The control inside a switch that is off screen reports a frame at the top of the screen.
             if child.elementType == .switch, Element(child, on: screen) == nil { continue }
-            appendChildren(of: child, on: screen, order: &order, to: &elements)
+            appendChildren(of: child, on: screen, order: &order, to: &elements, inTabBar: inTabBar)
             if let index { elements[index].end = order }
         }
     }

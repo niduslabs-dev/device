@@ -151,3 +151,16 @@ func TestIsForeign(t *testing.T) {
 		}
 	}
 }
+
+func TestTabsAreMarkedWithTheSelectedOne(t *testing.T) {
+	elements, err := parseAndroidXML([]byte(`<hierarchy rotation="0">` +
+		`<node class="android.widget.FrameLayout" content-desc="Friends" tab="true" bounds="[0,900][100,1000]"/>` +
+		`<node class="android.widget.FrameLayout" content-desc="Groups" tab="selected" bounds="[100,900][200,1000]"/>` +
+		`</hierarchy>`))
+	if err != nil || len(elements) != 2 {
+		t.Fatalf("%+v, %v", elements, err)
+	}
+	if elements[0].Role != "tab" || elements[0].Value != "" || elements[1].Role != "tab" || elements[1].Value != "selected" {
+		t.Fatalf("elements: %+v", elements)
+	}
+}

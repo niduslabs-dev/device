@@ -508,9 +508,11 @@ func changedLine(before protocol.Change, now protocol.Element) string {
 	}
 	switch {
 	case before.Value == now.Value:
-		if now.Value != "" {
-			line += fmt.Sprintf("  = %q", now.Value)
-		}
+		line += valueText(now)
+	case now.Role == "tab" && now.Value == "selected":
+		line += "  selected"
+	case now.Role == "tab" && before.Value == "selected":
+		line += "  not selected"
 	case isToggleState(before.Value) && isToggleState(now.Value):
 		line += "  " + before.Value + " → " + now.Value
 	default:
@@ -532,13 +534,21 @@ func elementLine(element protocol.Element) string {
 	case element.ID != "":
 		line += "  #" + element.ID
 	}
-	if element.Value != "" {
-		line += fmt.Sprintf("  = %q", element.Value)
-	}
+	line += valueText(element)
 	if element.Detail != "" {
 		line += fmt.Sprintf("  (%q)", element.Detail)
 	}
 	return line
+}
+
+func valueText(element protocol.Element) string {
+	switch {
+	case element.Value == "":
+		return ""
+	case element.Role == "tab" && element.Value == "selected":
+		return "  selected"
+	}
+	return fmt.Sprintf("  = %q", element.Value)
 }
 
 func writeJSON(out io.Writer, value any) error {

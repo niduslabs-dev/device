@@ -52,3 +52,19 @@ func TestChangedLine(t *testing.T) {
 		}
 	}
 }
+
+func TestTabsPrintWhichOneIsSelected(t *testing.T) {
+	tab := func(ref, label, value string) protocol.Element {
+		return protocol.Element{Ref: ref, Role: "tab", Label: label, Value: value}
+	}
+	for want, line := range map[string]string{
+		`e1  tab  "Friends"  selected`:     elementLine(tab("e1", "Friends", "selected")),
+		`e2  tab  "Groups"`:                elementLine(tab("e2", "Groups", "")),
+		`e2  tab  "Groups"  selected`:      changedLine(protocol.Change{Ref: "e2", Label: "Groups"}, tab("e2", "Groups", "selected")),
+		`e1  tab  "Friends"  not selected`: changedLine(protocol.Change{Ref: "e1", Label: "Friends", Value: "selected"}, tab("e1", "Friends", "")),
+	} {
+		if line != want {
+			t.Errorf("printed %s, want %s", line, want)
+		}
+	}
+}

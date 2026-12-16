@@ -520,6 +520,9 @@ public final class Helper {
         if (node.isCheckable()) {
             xml.append(" checked=\"").append(node.isChecked()).append('"');
         }
+        if (isTab(node)) {
+            xml.append(" tab=\"").append(node.isSelected() ? "selected" : "true").append('"');
+        }
         if (takesTouch(node)) {
             xml.append(" takes=\"true\"");
         }
@@ -534,6 +537,12 @@ public final class Helper {
             }
         }
         xml.append("</node>");
+    }
+
+    /** Material's navigation bars and React Native both mark a tab with its role description. */
+    private static boolean isTab(AccessibilityNodeInfo node) {
+        CharSequence role = node.getExtras().getCharSequence("AccessibilityNodeInfo.roleDescription");
+        return role != null && role.toString().equalsIgnoreCase("tab");
     }
 
     private static void bounds(StringBuilder xml, Rect bounds) {

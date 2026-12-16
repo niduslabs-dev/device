@@ -78,7 +78,7 @@ SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/ni
 
 ## Output
 
-- A screen is printed one element per line: `e3  button  "Account"`. A text field's contents and a toggle's state follow as `= "..."`.
+- A screen is printed one element per line: `e3  button  "Account"`. A text field's contents and a toggle's state follow as `= "..."`. A tab is a `tab`, and the one that is open says so: `e18  tab  "Search"  selected`.
 - After an action on the same screen, only what changed is printed: `+` new, `-` gone, `~` changed, then how many elements didn't.
 
   ```
