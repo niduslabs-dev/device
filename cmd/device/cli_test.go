@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"niduslabs.dev/device/internal/protocol"
 )
@@ -54,5 +55,27 @@ func TestPrintResponse(t *testing.T) {
 	want := "e3  button  \"Account\"\ne4  search-field  \"Search\"  = \"wifi\"\ne5  switch  #wifi_toggle\n"
 	if stdout.String() != want || stderr.String() != "not seen\n" {
 		t.Fatalf("got\n%s\nand %q", stdout.String(), stderr.String())
+	}
+}
+
+func TestParseWait(t *testing.T) {
+	parsed, err := parse([]string{"abc", "wait", "Friends"})
+	if err != nil || parsed.request.Label != "Friends" || parsed.request.Timeout != protocol.DefaultWait {
+		t.Fatalf("%+v, %v", parsed, err)
+	}
+	parsed, err = parse([]string{"abc", "wait", "Friends", "--timeout", "2.5"})
+	if err != nil || parsed.request.Timeout != 2500*time.Millisecond {
+		t.Fatalf("%+v, %v", parsed, err)
+	}
+	for _, args := range [][]string{
+		{"abc", "wait"},
+		{"abc", "wait", "Friends", "--timeout", "0"},
+		{"abc", "wait", "Friends", "--timeout", "soon"},
+		{"abc", "wait", "Friends", "--timeout", "3600"},
+		{"abc", "see", "--timeout", "3"},
+	} {
+		if _, err := parse(args); err == nil {
+			t.Fatalf("%q was accepted", args)
+		}
 	}
 }

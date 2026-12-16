@@ -36,6 +36,7 @@ On Android, use `android` and `com.android.settings`.
 - `device <id> type <ref> <text>` replaces a field's text. Put `--` before text that starts with `--`.
 - `device <id> scroll up|down`
 - `device <id> back`
+- `device <id> wait <label> [--timeout <seconds>]` waits for that exact label to be on screen and prints the screen. Default 10 s, at most 60. On a timeout it exits non-zero and prints the last screen. It sends no input.
 - `device <id> see` reads the screen again.
 - `device <id> shot [path]` saves a PNG and prints its path. Without a path it goes in the temp folder.
 - `device <id> done` releases the device.
@@ -58,6 +59,7 @@ On Android, use `android` and `com.android.settings`.
 - `stale_ref`: run `see`.
 - `expect_already_visible`: the label was on screen before the tap, so nothing was sent.
 - `expect_not_seen`: the tap was sent and the label never appeared. The screen is printed.
+- `wait_timeout`: the label never appeared. The screen is printed.
 - `not_sent`: the action was refused before it reached the device.
 - `outcome_unknown`: the action may or may not have reached the device. Run `see` before retrying.
 - `screen_unread`: the action was sent and the new screen couldn't be read.

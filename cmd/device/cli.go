@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ device <id> tap <ref> [--expect <label>]
 device <id> type <ref> <text>    replace a field's text
 device <id> scroll up|down
 device <id> back
+device <id> wait <label> [--timeout <seconds>]
 device <id> see                  read the screen again
 device <id> shot [path]
 device <id> done
@@ -45,8 +47,8 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner string
-	var hasExpect, hasOwner bool
+	var expect, owner, timeout string
+	var hasExpect, hasOwner, hasTimeout bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -56,7 +58,7 @@ func parse(args []string) (command, error) {
 			index = len(args)
 		case argument == "--json":
 			parsed.json = true
-		case name == "--expect" || name == "--as":
+		case name == "--expect" || name == "--as" || name == "--timeout":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -67,9 +69,12 @@ func parse(args []string) (command, error) {
 			if strings.TrimSpace(value) == "" {
 				return parsed, usageError(name + " needs a value")
 			}
-			if name == "--as" {
+			switch name {
+			case "--as":
 				owner, hasOwner = value, true
-			} else {
+			case "--timeout":
+				timeout, hasTimeout = value, true
+			default:
 				expect, hasExpect = value, true
 			}
 		case argument == "--help" || argument == "-h":
@@ -83,7 +88,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner {
+		if hasExpect || hasOwner || hasTimeout {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -92,7 +97,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "use" {
-		if len(words) != 2 || !hasOwner || hasExpect {
+		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout {
 			return parsed, usageError("usage: device use ios|android --as <name>")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
@@ -128,6 +133,17 @@ func parse(args []string) (command, error) {
 		if err = want(1, "scroll up|down"); err == nil {
 			request.Direction = rest[0]
 		}
+	case "wait":
+		if err = want(1, "wait <label> [--timeout <seconds>]"); err == nil {
+			request.Label, request.Timeout = rest[0], protocol.DefaultWait
+		}
+		if err == nil && hasTimeout {
+			seconds, parseErr := strconv.ParseFloat(timeout, 64)
+			request.Timeout = time.Duration(seconds * float64(time.Second))
+			if parseErr != nil || !(seconds > 0) || request.Timeout > protocol.MaxWait {
+				err = usageError(fmt.Sprintf("--timeout takes seconds, up to %.0f", protocol.MaxWait.Seconds()))
+			}
+		}
 	case "back", "see", "done":
 		err = want(0, parsed.verb)
 	case "shot":
@@ -141,6 +157,9 @@ func parse(args []string) (command, error) {
 	}
 	if err == nil && hasExpect && parsed.verb != "tap" {
 		err = usageError("--expect is only supported for tap")
+	}
+	if err == nil && hasTimeout && parsed.verb != "wait" {
+		err = usageError("--timeout is only supported for wait")
 	}
 	parsed.request = request
 	return parsed, err

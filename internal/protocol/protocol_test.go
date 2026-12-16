@@ -312,3 +312,24 @@ func TestReadsAfterAnActionWaitForAnimations(t *testing.T) {
 		})
 	}
 }
+
+func TestWait(t *testing.T) {
+	reads := 0
+	e := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		if command.Op != "snapshot" {
+			t.Fatalf("wait sent %s", command.Op)
+		}
+		if reads++; reads < 3 {
+			return fakeScreen("Loading"), nil
+		}
+		return fakeScreen("Ready"), nil
+	}}}
+	response := e.Execute(context.Background(), Request{Op: "wait", Label: "Ready", Timeout: 5 * time.Second})
+	if response.Failure != nil || len(response.Elements) != 1 || response.Elements[0].Label != "Ready" || response.Elements[0].Ref == "" {
+		t.Fatalf("wait did not print the screen with the label: %+v", response)
+	}
+	response = e.Execute(context.Background(), Request{Op: "wait", Label: "Never", Timeout: 200 * time.Millisecond})
+	if response.Failure == nil || response.Failure.Code != "wait_timeout" || len(response.Elements) != 1 || response.Elements[0].Label != "Ready" {
+		t.Fatalf("a timed out wait must fail with the last screen: %+v", response)
+	}
+}

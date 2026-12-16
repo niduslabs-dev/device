@@ -17,6 +17,9 @@ const (
 	OpenTimeout     = 60 * time.Second
 	expectTimeout   = 10 * time.Second
 	settleTimeout   = 5 * time.Second
+	DefaultWait     = 10 * time.Second
+	// MaxWait leaves room to answer before the session's own response timeout.
+	MaxWait = 60 * time.Second
 	// pollInterval is the pause between reads of a backend that cannot say when its screen changes.
 	pollInterval = 30 * time.Millisecond
 	// changeWait is the longest a backend that can say when its screen changes waits between reads.
@@ -53,6 +56,9 @@ type Request struct {
 	Text      string `json:"text,omitempty"`
 	Direction string `json:"direction,omitempty"`
 	Path      string `json:"path,omitempty"`
+	Label     string `json:"label,omitempty"`
+	// Timeout is how long a wait lasts.
+	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
 // Command is one operation for a backend: open, tap, fill, scroll, back, snapshot or screenshot.
@@ -145,6 +151,13 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("shot requires a path")
 		}
+	case "wait":
+		if strings.TrimSpace(r.Label) == "" {
+			return errors.New("wait requires a label")
+		}
+		if r.Timeout <= 0 || r.Timeout > MaxWait {
+			return fmt.Errorf("wait takes a timeout of up to %s", MaxWait)
+		}
 	case "see", "back":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
@@ -226,6 +239,10 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			return readFailure(err)
 		}
 		return Response{Result: e.publish(screen)}
+	case "wait":
+		e.forget()
+		return e.awaitLabel(ctx, request.Label, request.Timeout,
+			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
 	case "shot":
 		command.Op = "screenshot"
 		shotCtx, cancel := context.WithTimeout(ctx, actionTimeout)
@@ -276,7 +293,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	e.forget()
 	if request.Expect != "" {
-		return e.awaitLabel(ctx, request.Expect)
+		return e.awaitLabel(ctx, request.Expect, expectTimeout,
+			"expect_not_seen", fmt.Sprintf("The tap was sent, but %q did not appear.", request.Expect))
 	}
 	wait := unchangedWait
 	if acted.Inert {
@@ -310,8 +328,8 @@ func (e *Executor) pause(ctx context.Context, limit time.Duration) {
 
 // awaitLabel reads the screen until the expected label is in a fresh read. A Watcher's quick reads
 // can catch an animation halfway, so with one it also waits for the labelled element to hold still.
-func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
-	ctx, cancel := context.WithTimeout(ctx, expectTimeout)
+func (e *Executor) awaitLabel(ctx context.Context, expected string, timeout time.Duration, code, message string) Response {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last, match Result
 	var readErr error
@@ -355,7 +373,7 @@ func (e *Executor) awaitLabel(ctx context.Context, expected string) Response {
 	if match.Elements != nil {
 		return Response{Result: e.publish(match)}
 	}
-	response := failure("expect_not_seen", "The tap was sent, but %q did not appear.", expected)
+	response := failure(code, "%s", message)
 	if read {
 		response.Result = e.publish(last)
 	} else if readErr != nil {
