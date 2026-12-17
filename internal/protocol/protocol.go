@@ -247,7 +247,7 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("install requires a path")
 		}
-	case "see", "back", "hide-keyboard", "relaunch", "record-stop", "perf":
+	case "see", "back", "home", "hide-keyboard", "relaunch", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}

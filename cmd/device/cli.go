@@ -33,6 +33,7 @@ device <id> scroll up|down
 device <id> swipe left|right [<ref>]
 device <id> install <path>       a .app on the simulator, an .apk on the emulator
 device <id> back
+device <id> home                 press Home (Android only for now)
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> wait <label> [--timeout <seconds>]
@@ -244,7 +245,7 @@ func parse(args []string) (command, error) {
 		if err = want(1, "install <path>"); err == nil {
 			request.Path = rest[0]
 		}
-	case "back", "hide-keyboard", "see", "done", "perf":
+	case "back", "home", "hide-keyboard", "see", "done", "perf":
 		err = want(0, parsed.verb)
 	case "shot":
 		if len(rest) > 1 {

@@ -183,6 +183,31 @@ done`
 	}
 }
 
+func TestAndroidHomeGoesThroughHelper(t *testing.T) {
+	directory := fakeADB(t, "")
+	script := answerSnapshot + `while read id op rest; do echo "$op" >> "` + directory + `/requests"
+printf 'ok %s 0\n' "$id"
+done`
+	data, err := os.ReadFile(filepath.Join(directory, "adb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "adb"), append(data, script...), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a := openFakeAndroid(t)
+	if _, err := a.Call(context.Background(), protocol.Command{Op: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	requests, _ := os.ReadFile(filepath.Join(directory, "requests"))
+	if string(requests) != "home\n" {
+		t.Fatalf("helper got %q", requests)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "input")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("home went through adb input")
+	}
+}
+
 func TestAndroidHelperStartFailure(t *testing.T) {
 	fakeADB(t, `echo "UiAutomationService already registered" >&2
 exit 1`)

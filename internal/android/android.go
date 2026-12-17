@@ -187,8 +187,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 	case "scroll":
 		err := a.scroll(ctx, r.Direction)
 		return protocol.Result{Inert: err == nil}, err
-	case "back":
-		_, err := a.helper.input(ctx, "back")
+	case "back", "home":
+		_, err := a.helper.input(ctx, r.Op)
 		return protocol.Result{}, err
 	case "hide-keyboard":
 		_, err := a.helper.input(ctx, "hide-keyboard")

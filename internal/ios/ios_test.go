@@ -1,6 +1,8 @@
 package ios
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -33,6 +35,12 @@ func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("recovery removed its marker: %v", err)
+	}
+}
+
+func TestHomeIsUnsupported(t *testing.T) {
+	if _, err := (&iosBackend{}).Call(context.Background(), protocol.Command{Op: "home"}); !errors.Is(err, protocol.ErrUnsupported) {
+		t.Fatalf("got %v", err)
 	}
 }
 

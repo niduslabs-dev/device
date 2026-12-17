@@ -228,7 +228,10 @@ public final class Helper {
                 setText(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), fields[4]);
                 return "";
             case "back":
-                back();
+                press(KeyEvent.KEYCODE_BACK, "Back");
+                return "";
+            case "home":
+                press(KeyEvent.KEYCODE_HOME, "Home");
                 return "";
             case "hide-keyboard":
                 hideKeyboard();
@@ -424,10 +427,11 @@ public final class Helper {
         if (!up) {
             throw new Unsent("no keyboard is up");
         }
-        back();
+        press(KeyEvent.KEYCODE_BACK, "Back");
     }
 
-    private void back() throws Exception {
+    /** Presses a key such as Back or Home, once the phone is usable. */
+    private void press(int keyCode, String name) throws Exception {
         try {
             idle();
         } catch (Exception error) {
@@ -441,7 +445,7 @@ public final class Helper {
                             down,
                             SystemClock.uptimeMillis(),
                             action,
-                            KeyEvent.KEYCODE_BACK,
+                            keyCode,
                             0,
                             0,
                             KeyCharacterMap.VIRTUAL_KEYBOARD,
@@ -449,7 +453,7 @@ public final class Helper {
                             KeyEvent.FLAG_FROM_SYSTEM,
                             InputDevice.SOURCE_KEYBOARD);
             if (!inject(event)) {
-                throw new IllegalStateException("the Back key was not accepted");
+                throw new IllegalStateException("the " + name + " key was not accepted");
             }
         }
     }
