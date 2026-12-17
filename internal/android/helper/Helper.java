@@ -191,7 +191,7 @@ public final class Helper {
             status = "unsent";
             body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
         } catch (Refused error) {
-            status = "err";
+            status = "refused";
             body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
         } catch (Exception error) {
             status = "err";

@@ -63,13 +63,29 @@ func (a *androidBackend) disconnected() bool {
 	return err != nil || strings.TrimSpace(string(output)) != "device"
 }
 
-// explainDisconnect says that the phone is gone, if it is. The error keeps what it wraps, so a
-// mutation that may have landed stays an unknown outcome.
+// disconnectedError says the phone is gone, in place of the error it wraps. It still wraps that
+// error, so a mutation that may have landed stays an unknown outcome.
+type disconnectedError struct {
+	serial string
+	err    error
+}
+
+func (e *disconnectedError) Error() string {
+	message := "the phone " + e.serial + " is disconnected (cable unplugged, or USB debugging turned off). Plug it in, run done and reserve again."
+	if errors.Is(e.err, protocol.ErrNotSent) {
+		return protocol.ErrNotSent.Error() + ": " + message
+	}
+	return message
+}
+
+func (e *disconnectedError) Unwrap() error { return e.err }
+
+// explainDisconnect says that the phone is gone, if it is.
 func (a *androidBackend) explainDisconnect(err error) error {
 	if !a.disconnected() {
 		return err
 	}
-	return fmt.Errorf("the phone %s is disconnected (cable unplugged, or USB debugging turned off). Plug it in, run done and reserve again: %w", a.serial, err)
+	return &disconnectedError{serial: a.serial, err: err}
 }
 
 func (a *androidBackend) callPhone(ctx context.Context, r protocol.Command) (protocol.Result, error) {

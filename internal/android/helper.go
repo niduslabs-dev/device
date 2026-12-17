@@ -193,7 +193,7 @@ func readHelperResponse(reader *bufio.Reader) (helperResponse, error) {
 		return helperResponse{}, err
 	}
 	fields := strings.Fields(string(header))
-	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err" && fields[0] != "unsent") {
+	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err" && fields[0] != "unsent" && fields[0] != "refused") {
 		return helperResponse{}, errors.New("invalid helper response header")
 	}
 	id, idErr := strconv.Atoi(fields[1])
@@ -252,7 +252,8 @@ func (h *androidHelper) receive(ctx context.Context, id int) (helperResponse, er
 	}
 }
 
-// read makes a request that sends no input.
+// query makes a request that sends no input. A read the helper refused, because the phone's
+// screen is off or locked, returns the helper's reason as it is.
 func (h *androidHelper) query(ctx context.Context, request string) ([]byte, error) {
 	id, err := h.send(request)
 	if err != nil {
@@ -262,10 +263,13 @@ func (h *androidHelper) query(ctx context.Context, request string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	if response.status != "ok" {
-		return nil, fmt.Errorf("Android screen read failed: %s", response.body)
+	switch response.status {
+	case "ok":
+		return response.body, nil
+	case "refused":
+		return nil, errors.New(string(response.body))
 	}
-	return response.body, nil
+	return nil, fmt.Errorf("Android screen read failed: %s", response.body)
 }
 
 // input makes a request that sends input. Once the helper has the request, any failure except

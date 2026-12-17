@@ -80,7 +80,7 @@ func refusing(reason string) string {
 reason="` + reason + `"
 while read id op rest; do
   case $op in
-  snapshot|peek) printf 'err %s %s\n%s' "$id" "${#reason}" "$reason" ;;
+  snapshot|peek) printf 'refused %s %s\n%s' "$id" "${#reason}" "$reason" ;;
   *) printf 'unsent %s %s\n%s' "$id" "${#reason}" "$reason" ;;
   esac
 done`
@@ -110,7 +110,7 @@ func TestPhoneLockedOrOffSendsNothing(t *testing.T) {
 		}
 		for _, request := range requests {
 			response := execute(a, request)
-			if response.Failure == nil || response.Failure.Code != "not_sent" || !strings.Contains(response.Failure.Message, reason) {
+			if response.Failure == nil || response.Failure.Code != "not_sent" || response.Failure.Message != "nothing was sent: "+reason {
 				t.Fatalf("%s: got %+v, want not_sent with %q", request.Op, response.Failure, reason)
 			}
 		}
@@ -120,7 +120,7 @@ func TestPhoneLockedOrOffSendsNothing(t *testing.T) {
 			}
 		}
 		response := execute(a, protocol.Request{Op: "see"})
-		if response.Failure == nil || response.Failure.Code != "read_failed" || !strings.Contains(response.Failure.Message, reason) {
+		if response.Failure == nil || response.Failure.Code != "read_failed" || response.Failure.Message != reason {
 			t.Fatalf("see: got %+v", response.Failure)
 		}
 		calls := adbCalls(t, directory)
@@ -164,6 +164,12 @@ func TestPhoneTooOld(t *testing.T) {
 	}
 }
 
+// saysDisconnectedOnce reports whether message says the phone is disconnected, and what to do
+// about it, once.
+func saysDisconnectedOnce(message string) bool {
+	return strings.Contains(message, "is disconnected") && strings.Count(message, "reserve again") == 1 && !strings.Contains(message, "helper")
+}
+
 func TestPhoneUnpluggedDuringInputIsUnknown(t *testing.T) {
 	directory := fakePhone(t, "36", `echo "ready 1"
 read id op rest
@@ -175,8 +181,12 @@ exit 255`)
 		t.Fatalf("got %+v", response.Failure)
 	}
 	response = execute(a, protocol.Request{Op: "back"})
-	if response.Failure == nil || response.Failure.Code != "backend_stopped" || !strings.Contains(response.Failure.Message, "disconnected") {
+	if response.Failure == nil || response.Failure.Code != "backend_stopped" || !saysDisconnectedOnce(response.Failure.Message) {
 		t.Fatalf("after the helper stopped: got %+v", response.Failure)
+	}
+	response = execute(a, protocol.Request{Op: "see"})
+	if response.Failure == nil || response.Failure.Code != "backend_stopped" || !saysDisconnectedOnce(response.Failure.Message) {
+		t.Fatalf("see after the helper stopped: got %+v", response.Failure)
 	}
 	if err := a.Close(); err != nil {
 		t.Fatalf("an unplugged phone must not fail the release: %v", err)
@@ -199,7 +209,7 @@ while [ ! -f "$d/unplugged" ]; do /bin/sleep 0.02; done`)
 		t.Fatal("helper did not exit")
 	}
 	response := execute(a, protocol.Request{Op: "open", App: "com.example.app"})
-	if response.Failure == nil || response.Failure.Code != "backend_stopped" || !strings.Contains(response.Failure.Message, "disconnected") {
+	if response.Failure == nil || response.Failure.Code != "backend_stopped" || !saysDisconnectedOnce(response.Failure.Message) {
 		t.Fatalf("got %+v", response.Failure)
 	}
 }
