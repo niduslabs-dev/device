@@ -145,6 +145,9 @@ type Result struct {
 	Inert bool `json:"-"`
 	// Foreign is set by a snapshot that shows another app than the one opened.
 	Foreign bool `json:"-"`
+	// App and Window name the app and the window a snapshot was read from, where the backend knows.
+	App    string `json:"-"`
+	Window string `json:"-"`
 	// Launch is set by open and relaunch when they started the app, to how long its first screen
 	// must hold still before it counts as the app's UI.
 	Launch time.Duration `json:"-"`
@@ -502,7 +505,24 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.Op == "scroll" || request.Op == "swipe" {
 		scrolled = request.Direction
 	}
-	return e.settle(ctx, previous, scrolled, before, wait)
+	response := e.settle(ctx, previous, scrolled, before, wait)
+	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
+		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op), "\n")
+	}
+	return response
+}
+
+// openedWindow reports whether a gesture left the same app on another window, such as a row it
+// clicked opening a new screen. A gesture that moves to another app, like the launcher's feed, doesn't count.
+func openedWindow(before, after Result) bool {
+	return before.Window != "" && after.Window != "" && before.App == after.App && before.Window != after.Window
+}
+
+func openedNote(op string) string {
+	if op == "swipe" {
+		return "This swipe opened a new screen. A list that doesn't scroll sideways treats a swipe as a tap."
+	}
+	return "This scroll opened a new screen. A view that doesn't scroll treats a scroll as a tap."
 }
 
 func staleRef(ref string) Response {

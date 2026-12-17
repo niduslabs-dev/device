@@ -53,3 +53,57 @@ func TestGesturesOnACoveredRefSendNothing(t *testing.T) {
 		}
 	}
 }
+
+// windowBackend shows one screen per window, and a gesture moves it to the next app and window.
+type windowBackend struct {
+	app, window  string
+	nextApp      string
+	nextWindow   string
+	label, after string
+}
+
+func (b *windowBackend) Call(_ context.Context, command Command) (Result, error) {
+	switch command.Op {
+	case "swipe", "scroll":
+		b.app, b.window, b.label = b.nextApp, b.nextWindow, b.after
+	case "snapshot":
+		return Result{App: b.app, Window: b.window, Elements: []Element{{Role: "text", Label: b.label, X: 10, Y: 10, Width: 100, Height: 40}}}, nil
+	}
+	return Result{}, nil
+}
+
+func (b *windowBackend) Close() error { return nil }
+
+func TestAGestureThatOpensAScreenSaysSo(t *testing.T) {
+	tests := []struct {
+		name            string
+		request         Request
+		nextApp, window string
+		want            string
+	}{
+		{"swipe opens a row", Request{Op: "swipe", Direction: "left"}, "com.example", "2",
+			"This swipe opened a new screen. A list that doesn't scroll sideways treats a swipe as a tap."},
+		{"scroll opens a row", Request{Op: "scroll", Direction: "down"}, "com.example", "2",
+			"This scroll opened a new screen. A view that doesn't scroll treats a scroll as a tap."},
+		{"same window", Request{Op: "swipe", Direction: "left"}, "com.example", "1", ""},
+		{"another app", Request{Op: "swipe", Direction: "right"}, "com.example.feed", "2", ""},
+		{"no window known", Request{Op: "swipe", Direction: "left"}, "", "", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &windowBackend{app: "com.example", window: "1", nextApp: test.nextApp, nextWindow: test.window, label: "Settings", after: "Apps"}
+			if test.window == "" {
+				backend.app, backend.window = "", ""
+			}
+			executor := &Executor{Backend: backend}
+			executor.Execute(context.Background(), Request{Op: "see"})
+			response := executor.Execute(context.Background(), test.request)
+			if response.Failure != nil {
+				t.Fatal(response.Failure)
+			}
+			if response.Note != test.want {
+				t.Fatalf("note %q, want %q", response.Note, test.want)
+			}
+		})
+	}
+}

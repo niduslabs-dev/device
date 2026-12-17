@@ -86,7 +86,7 @@ Verified on that phone:
 
 ## Known issues
 
-- A sideways `swipe` on a list that doesn't scroll sideways clicks the row under it. Android treats a drag that stays inside a full-width row as a click; a finger does the same.
+- A sideways `swipe` on a list that doesn't scroll sideways clicks the row under it. Android treats a drag that stays inside a full-width row as a click; a finger does the same. When that opens another window of the same app, the output starts with a line that says so. A new screen in the same window (most React Native apps) isn't caught. Ending the swipe with a cancel instead of a lift stops the click, but pagers and the launcher feed then snap back.
 
 ## Checked on an emulator
 

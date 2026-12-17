@@ -559,6 +559,7 @@ public final class Helper {
         dialogAtRead = isSystemDialog(root);
         xml.append("<hierarchy rotation=\"").append(display.getRotation()).append('"');
         attribute(xml, "package", root.getPackageName());
+        attribute(xml, "window", String.valueOf(root.getWindowId()));
         if (dialogAtRead) {
             xml.append(" system-dialog=\"true\"");
         }

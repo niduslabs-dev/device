@@ -416,7 +416,21 @@ func (a *androidBackend) snapshot(ctx context.Context, quick bool) (protocol.Res
 	if len(els) == 0 {
 		return protocol.Result{}, errors.New("Android UI tree has no usable elements")
 	}
-	return protocol.Result{Elements: els, FrameUnit: "px", Foreign: isForeign(b, a.app)}, nil
+	app, window := hierarchyWindow(b)
+	return protocol.Result{Elements: els, FrameUnit: "px", Foreign: isForeign(b, a.app), App: app, Window: window}, nil
+}
+
+var hierarchyWindowAttribute = regexp.MustCompile(`^<hierarchy [^>]*\bwindow="([^"]*)"[^>]*>`)
+
+// hierarchyWindow is the package and the accessibility window id of the window a screen was read from.
+func hierarchyWindow(data []byte) (app, window string) {
+	if match := hierarchyPackage.FindSubmatch(data); match != nil {
+		app = string(match[1])
+	}
+	if match := hierarchyWindowAttribute.FindSubmatch(data); match != nil {
+		window = string(match[1])
+	}
+	return app, window
 }
 
 var hierarchyPackage = regexp.MustCompile(`^<hierarchy [^>]*\bpackage="([^"]*)"[^>]*>`)

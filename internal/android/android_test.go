@@ -135,6 +135,20 @@ am start -a android.intent.action.VIEW -d 'splito://a?b=1&c=it'\''s' 2>&1
 	}
 }
 
+func TestHierarchyWindow(t *testing.T) {
+	tests := []struct{ xml, app, window string }{
+		{`<hierarchy rotation="0" package="com.android.settings" window="412"><node/></hierarchy>`, "com.android.settings", "412"},
+		{`<hierarchy rotation="0" package="android" window="7" system-dialog="true"><node/></hierarchy>`, "android", "7"},
+		{`<hierarchy rotation="0" package="com.example.app"><node/></hierarchy>`, "com.example.app", ""},
+		{`<hierarchy rotation="0"><node window="9"/></hierarchy>`, "", ""},
+	}
+	for _, test := range tests {
+		if app, window := hierarchyWindow([]byte(test.xml)); app != test.app || window != test.window {
+			t.Errorf("hierarchyWindow(%s) = %q, %q", test.xml, app, window)
+		}
+	}
+}
+
 func TestIsForeign(t *testing.T) {
 	for _, test := range []struct {
 		xml, app string
