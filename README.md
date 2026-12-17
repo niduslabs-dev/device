@@ -12,6 +12,7 @@
   </p>
 
 <p>
+  <a href="https://niduslabs.dev/device"><img src="https://img.shields.io/badge/website-niduslabs.dev%2Fdevice-4F7A4A" alt="Website" /></a>
   <a href="https://github.com/niduslabs-dev/device/releases/latest"><img src="https://img.shields.io/github/v/release/niduslabs-dev/device?label=latest&color=4F7A4A" alt="Latest release" /></a>
   <a href="https://github.com/niduslabs-dev/device/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/niduslabs-dev/device/ci.yml?branch=main&label=CI&color=4F7A4A" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/niduslabs-dev/device?color=4F7A4A" alt="License: GPL-3.0" /></a>
