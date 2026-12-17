@@ -33,7 +33,7 @@ device <id> scroll up|down
 device <id> swipe left|right [<ref>]
 device <id> install <path>       a .app on the simulator, an .apk on the emulator
 device <id> back
-device <id> home                 press Home (Android only for now)
+device <id> home                 press Home
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> wait <label> [--timeout <seconds>]

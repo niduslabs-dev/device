@@ -20,11 +20,11 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
 - `internal/protocol/`: requests, the `Backend` interface, refs, matching a screen to the last printed one (`diff.go`), verified taps, hit testing (`cover.go`), settling and compact screens. No platform code. The CLI renders a diff or the whole screen (`screenText` in `cmd/device/cli.go`).
-- `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build.
+- `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build. After `home` the runner reads SpringBoard (the home screen) until the next `open`.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`.
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
-- `internal/android/`: `phone.go` holds what differs on a physical phone (any serial not starting with `emulator-`; experimental, see `docs/android-phones.md`). `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text, Back and Home. `home` is Android only: the iOS runner has no Home press yet.
+- `internal/android/`: `phone.go` holds what differs on a physical phone (any serial not starting with `emulator-`; experimental, see `docs/android-phones.md`). `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text, Back and Home.
 - After editing `helper/Helper.java`, run `./internal/android/helper/build.sh` (JDK 17, SDK platform 36, build-tools 36.0.0) and commit the dex with it; CI rebuilds the dex and fails if it differs. Building the CLI doesn't need Java.
 - `./internal/ios/build-runner.sh` writes the runner archive into `internal/ios/prebuilt/` for go:embed. It is gitignored and named by a hash of the runner source, so run it again after editing `apple/` and before building a binary to release. The CLI must build and work without it.
 

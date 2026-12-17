@@ -1,8 +1,10 @@
 package ios
 
 import (
+	"bufio"
 	"context"
-	"errors"
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -38,9 +40,26 @@ func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
 	}
 }
 
-func TestHomeIsUnsupported(t *testing.T) {
-	if _, err := (&iosBackend{}).Call(context.Background(), protocol.Command{Op: "home"}); !errors.Is(err, protocol.ErrUnsupported) {
-		t.Fatalf("got %v", err)
+func TestHomeIsSentToTheRunner(t *testing.T) {
+	ours, runner := net.Pipe()
+	defer ours.Close()
+	backend := &iosBackend{conn: ours, replies: make(chan iosReply, 1), stopped: make(chan struct{})}
+	sent := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(runner).ReadBytes('\n')
+		var command struct {
+			ID int    `json:"id"`
+			Op string `json:"op"`
+		}
+		json.Unmarshal(line, &command)
+		sent <- command.Op
+		backend.replies <- iosReply{ID: command.ID}
+	}()
+	if _, err := backend.Call(context.Background(), protocol.Command{Op: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	if op := <-sent; op != "home" {
+		t.Fatalf("the runner got %q", op)
 	}
 }
 

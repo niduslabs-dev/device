@@ -335,6 +335,14 @@ private final class Session {
             app = target
             return Reply(cold: cold)
         }
+        if command.op == "home" {
+            try lease.check()
+            XCUIDevice.shared.press(.home)
+            // The home screen belongs to SpringBoard, so the next reads are of it until an app is opened.
+            app = springboard
+            readDialog = false
+            return Reply()
+        }
         guard let app else { return .notSent("open an app first") }
         let dialog = systemDialog()
         guard dialog != nil || app.state == .runningForeground else {
