@@ -48,6 +48,8 @@ type iosBackend struct {
 	recordPath   string
 	// app is the bundle id of the app opened in this session.
 	app string
+	// home is set from a Home press until the next open, while the runner reads SpringBoard.
+	home bool
 	// screen is the last snapshot, which is what tap coordinates come from.
 	screen []protocol.Element
 }
@@ -371,6 +373,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
+	if b.home && (request.Op == "tap" || request.Op == "hold" || request.Op == "fill") && !showsSystemDialog(b.screen) {
+		return protocol.Result{}, fmt.Errorf("%w: this is the home screen. Use open <bundle id> to open an app.", protocol.ErrNotSent)
+	}
 	// launching is set when the app is started by this call before the runner sees it.
 	launching := false
 	if request.Op == "relaunch" {
@@ -432,10 +437,12 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	}
 	switch request.Op {
 	case "open":
-		b.app = request.App
+		b.app, b.home = request.App, false
 		if reply.Cold || launching {
 			reply.Launch = launchQuiet
 		}
+	case "home":
+		b.home = true
 	case "swipe":
 		reply.Inert = true
 	case "snapshot":
@@ -447,6 +454,15 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = true
 	}
 	return reply.Result, nil
+}
+
+func showsSystemDialog(screen []protocol.Element) bool {
+	for _, element := range screen {
+		if element.Role == "system-dialog" {
+			return true
+		}
+	}
+	return false
 }
 
 // launchQuiet is how long the first screen of an app that was just started must hold still. A dev

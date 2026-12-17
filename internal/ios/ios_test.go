@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -40,27 +42,83 @@ func TestIOSRecoveryKeepsMarkerUntilRemovalIsVerified(t *testing.T) {
 	}
 }
 
-func TestHomeIsSentToTheRunner(t *testing.T) {
+// fakeRunner answers every command sent to the backend and reports its operation.
+func fakeRunner(t *testing.T) (*iosBackend, <-chan string) {
 	ours, runner := net.Pipe()
-	defer ours.Close()
+	t.Cleanup(func() { ours.Close() })
 	backend := &iosBackend{conn: ours, replies: make(chan iosReply, 1), stopped: make(chan struct{})}
-	sent := make(chan string, 1)
+	sent := make(chan string, 16)
 	go func() {
-		line, _ := bufio.NewReader(runner).ReadBytes('\n')
-		var command struct {
-			ID int    `json:"id"`
-			Op string `json:"op"`
+		lines := bufio.NewReader(runner)
+		for {
+			line, err := lines.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var command struct {
+				ID int    `json:"id"`
+				Op string `json:"op"`
+			}
+			json.Unmarshal(line, &command)
+			sent <- command.Op
+			backend.replies <- iosReply{ID: command.ID}
 		}
-		json.Unmarshal(line, &command)
-		sent <- command.Op
-		backend.replies <- iosReply{ID: command.ID}
 	}()
+	return backend, sent
+}
+
+func TestHomeIsSentToTheRunner(t *testing.T) {
+	backend, sent := fakeRunner(t)
 	if _, err := backend.Call(context.Background(), protocol.Command{Op: "home"}); err != nil {
 		t.Fatal(err)
 	}
 	if op := <-sent; op != "home" {
 		t.Fatalf("the runner got %q", op)
 	}
+}
+
+func TestHomeScreenRefusesTouchesUntilOpen(t *testing.T) {
+	backend, sent := fakeRunner(t)
+	call := func(op string) error {
+		_, err := backend.Call(context.Background(), protocol.Command{Op: op, App: "com.apple.Preferences", X: 10, Y: 10})
+		return err
+	}
+	if err := call("home"); err != nil {
+		t.Fatal(err)
+	}
+	<-sent
+	for _, op := range []string{"tap", "hold", "fill"} {
+		if err := call(op); !errors.Is(err, protocol.ErrNotSent) || !strings.Contains(err.Error(), "this is the home screen") {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+	for _, op := range []string{"snapshot", "scroll", "swipe", "home"} {
+		if err := call(op); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		if got := <-sent; got != op {
+			t.Fatalf("sent %q for %s", got, op)
+		}
+	}
+	backend.screen = []protocol.Element{{Role: "system-dialog", Label: "Allow?"}}
+	if err := call("tap"); err != nil {
+		t.Fatalf("tap on a system dialog: %v", err)
+	}
+	<-sent
+	backend.screen = nil
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "xcrun"), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory)
+	if err := call("open"); err != nil {
+		t.Fatal(err)
+	}
+	<-sent
+	if err := call("tap"); err != nil {
+		t.Fatalf("tap after open: %v", err)
+	}
+	<-sent
 }
 
 func TestMightReact(t *testing.T) {

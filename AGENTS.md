@@ -20,7 +20,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
 - `internal/protocol/`: requests, the `Backend` interface, refs, matching a screen to the last printed one (`diff.go`), verified taps, hit testing (`cover.go`), settling and compact screens. No platform code. The CLI renders a diff or the whole screen (`screenText` in `cmd/device/cli.go`).
-- `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build. After `home` the runner reads SpringBoard (the home screen) until the next `open`.
+- `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build. After `home` the runner reads SpringBoard (the home screen) until the next `open`. Meanwhile `ios.go` refuses `tap`, `hold` and `type` with nothing sent (unless a system dialog is up): a tapped icon would open an app the runner does not follow.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`.
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
