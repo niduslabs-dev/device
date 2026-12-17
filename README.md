@@ -201,26 +201,28 @@ Device reserves a device for one workflow and tells everyone else who has it, ho
 - Only the session that holds a device can act on it. Anyone else who asks for it is told who has it, for how long and when they last acted.
 - A session ends with `done`, or after 10 minutes with no calls. A later call says it expired.
 - If a session's process is killed, the next `use` waits for its cleanup and takes over.
-- After `done`, the iOS runner is kept for 2 minutes, so the next `use ios` is ready in well under a second instead of about 3. The simulator is free meanwhile and anyone can take it. The next session gets a new id and token and starts with no app opened. After the 2 minutes, or if the runner doesn't answer or `device` has been updated, it is stopped and uninstalled.
+- After `done`, the iOS runner is kept for 2 minutes, so the next `use ios` is ready in about 0.15 s instead of 2.4 s. The simulator is free meanwhile and anyone can take it. The next session gets a new id and token and starts with no app opened. After the 2 minutes, or if the runner doesn't answer or `device` has been updated, it is stopped and uninstalled.
 - A reservation is a promise between Device users. It doesn't block direct platform tools such as `adb` or `xcrun simctl`.
 - On Linux, sessions and locks are kept in `$XDG_STATE_HOME/nidus-device`, or `~/.local/state/nidus-device`.
 
 ## Speed
 
-Measured on a MacBook Pro (Mac15,6), iPhone 18 Pro simulator (iOS 27.3, Xcode 27.3) and an Android 16 emulator, in Settings. Medians of 20 warm runs, process start included. Every tap counted only when the expected label appeared in a fresh read. None was missed, stale or duplicated.
+Measured on a MacBook Pro (Mac15,6, macOS 27.3), iPhone 18 Pro simulator (iOS 27.3, Xcode 27.3) and an Android 16 emulator (37.3.9.0), in Settings. Medians of 20 runs, process start included. Every tap counted only when the expected label appeared in a fresh read. None was missed, stale or duplicated.
 
 | | Android emulator | iPhone simulator |
 | --- | ---: | ---: |
 | `tap --expect`, passed | 20 of 20 | 20 of 20 |
-| `tap --expect`, median | 0.36 s | 0.93 s |
-| `tap --expect`, slowest | 0.45 s | 0.95 s |
-| `see`, median | 0.06 s | 0.13 s |
+| `tap --expect`, median | 0.55 s | 0.94 s |
+| `tap --expect`, slowest | 0.75 s | 1.57 s |
+| `see`, median | 0.07 s | 0.13 s |
 
 | | Time |
 | --- | ---: |
-| `use ios`, no runner yet (median of 5) | 2.3 s |
-| `use ios`, within 2 minutes of a `done` (median of 15) | 0.04 s |
-| `use android` | 0.25 s |
+| `use ios`, no runner yet (median of 5) | 2.4 s |
+| `use ios`, within 2 minutes of a `done` (median of 15) | 0.15 s |
+| `use android` (median of 5) | 0.26 s |
+| A switch tap, iOS: whole screen against the change printed | 903 bytes against 64 |
+| A switch tap, Android: whole screen against the change printed | 522 bytes against 67 |
 | Download, macOS on Apple silicon | 3.4 MiB |
 
 The numbers, the method and what didn't help are in [docs/measurements.md](docs/measurements.md).

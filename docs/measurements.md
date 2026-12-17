@@ -27,6 +27,48 @@ One switch tap:
 
 - New screens and full-page scrolls are printed whole, so they cost the same as before. The saving is in actions that stay on a screen, and grows with the screen.
 
+## Launch numbers, 0.5.0
+
+2026-12-17, the installed 0.5.0. MacBook Pro (Mac15,6), macOS 27.3, Xcode 27.3, Android emulator 37.3.9.0 (dev_android36, Android 16, started headless). iPhone 18 Pro simulator (iOS 27.3), already booted. Settings flows, CLI process time included, 1 s between trials. Every tap counted only when the expected label appeared in a fresh read. The emulator was shut down for the iOS runs, and the simulator was idle during the Android runs. The Mac was also running a browser and other apps.
+
+- Android: tap "Network & internet" until "SIMs" is seen, then Back. iOS: tap "General" until "About" is seen, then Back.
+- Each platform was run from `relaunch` of Settings, so every trial starts on the Settings root.
+
+| | Android emulator | iPhone simulator | n |
+| --- | ---: | ---: | ---: |
+| `tap --expect`, passed | 20 of 20 | 20 of 20 | 20 |
+| `tap --expect`, median | 555 ms | 939 ms | 20 |
+| `tap --expect`, p95 | 641 ms | 965 ms | 20 |
+| `tap --expect`, slowest | 748 ms | 1569 ms | 20 |
+| `see`, median | 68 ms | 134 ms | 20 |
+| `use`, no runner yet, median | n/a | 2425 ms (2331 to 2537) | 5 |
+| `use`, within 2 minutes of a `done`, median | n/a | 148 ms (105 to 180) | 15 |
+| `use`, median | 263 ms (239 to 364) | n/a | 5 |
+
+- No missed, stale or duplicate taps.
+- Android `tap --expect` came out in two groups, about 270 to 390 ms and about 520 to 750 ms, in both runs of the day (median 592 ms in the first, 555 ms in the second). On 2026-12-16 the same flow measured 356 ms. The headless emulator used 40 to 140% of a core while idle, and the Mac was busier than on that day.
+- iOS warm `use` was 43 ms on 2026-12-17 earlier in the day (the warm runner section below). Today's runs were 105 to 180 ms.
+- Warm trials start 1 s after a `done`. Cold trials start more than 2 minutes after one. In two of five rounds a runner was still alive after a 125 s wait, so those trials were warm (148 and 160 ms). They were left out and two cold trials were taken after 170 s.
+- `use` is the time from the command to the printed id.
+
+One switch tap, 5 taps each, a whole screen printed after the action against the change printed (the whole screen is what `see` prints). Lines and bytes of stdout.
+
+| | Whole screen | Change |
+| --- | ---: | ---: |
+| iOS, Settings > General > Keyboard, Auto-Capitalization (24 elements) | 24 lines, 903 or 904 bytes | 2 lines, 64 bytes |
+| Android, Settings > Network & internet > Data Saver (7 elements) | 7 lines, 522 or 523 bytes | 2 lines, 67 bytes |
+
+- The change is the changed line and how many elements didn't change. The change is 93% smaller in bytes on iOS and 87% on Android here (903 to 64 and 522 to 67 bytes).
+
+Download sizes, from the v0.5.0 release assets:
+
+| Asset | Bytes | MiB |
+| --- | ---: | ---: |
+| `device_0.5.0_darwin_arm64.tar.gz` | 3,573,463 | 3.41 |
+| `device_0.5.0_darwin_amd64.tar.gz` | 3,982,503 | 3.80 |
+| `device_0.5.0_linux_arm64.tar.gz` | 3,208,269 | 3.06 |
+| `device_0.5.0_linux_amd64.tar.gz` | 3,574,273 | 3.41 |
+
 ## First measurements
 
 Settings runs on a MacBook Pro (Mac15,6). A tap counted only when the expected label appeared in a fresh snapshot.
