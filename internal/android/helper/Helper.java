@@ -255,16 +255,24 @@ public final class Helper {
             return "the phone's screen is off. Wake and unlock the phone, then try again.";
         }
         try {
+            // Asks the service registry directly: WindowManagerGlobal needs app setup that a shell
+            // process doesn't have on Android 16 and later.
+            Object binder =
+                    Class.forName("android.os.ServiceManager")
+                            .getMethod("getService", String.class)
+                            .invoke(null, "window");
             Object windows =
-                    Class.forName("android.view.WindowManagerGlobal")
-                            .getMethod("getWindowManagerService")
-                            .invoke(null);
+                    Class.forName("android.view.IWindowManager$Stub")
+                            .getMethod("asInterface", android.os.IBinder.class)
+                            .invoke(null, binder);
             boolean locked =
                     (Boolean)
                             Class.forName("android.view.IWindowManager")
                                     .getMethod("isKeyguardLocked")
                                     .invoke(windows);
             return locked ? "the phone is locked. Unlock it, then try again." : null;
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            return "whether the phone is locked could not be checked: " + error.getCause();
         } catch (Exception error) {
             return "whether the phone is locked could not be checked: " + error;
         }
