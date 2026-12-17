@@ -27,20 +27,19 @@ $ device 3y3gq4ej done
 
 ## Install
 
-Each release has one binary per platform: `device_<version>_<os>_<arch>.tar.gz`, for `darwin` or `linux` and `arm64` or `amd64`. The macOS binaries are signed with a Developer ID and notarized.
-
-This installs the latest release in `~/.local/bin`. Use any folder on your PATH.
+With Homebrew, on macOS or Linux:
 
 ```sh
-version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/niduslabs-dev/device/releases/latest | sed 's|.*/v||')
-os=$(uname -s | tr '[:upper:]' '[:lower:]')
-arch=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/niduslabs-dev/device/releases/download/v$version/device_${version}_${os}_${arch}.tar.gz" | tar -xz -C ~/.local/bin device
-device --version
+brew install niduslabs-dev/tap/device
 ```
 
-SHA-256 checksums are in `checksums.txt` on each [release](https://github.com/niduslabs-dev/device/releases).
+Or with the install script, which verifies the download and installs the latest release in `~/.local/bin`. Set `DEVICE_INSTALL_DIR` for another folder.
+
+```sh
+curl -fsSL https://niduslabs.dev/device/install | sh
+```
+
+Or by hand: download `device_<version>_<os>_<arch>.tar.gz` for your machine (`darwin` or `linux`, `arm64` or `amd64`) from the [latest release](https://github.com/niduslabs-dev/device/releases/latest), check it against `checksums.txt`, and put the `device` inside it on your PATH. The macOS binaries are signed with a Developer ID and notarized.
 
 On Linux, sessions and locks are kept in `$XDG_STATE_HOME/nidus-device`, or `~/.local/state/nidus-device`.
 
