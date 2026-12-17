@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="932" viewBox="0 0 900 932" role="img" aria-label="Terminal session: reserve the iOS simulator, open Settings, tap with --expect, toggle a switch and read the diff, release">
+<title>Terminal session: reserve the iOS simulator, open Settings, tap with --expect, toggle a switch and read the diff, release</title>
+<rect x="0.5" y="0.5" width="899" height="931" rx="10" fill="#16181c" stroke="#2c3036"/>
+<circle cx="20" cy="19" r="5.5" fill="#3a3f46"/><circle cx="38" cy="19" r="5.5" fill="#3a3f46"/><circle cx="56" cy="19" r="5.5" fill="#3a3f46"/>
+<line x1="1" y1="38" x2="899" y2="38" stroke="#2c3036"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13">
+<text x="20" y="61" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device use ios --as "settings check"</tspan></text>
+<text x="20" y="80" xml:space="preserve"><tspan fill="#c9ced6">mnj77bes</tspan></text>
+<text x="20" y="99" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device mnj77bes open com.apple.Preferences</tspan></text>
+<text x="20" y="118" xml:space="preserve"><tspan fill="#c9ced6">e1  text  "Settings"</tspan></text>
+<text x="20" y="137" xml:space="preserve"><tspan fill="#c9ced6">e2  button  "Apple Account, Sign in to access your iCloud data, the App Store, Apple services, and more."</tspan></text>
+<text x="20" y="156" xml:space="preserve"><tspan fill="#c9ced6">e3  image  "apple.id"</tspan></text>
+<text x="20" y="175" xml:space="preserve"><tspan fill="#c9ced6">e4  text  "Apple Account"</tspan></text>
+<text x="20" y="194" xml:space="preserve"><tspan fill="#c9ced6">e5  text  "Sign in to access your iCloud data, the App Store, Apple services, and more."</tspan></text>
+<text x="20" y="213" xml:space="preserve"><tspan fill="#c9ced6">e6  button  "Optimizing Search and Siri"</tspan></text>
+<text x="20" y="232" xml:space="preserve"><tspan fill="#c9ced6">e7  button  "General"</tspan></text>
+<text x="20" y="251" xml:space="preserve"><tspan fill="#c9ced6">e8  button  "Accessibility"</tspan></text>
+<text x="20" y="270" xml:space="preserve"><tspan fill="#c9ced6">e9  button  "Action Button"</tspan></text>
+<text x="20" y="289" xml:space="preserve"><tspan fill="#c9ced6">e10  button  "Appearance"</tspan></text>
+<text x="20" y="308" xml:space="preserve"><tspan fill="#c9ced6">e11  button  "Camera"</tspan></text>
+<text x="20" y="327" xml:space="preserve"><tspan fill="#c9ced6">e12  button  "Home Screen &amp; App Library"</tspan></text>
+<text x="20" y="346" xml:space="preserve"><tspan fill="#c9ced6">e13  button  "Search"</tspan></text>
+<text x="20" y="365" xml:space="preserve"><tspan fill="#c9ced6">e14  button  "Siri"</tspan></text>
+<text x="20" y="384" xml:space="preserve"><tspan fill="#c9ced6">e15  button  "StandBy"</tspan></text>
+<text x="20" y="403" xml:space="preserve"><tspan fill="#c9ced6">e16  toolbar  "Toolbar"</tspan></text>
+<text x="20" y="422" xml:space="preserve"><tspan fill="#c9ced6">e17  search-field  "Search"</tspan></text>
+<text x="20" y="441" xml:space="preserve"><tspan fill="#c9ced6">e18  button  "Dictate"</tspan></text>
+<text x="20" y="460" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device mnj77bes tap e12 --expect Notification Badges</tspan></text>
+<text x="20" y="479" xml:space="preserve"><tspan fill="#c9ced6">e19  button  "Settings"</tspan></text>
+<text x="20" y="498" xml:space="preserve"><tspan fill="#c9ced6">e20  text  "Home Screen &amp; App Library"</tspan></text>
+<text x="20" y="517" xml:space="preserve"><tspan fill="#c9ced6">e21  text  "Newly Downloaded Apps"</tspan></text>
+<text x="20" y="536" xml:space="preserve"><tspan fill="#c9ced6">e22  button  "Add to Home Screen"</tspan></text>
+<text x="20" y="555" xml:space="preserve"><tspan fill="#c9ced6">e23  button  "App Library Only"</tspan></text>
+<text x="20" y="574" xml:space="preserve"><tspan fill="#c9ced6">e24  text  "Notification Badges"</tspan></text>
+<text x="20" y="593" xml:space="preserve"><tspan fill="#c9ced6">e25  switch  "Show in App Library"  = "off"</tspan></text>
+<text x="20" y="612" xml:space="preserve"><tspan fill="#c9ced6">e26  text  "Show in App Library"</tspan></text>
+<text x="20" y="631" xml:space="preserve"><tspan fill="#c9ced6">e27  text  "Search"</tspan></text>
+<text x="20" y="650" xml:space="preserve"><tspan fill="#c9ced6">e28  switch  "Show on Home Screen"  = "on"</tspan></text>
+<text x="20" y="669" xml:space="preserve"><tspan fill="#c9ced6">e29  text  "Show on Home Screen"</tspan></text>
+<text x="20" y="688" xml:space="preserve"><tspan fill="#c9ced6">e30  toolbar  "Toolbar"</tspan></text>
+<text x="20" y="707" xml:space="preserve"><tspan fill="#c9ced6">e31  search-field  "Search"</tspan></text>
+<text x="20" y="726" xml:space="preserve"><tspan fill="#c9ced6">e32  button  "Dictate"</tspan></text>
+<text x="20" y="745" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device mnj77bes tap e25</tspan></text>
+<text x="20" y="764" xml:space="preserve"><tspan fill="#e3b565">~ e25  switch  "Show in App Library"  off → on</tspan></text>
+<text x="20" y="783" xml:space="preserve"><tspan fill="#e08a7e">- e31  search-field  "Search"</tspan></text>
+<text x="20" y="802" xml:space="preserve"><tspan fill="#e08a7e">- e32  button  "Dictate"</tspan></text>
+<text x="20" y="821" xml:space="preserve"><tspan fill="#868d98">  11 unchanged</tspan></text>
+<text x="20" y="840" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device mnj77bes tap e25</tspan></text>
+<text x="20" y="859" xml:space="preserve"><tspan fill="#e3b565">~ e25  switch  "Show in App Library"  on → off</tspan></text>
+<text x="20" y="878" xml:space="preserve"><tspan fill="#868d98">  11 unchanged</tspan></text>
+<text x="20" y="897" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device mnj77bes done</tspan></text>
+<text x="20" y="916" xml:space="preserve"><tspan fill="#c9ced6">Released ios:A0F3CE84-003C-4D57-B055-CDB8B2E0007F</tspan></text>
+</g>
+</svg>

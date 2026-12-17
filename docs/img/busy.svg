@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="819" height="134" viewBox="0 0 819 134" role="img" aria-label="A second device use ios is refused because the simulator is held">
+<title>A second device use ios is refused because the simulator is held</title>
+<rect x="0.5" y="0.5" width="818" height="133" rx="10" fill="#16181c" stroke="#2c3036"/>
+<circle cx="20" cy="19" r="5.5" fill="#3a3f46"/><circle cx="38" cy="19" r="5.5" fill="#3a3f46"/><circle cx="56" cy="19" r="5.5" fill="#3a3f46"/>
+<line x1="1" y1="38" x2="818" y2="38" stroke="#2c3036"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13">
+<text x="20" y="61" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device use ios --as "checkout flow"</tspan></text>
+<text x="20" y="80" xml:space="preserve"><tspan fill="#c9ced6">ios:A0F3CE84-003C-4D57-B055-CDB8B2E0007F is taken by "settings check" for 9s, last acted 0s ago</tspan></text>
+<text x="20" y="99" xml:space="preserve"><tspan fill="#7fb77a">$</tspan> <tspan fill="#f2f4f7">device</tspan></text>
+<text x="20" y="118" xml:space="preserve"><tspan fill="#c9ced6">ios:A0F3CE84-003C-4D57-B055-CDB8B2E0007F is taken by "settings check" for 9s, last acted 0s ago</tspan></text>
+</g>
+</svg>
