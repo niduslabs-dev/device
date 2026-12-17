@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.7.0
+
+- New, experimental: Android phones, over USB or wireless debugging. Reads and actions are refused while the phone's screen is off or it's locked. Setup and what was tested: https://github.com/niduslabs-dev/device/blob/main/docs/android-phones.md
+- `device use android` picks a phone on wireless debugging too. The same phone on USB and Wi-Fi is listed once.
+- New: `home` presses Home and prints the home screen. On iOS, `tap`, `hold` and `type` there are refused. Use `open` to start an app.
+- When a `swipe` or `scroll` on Android opens a new screen, the output says so. A list that doesn't scroll sideways treats a swipe as a tap.
+- A phone that's disconnected, locked or has its screen off says why once, in plain words.
+
 ## 0.6.0
 
 - The selected one of several rows, chips or segments says `selected`, not only tabs. Choosing another prints both changes, where it used to print `no change`.
