@@ -155,12 +155,33 @@ func TestIsForeign(t *testing.T) {
 func TestTabsAreMarkedWithTheSelectedOne(t *testing.T) {
 	elements, err := parseAndroidXML([]byte(`<hierarchy rotation="0">` +
 		`<node class="android.widget.FrameLayout" content-desc="Friends" tab="true" bounds="[0,900][100,1000]"/>` +
-		`<node class="android.widget.FrameLayout" content-desc="Groups" tab="selected" bounds="[100,900][200,1000]"/>` +
+		`<node class="android.widget.FrameLayout" content-desc="Groups" tab="true" selected="true" bounds="[100,900][200,1000]"/>` +
 		`</hierarchy>`))
 	if err != nil || len(elements) != 2 {
 		t.Fatalf("%+v, %v", elements, err)
 	}
-	if elements[0].Role != "tab" || elements[0].Value != "" || elements[1].Role != "tab" || elements[1].Value != "selected" {
+	if elements[0].Role != "tab" || elements[0].Value != "" || elements[0].Selected ||
+		elements[1].Role != "tab" || elements[1].Value != "selected" || !elements[1].Selected {
 		t.Fatalf("elements: %+v", elements)
+	}
+}
+
+func TestSelectionIsReadBesideTheValue(t *testing.T) {
+	elements, err := parseAndroidXML([]byte(`<hierarchy rotation="0">` +
+		`<node class="android.widget.Button" text="Everyone" selected="true" bounds="[0,0][100,100]"/>` +
+		`<node class="android.widget.Button" text="To get" bounds="[0,100][100,200]"/>` +
+		`<node class="android.widget.Switch" text="Sound" checked="false" selected="true" bounds="[0,200][100,300]"/>` +
+		`<node class="android.widget.EditText" text="abc" editable="true" hint="Name" selected="true" bounds="[0,300][100,400]"/>` +
+		`</hierarchy>`))
+	if err != nil || len(elements) != 4 {
+		t.Fatalf("%+v, %v", elements, err)
+	}
+	for index, want := range []struct {
+		value    string
+		selected bool
+	}{{"", true}, {"", false}, {"off", true}, {"abc", true}} {
+		if elements[index].Value != want.value || elements[index].Selected != want.selected {
+			t.Errorf("%s: value %q, selected %v", elements[index].Label, elements[index].Value, elements[index].Selected)
+		}
 	}
 }

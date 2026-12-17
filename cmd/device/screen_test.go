@@ -68,3 +68,31 @@ func TestTabsPrintWhichOneIsSelected(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionPrintsAfterTheValue(t *testing.T) {
+	element := func(role, label, value string, selected bool) protocol.Element {
+		return protocol.Element{Ref: "e5", Role: role, Label: label, Value: value, Selected: selected}
+	}
+	was := func(label, value string, selected bool) protocol.Change {
+		return protocol.Change{Ref: "e5", Label: label, Value: value, Selected: selected}
+	}
+	withDetail := element("button", "Open", "", true)
+	withDetail.Detail = "$4.50"
+	for _, test := range []struct{ got, want string }{
+		{elementLine(element("button", "App Library Only", "", true)), `e5  button  "App Library Only"  selected`},
+		{elementLine(element("switch", "Sound", "off", true)), `e5  switch  "Sound"  = "off"  selected`},
+		{elementLine(element("text-field", "Name", "selected", false)), `e5  text-field  "Name"  = "selected"`},
+		{elementLine(element("tab", "Friends", "selected", true)), `e5  tab  "Friends"  selected`},
+		{elementLine(withDetail), `e5  button  "Open"  selected  ("$4.50")`},
+		{changedLine(was("Dark", "", false), element("button", "Dark", "", true)), `e5  button  "Dark"  selected`},
+		{changedLine(was("Dark", "", true), element("button", "Dark", "", false)), `e5  button  "Dark"  not selected`},
+		{changedLine(was("Sound", "off", true), element("switch", "Sound", "on", true)), `e5  switch  "Sound"  off → on  selected`},
+		{changedLine(was("Name", "a", true), element("text-field", "Name", "a", false)), `e5  text-field  "Name"  = "a"  not selected`},
+		{changedLine(was("Play", "", true), element("button", "Pause", "", true)), `e5  button  "Play" → "Pause"  selected`},
+		{changedLine(was("Friends", "selected", true), element("tab", "Friends", "", false)), `e5  tab  "Friends"  not selected`},
+	} {
+		if test.got != test.want {
+			t.Errorf("printed %s, want %s", test.got, test.want)
+		}
+	}
+}

@@ -19,6 +19,8 @@ private struct Element: Encodable {
     let id: String
     var role: String
     var value: String?
+    /// Left out of the reply unless true.
+    var selected: Bool?
     let x: Int
     let y: Int
     let width: Int
@@ -85,6 +87,7 @@ private struct Element: Encodable {
             (snapshot.value as? String).flatMap { $0.isEmpty || $0 == snapshot.placeholderValue ? nil : $0 }
         default: nil
         }
+        selected = snapshot.isSelected ? true : nil
         blocks = switch snapshot.elementType {
         case .button, .link, .switch, .cell, .tab, .key, .textField, .secureTextField, .textView, .searchField,
              .slider, .segmentedControl: true

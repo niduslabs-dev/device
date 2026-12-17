@@ -519,17 +519,21 @@ func changedLine(before protocol.Change, now protocol.Element) string {
 	case now.ID != "":
 		line += "  #" + now.ID
 	}
+	was, wasSelected := state(now.Role, before.Value, before.Selected)
+	value, selected := state(now.Role, now.Value, now.Selected)
 	switch {
-	case before.Value == now.Value:
-		line += valueText(now)
-	case now.Role == "tab" && now.Value == "selected":
-		line += "  selected"
-	case now.Role == "tab" && before.Value == "selected":
-		line += "  not selected"
-	case isToggleState(before.Value) && isToggleState(now.Value):
-		line += "  " + before.Value + " → " + now.Value
+	case was == value:
+		line += valueText(value)
+	case isToggleState(was) && isToggleState(value):
+		line += "  " + was + " → " + value
 	default:
-		line += fmt.Sprintf("  = %q → %q", before.Value, now.Value)
+		line += fmt.Sprintf("  = %q → %q", was, value)
+	}
+	switch {
+	case selected:
+		line += "  selected"
+	case wasSelected:
+		line += "  not selected"
 	}
 	if now.Detail != "" {
 		line += fmt.Sprintf("  (%q)", now.Detail)
@@ -547,21 +551,31 @@ func elementLine(element protocol.Element) string {
 	case element.ID != "":
 		line += "  #" + element.ID
 	}
-	line += valueText(element)
+	value, selected := state(element.Role, element.Value, element.Selected)
+	line += valueText(value)
+	if selected {
+		line += "  selected"
+	}
 	if element.Detail != "" {
 		line += fmt.Sprintf("  (%q)", element.Detail)
 	}
 	return line
 }
 
-func valueText(element protocol.Element) string {
-	switch {
-	case element.Value == "":
-		return ""
-	case element.Role == "tab" && element.Value == "selected":
-		return "  selected"
+// state splits what an element reads into its value and whether it is selected. The open tab says
+// so in its value, the only place an older runner puts it.
+func state(role, value string, selected bool) (string, bool) {
+	if role == "tab" && value == "selected" {
+		return "", true
 	}
-	return fmt.Sprintf("  = %q", element.Value)
+	return value, selected
+}
+
+func valueText(value string) string {
+	if value == "" {
+		return ""
+	}
+	return fmt.Sprintf("  = %q", value)
 }
 
 func writeJSON(out io.Writer, value any) error {

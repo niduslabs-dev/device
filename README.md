@@ -159,7 +159,8 @@ Device reserves a device for one workflow and tells everyone else who has it, ho
 
 ## Reading the screen
 
-- A screen is printed one element per line: `e3  button  "Account"`. A text field's contents and a toggle's state follow as `= "..."`. A tab is a `tab`, and the one that is open says so: `e18  tab  "Search"  selected`.
+- A screen is printed one element per line: `e3  button  "Account"`. A text field's contents and a toggle's state follow as `= "..."`. A tab is a `tab`.
+- The chosen one of several, such as the open tab, a checkmarked row or a picked chip, ends in `selected`: `e5  button  "App Library Only"  selected`. A toggle that is on just says `= "on"`.
 - After an action on the same screen, only what changed is printed: `+` new, `-` gone, `~` changed, then how many elements didn't.
 
   ```
@@ -168,12 +169,14 @@ Device reserves a device for one workflow and tells everyone else who has it, ho
     38 unchanged
   ```
 
+  A new choice reads `~ e5  button  "App Library Only"  selected`, and the old one `not selected`.
+
 - If nothing readable changed, that is one line: `no change`. If elements only moved, the count says so: `moved, 38 unchanged`.
 - The whole screen is printed after `open`, `relaunch` and `see`, with a failure that comes with a screen, when fewer than half the elements are still there, when a system dialog came or went, and whenever listing the changes would be longer.
 - An element keeps its ref for as long as it is certainly the same element, so a ref not mentioned in a diff still works. When in doubt, such as a reused list row or one of several identical rows that moved, it gets a new number. A number is never reused, and a ref that is no longer on the screen sends nothing.
 - When two elements would print the same line, each gets the first text within or beside it that tells them apart: `e4  button  "Open Coffee"  ("$4.50")`.
 - A system dialog, such as a permission prompt or Android's "keeps stopping", starts with a `system-dialog` line, followed by its text and buttons: `e8  system-dialog  "Allow “Notes” to use your location?"`. Answer it by tapping a button's ref. If the dialog appeared or went away after the last printed screen, a tap sends nothing and says so.
-- `--json` always prints every element with its frame (points on iOS, pixels on Android), plus `changes` when the text output would be a diff. Errors come as `{"error":{"code":"…","message":"…"}}`.
+- `--json` always prints every element with its frame (points on iOS, pixels on Android), plus `changes` when the text output would be a diff. A selected element has `"selected": true` beside its `value`; a tab's `value` is `"selected"` too. Errors come as `{"error":{"code":"…","message":"…"}}`.
 
 <details>
 <summary><b>Error codes</b></summary>

@@ -521,7 +521,10 @@ public final class Helper {
             xml.append(" checked=\"").append(node.isChecked()).append('"');
         }
         if (isTab(node)) {
-            xml.append(" tab=\"").append(node.isSelected() ? "selected" : "true").append('"');
+            xml.append(" tab=\"true\"");
+        }
+        if (node.isSelected()) {
+            xml.append(" selected=\"true\"");
         }
         if (takesTouch(node)) {
             xml.append(" takes=\"true\"");

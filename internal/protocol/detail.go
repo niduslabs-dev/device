@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// lineKey is what an element's printed line says, without its ref and without the state of a
-// toggle, so that toggles are told apart the same way whether they are on or off.
+// lineKey is what an element's printed line says, without its ref, the state of a toggle or
+// whether it is selected, so that elements are told apart the same way in every state.
 func (e Element) lineKey() string {
 	name := e.Label
 	if name == "" {

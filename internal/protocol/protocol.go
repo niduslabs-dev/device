@@ -111,6 +111,9 @@ type Element struct {
 	Role  string `json:"role"`
 	Label string `json:"label"`
 	Value string `json:"value,omitempty"`
+	// Selected is set on the chosen one of several, such as a checked row or the open tab. A tab
+	// also says "selected" as its Value, which is all a runner older than this field sends.
+	Selected bool `json:"selected,omitempty"`
 	// Detail tells apart elements that would otherwise print the same line.
 	Detail string `json:"detail,omitempty"`
 	ID     string `json:"id,omitempty"`

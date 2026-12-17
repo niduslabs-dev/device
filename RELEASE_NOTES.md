@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- The selected one of several rows, chips or segments says `selected`, not only tabs. Choosing another prints both changes, where it used to print `no change`.
+- `--json` elements have `"selected": true`. A tab's `value` is still `"selected"`.
+
 ## 0.5.0
 
 - New: Device runs on Linux, for Android emulators.

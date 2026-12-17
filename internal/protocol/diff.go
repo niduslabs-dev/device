@@ -28,6 +28,8 @@ type Change struct {
 	Ref   string `json:"ref"`
 	Label string `json:"label"`
 	Value string `json:"value,omitempty"`
+	// Selected is whether the element was selected before.
+	Selected bool `json:"selected,omitempty"`
 }
 
 type identity struct{ role, label, id, detail string }
@@ -339,8 +341,10 @@ func changesBetween(old, elements []Element, matched []int) *Changes {
 		case from < 0:
 			changes.Added = append(changes.Added, element.Ref)
 			continue
-		case element.Label != old[from].Label || element.Value != old[from].Value:
-			changes.Changed = append(changes.Changed, Change{Ref: element.Ref, Label: old[from].Label, Value: old[from].Value})
+		case element.Label != old[from].Label || element.Value != old[from].Value || element.Selected != old[from].Selected:
+			changes.Changed = append(changes.Changed, Change{
+				Ref: element.Ref, Label: old[from].Label, Value: old[from].Value, Selected: old[from].Selected,
+			})
 		default:
 			changes.Unchanged++
 		}

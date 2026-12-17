@@ -536,17 +536,18 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 	if checked := attrs["checked"]; checked != "" && !strings.Contains(role, "EditText") {
 		value = map[string]string{"true": "on", "false": "off"}[checked]
 	}
-	if tab := attrs["tab"]; tab != "" {
+	selected := attrs["selected"] == "true"
+	if attrs["tab"] == "true" {
 		role, value = "tab", ""
-		if tab == "selected" {
-			value = tab
+		if selected {
+			value = "selected"
 		}
 	}
 	if label == "" && attrs["resource-id"] == "" && role == "" {
 		return protocol.Element{}, false
 	}
 	return protocol.Element{
-		Label: label, Value: value, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
+		Label: label, Value: value, Selected: selected, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
 		X: edges[0], Y: edges[1], Width: edges[2] - edges[0], Height: edges[3] - edges[1],
 	}, true
 }
