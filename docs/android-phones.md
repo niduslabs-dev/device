@@ -1,13 +1,10 @@
-# Android phones: what to check before merging
+# Android phones (experimental)
 
-Phone support is on the `android-phones` branch. It was written without a phone: unit tests with a fake adb pass, the emulator checks below pass, and nothing has run on hardware.
+Phones over USB are supported, experimentally. Tested on one Pixel; manufacturer builds are untested.
 
 ## Build it
 
 ```sh
-git fetch origin
-git worktree add ../device-phone-test origin/android-phones
-cd ../device-phone-test
 go build -o /tmp/device-phone ./cmd/device
 alias dp=/tmp/device-phone
 ```
@@ -28,7 +25,7 @@ Using one:
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
 
-## On the phone, in order
+## Checklist for a new phone
 
 Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emulator for steps 1 to 14.
 
@@ -49,30 +46,65 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
 15. **Two devices.** Start the emulator too. `dp use android --as test` should list both with model names. `dp use android:<phone serial> --as test` should reserve the phone.
 16. **A dev build, if handy.** `adb -s <serial> reverse tcp:8081 tcp:8081`, open the app, `dp $id react`.
 
+## Checked on a phone
+
+Pixel 7a, Android 17 beta (`lynx_beta`), over USB, 2026-12-18. Passed:
+
+| Step | Result |
+|---|---|
+| 1 Unauthorized | 0.03 s |
+| 2 Reserve | 0.7 s |
+| 3 Open | Settings resumes its last page; auto-rotate stayed off |
+| 4 Tap and back | passed |
+| 5 Scroll | passed |
+| 6 Type | passed |
+| 7 Hold and swipe | launcher long-press menu; launcher pages |
+| 8 Screen off | `see`, `back`, `open`, `scroll`, `hide-keyboard` refused, about 0.1 s |
+| 9 Locked | refused, nothing opened behind the lock; worked after unlock, same session |
+| 10 Permission prompt | Splito's notifications prompt is the first `system-dialog` line; Don't allow by ref; "The system dialog is gone" |
+| 11 Shot, logs, perf | passed |
+| 12 Recording | 4.7 s mp4, 134 frames, plays |
+| 13 Cable out | `see` says disconnected in 0.1 s; `done` 0.2 s; nothing reserved |
+| 14 Cable back | recorder and helper gone from the phone; next reservation deleted the old video; `use` 0.97 s |
+| 15 Two devices | lists `Pixel 7a` and `sdk gphone64 arm64`; `android:<serial>` reserves the phone; `see` and `done` work |
+| 16 Dev build | skipped |
+
+Verified on that phone:
+
+- The lock check (it needs Android 16's service-registry path).
+- UiAutomation and input injection as the shell user.
+- `cmd package resolve-activity` plus `am start -n` opens apps.
+- A real cable pull ends the helper and the recorder.
+- `logcat --uid`, `dumpsys gfxinfo` and `dumpsys meminfo`.
+- `screenrecord --time-limit 0`.
+
+## Known issues
+
+- A sideways `swipe` on a list that doesn't scroll sideways clicks the row under it. Android treats a drag that stays inside a full-width row as a click; a finger does the same.
+- A phone on wireless debugging is only used when named by its serial.
+
 ## Checked on an emulator
 
 On API 36. The phone paths were run by reaching the emulator over `adb connect 127.0.0.1:5555`, since any serial not starting with `emulator-` is a phone.
 
-- The lock check works from a shell-user `app_process` (`Display.getState()` and `IWindowManager.isKeyguardLocked()`). With the screen off, and again behind a PIN lock, `see`, `back`, `open`, `scroll`, `hide-keyboard` and `install` were refused. `relaunch` was refused while locked. The same session worked after unlocking.
+- The lock check from a shell-user `app_process`. With the screen off, and again behind a PIN lock, `see`, `back`, `open`, `scroll`, `hide-keyboard` and `install` were refused. `relaunch` was refused while locked. The same session worked after unlocking.
 - `record start` and `record stop` with the phone's recording script.
-- `adb disconnect` during a recording: `see` says the phone is disconnected, `done` returns, the recorder on the device stops (so `trap '' HUP` does its job over TCP) and the helper exits. The next reservation deletes the video left on the device.
+- `adb disconnect` during a recording: `see` says the phone is disconnected, `done` returns, the recorder on the device stops and the helper exits. The next reservation deletes the video left on the device.
 
-## Unverified without hardware
+## Unverified
 
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
 - UiAutomation connects and reads trees on manufacturer builds (One UI, HyperOS, ColorOS, Funtouch).
 - Input injection works as the shell user on manufacturer builds, and Xiaomi's refusal contains `INJECT_EVENTS` (the Security settings hint depends on that).
-- `cmd package resolve-activity` plus `am start -n` opens apps the way the launcher does, including apps with several launcher icons.
+- Opening apps with several launcher icons.
 - Permission prompt owners `com.lbe.security.miui`, `com.coloros.securitypermission`, `com.oplus.securitypermission` and `com.vivo.permissionmanager` are from memory of those systems. Other manufacturers may use other packages, and a prompt drawn by SystemUI is not marked.
 - A foreground window owned by package `android` is treated as a system dialog. Manufacturers may own ordinary screens that way.
 - The fallback to `screenrecord`'s default 3 minute limit where a manufacturer refuses `--time-limit 0`.
-- A real cable pull. After one, adb should end the helper's and the recorder's `adb shell` as promptly as it does after `adb disconnect` (the Mac-side lock is held until it does).
-- `logcat --uid`, `dumpsys gfxinfo`, `dumpsys meminfo` and `/proc/<pid>/stat` for another app are readable by the shell user on manufacturer builds.
+- `logcat --uid`, `dumpsys gfxinfo`, `dumpsys meminfo` and `/proc/<pid>/stat` for another app on manufacturer builds.
 - The default display is the one in use. Foldables, external displays, work profiles and secondary users are untested.
-- Tap margins (32 px) and scroll and swipe distances suit phone densities and gesture navigation.
-- `adb devices -l` on macOS prints `model:` for USB phones, and USB serials never contain `:` or `._adb`.
-- React Native reports the phone to Metro under a name starting with `ro.product.model`.
+- Tap margins (32 px) and scroll and swipe distances on other densities.
+- React Native reports the phone to Metro under a name starting with `ro.product.model` (`react` on a phone is untested).
 
 ## Emulator regression check
 
