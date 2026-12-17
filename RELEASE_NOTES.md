@@ -1,9 +1,10 @@
 # Release notes
 
-## Unreleased
+## 0.6.0
 
 - The selected one of several rows, chips or segments says `selected`, not only tabs. Choosing another prints both changes, where it used to print `no change`.
 - `--json` elements have `"selected": true`. A tab's `value` is still `"selected"`.
+- The docs are at https://niduslabs.dev/device/docs
 
 ## 0.5.0
 

@@ -1,6 +1,6 @@
 # Device
 
-Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android emulator. It runs on macOS, and on Linux for Android only. How to use it is in [README.md](README.md); this file is for working on it.
+Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android emulator. It runs on macOS, and on Linux for Android only. How to use it is in the [docs](https://niduslabs.dev/device/docs), whose source is `content/device/docs.md` in the website repo: change it in the same piece of work as the behaviour. The README stays short and links there; this file is for working on it.
 
 ## Start here
 
