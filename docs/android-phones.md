@@ -1,6 +1,6 @@
 # Android phones (experimental)
 
-Phones over USB are supported, experimentally. Tested on one Pixel; manufacturer builds are untested.
+Phones over USB or Wi-Fi are supported, experimentally. Tested on one Pixel; manufacturer builds are untested.
 
 ## Build it
 
@@ -15,13 +15,19 @@ alias dp=/tmp/device-phone
 2. In Developer options, turn on USB debugging.
 3. On Xiaomi, Redmi and POCO, also turn on "USB debugging (Security settings)". Without it the phone refuses taps and typing from adb.
 4. Plug the phone in with a data cable, unlock it and tap Allow on the "Allow USB debugging?" prompt.
-5. Run `device use android --as <name>`. With an emulator running too, or more than one phone, it lists them and you pick one with `android:<serial>`. A phone on wireless debugging is only used when named by its serial.
+5. Run `device use android --as <name>`. With an emulator running too, or more than one phone, it lists them and you pick one with `android:<serial>`. A phone on Wi-Fi is marked `(Wi-Fi)`. A phone on both USB and Wi-Fi is listed once, by USB.
+
+Over Wi-Fi instead of a cable (same network as the Mac):
+
+1. On the phone, Developer options > Wireless debugging > Pair device with pairing code.
+2. On the Mac, `adb pair <ip:port> <code>` with the address and code it shows.
+3. Run `device use android --as <name>`. adb usually connects on its own after pairing; if it doesn't, `adb connect <ip:port>` with the address on the Wireless debugging screen.
 
 Using one:
 
 - It's your real phone: a session can open any app and tap anything in it. There is no allowlist.
 - While the screen is off or locked, reads and actions say so and nothing is sent. Turn on "Stay awake" in Developer options for longer sessions.
-- If the cable comes out, an action that was under way is `outcome_unknown`. Plug it in, run `done` and reserve again.
+- If the cable comes out or Wi-Fi drops, an action that was under way is `outcome_unknown`. Reconnect, run `done` and reserve again.
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
 
@@ -81,7 +87,6 @@ Verified on that phone:
 ## Known issues
 
 - A sideways `swipe` on a list that doesn't scroll sideways clicks the row under it. Android treats a drag that stays inside a full-width row as a click; a finger does the same.
-- A phone on wireless debugging is only used when named by its serial.
 
 ## Checked on an emulator
 
@@ -93,6 +98,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 
 ## Unverified
 
+- Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
 - UiAutomation connects and reads trees on manufacturer builds (One UI, HyperOS, ColorOS, Funtouch).

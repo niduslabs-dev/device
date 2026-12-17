@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,7 +62,7 @@ func resolveTarget(target string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return pickAndroid(devices)
+		return pickAndroid(devices, func(serial string) string { return readSerialNumber(ctx, serial) })
 	}
 	device, err := normalizeDevice(target)
 	if err != nil {
@@ -143,9 +144,61 @@ func parseADBDevices(output string) []adbDevice {
 
 func (d adbDevice) emulator() bool { return strings.HasPrefix(d.serial, "emulator-") }
 
-// wireless reports a connection over the network, which is only used when named by its serial.
+// wireless reports a connection over the network: an mDNS name or an ip:port.
 func (d adbDevice) wireless() bool {
 	return strings.Contains(d.serial, ":") || strings.Contains(d.serial, "._adb")
+}
+
+// loopbackEmulator is the emulator serial that a loopback ip:port, from `adb connect 127.0.0.1:5555`, reaches.
+func (d adbDevice) loopbackEmulator() (string, bool) {
+	host, port, ok := strings.Cut(d.serial, ":")
+	if !ok || (host != "127.0.0.1" && host != "localhost") {
+		return "", false
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil {
+		return "", false
+	}
+	return "emulator-" + strconv.Itoa(number-1), true
+}
+
+// mdnsSerialNumber is the hardware serial in an mDNS name such as adb-41281JEHN05920-mKCWg6._adb-tls-connect._tcp.
+func mdnsSerialNumber(serial string) (string, bool) {
+	name, _, ok := strings.Cut(serial, "._adb")
+	if !ok {
+		return "", false
+	}
+	name, ok = strings.CutPrefix(name, "adb-")
+	if !ok {
+		return "", false
+	}
+	index := strings.LastIndex(name, "-")
+	if index <= 0 {
+		return "", false
+	}
+	return name[:index], true
+}
+
+// readSerialNumber asks a device for its hardware serial, or returns "" if it can't be read.
+func readSerialNumber(ctx context.Context, serial string) string {
+	for _, property := range []string{"ro.serialno", "ro.boot.serialno"} {
+		output, err := exec.CommandContext(ctx, "adb", "-s", serial, "shell", "getprop", property).Output()
+		if value := strings.TrimSpace(string(output)); err == nil && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// connection ranks how a phone is reached, best first, for listing a phone seen more than once.
+func (d adbDevice) connection() int {
+	switch {
+	case !d.wireless():
+		return 0
+	case strings.Contains(d.serial, "._adb"):
+		return 1
+	}
+	return 2
 }
 
 // problem says why adb can't use the device, or nothing if it can.
@@ -160,21 +213,30 @@ func (d adbDevice) problem() *Error {
 	case "unauthorized", "authorizing":
 		return &Error{Code: "device_unauthorized", Message: fmt.Sprintf("%s hasn't allowed USB debugging from this Mac: unlock the phone and tap Allow, then try again. If no prompt shows, unplug the cable and plug it in again.", name)}
 	case "offline", "connecting":
+		if d.wireless() {
+			return &Error{Code: "device_offline", Message: fmt.Sprintf("%s is connected over Wi-Fi but offline: unlock the phone and check Wireless debugging is still on, then try again. If it stays offline, turn Wireless debugging off and on.", name)}
+		}
 		return &Error{Code: "device_offline", Message: fmt.Sprintf("%s is connected but offline: unlock the phone, unplug the cable and plug it in again. If it stays offline, turn USB debugging off and on.", name)}
 	}
 	return &Error{Code: "device_unavailable", Message: fmt.Sprintf("adb lists %s as %q, so it can't be used. It has to be booted normally with USB debugging on.", name, d.state)}
 }
 
-// pickAndroid chooses among the running emulators and the phones connected by USB.
-func pickAndroid(devices []adbDevice) (string, error) {
-	var ready []found
+// pickAndroid chooses among the running emulators and the phones connected by USB or Wi-Fi.
+// A phone seen more than once is listed once, by USB first, then by its mDNS name. serialNumber
+// reads a device's hardware serial; it is called only for an ip:port beside another phone.
+func pickAndroid(devices []adbDevice, serialNumber func(serial string) string) (string, error) {
+	serials := map[string]bool{}
+	for _, device := range devices {
+		serials[device.serial] = true
+	}
+	var ready []adbDevice
 	var problems []*Error
 	for _, device := range devices {
-		if !device.emulator() && device.wireless() {
+		if emulator, ok := device.loopbackEmulator(); ok && serials[emulator] {
 			continue
 		}
 		if problem := device.problem(); problem == nil {
-			ready = append(ready, found{"android:" + device.serial, device.model})
+			ready = append(ready, device)
 		} else if !device.emulator() {
 			problems = append(problems, problem)
 		}
@@ -186,7 +248,45 @@ func pickAndroid(devices []adbDevice) (string, error) {
 		}
 		return "", &Error{Code: problems[0].Code, Message: strings.Join(messages, "\n")}
 	}
-	return pickDevice(ready, "connected Android emulator or phone")
+	return pickDevice(samePhoneOnce(ready, serialNumber), "connected Android emulator or phone")
+}
+
+// samePhoneOnce keeps one connection per phone, in the order adb listed them.
+func samePhoneOnce(devices []adbDevice, serialNumber func(serial string) string) []found {
+	phones := 0
+	for _, device := range devices {
+		if !device.emulator() {
+			phones++
+		}
+	}
+	keys := make([]string, len(devices))
+	best := map[string]int{}
+	for index, device := range devices {
+		key := device.serial
+		if number, ok := mdnsSerialNumber(device.serial); ok {
+			key = number
+		} else if device.wireless() && phones > 1 {
+			if number := serialNumber(device.serial); number != "" {
+				key = number
+			}
+		}
+		keys[index] = key
+		if chosen, ok := best[key]; !ok || device.connection() < devices[chosen].connection() {
+			best[key] = index
+		}
+	}
+	var listed []found
+	for index, device := range devices {
+		if best[keys[index]] != index {
+			continue
+		}
+		name := device.model
+		if device.wireless() && !device.emulator() {
+			name = strings.TrimSpace(name + " (Wi-Fi)")
+		}
+		listed = append(listed, found{"android:" + device.serial, name})
+	}
+	return listed
 }
 
 // checkAndroid explains a named phone that isn't ready, before a session is started for it.

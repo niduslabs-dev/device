@@ -71,7 +71,7 @@ type disconnectedError struct {
 }
 
 func (e *disconnectedError) Error() string {
-	message := "the phone " + e.serial + " is disconnected (cable unplugged, or USB debugging turned off). Plug it in, run done and reserve again."
+	message := "the phone " + e.serial + " is disconnected (cable unplugged, Wi-Fi lost, or USB debugging turned off). Reconnect it, run done and reserve again."
 	if errors.Is(e.err, protocol.ErrNotSent) {
 		return protocol.ErrNotSent.Error() + ": " + message
 	}
