@@ -12,9 +12,25 @@ go build -o /tmp/device-phone ./cmd/device
 alias dp=/tmp/device-phone
 ```
 
+## Setting a phone up
+
+1. On the phone, open Settings > About phone and tap Build number seven times.
+2. In Developer options, turn on USB debugging.
+3. On Xiaomi, Redmi and POCO, also turn on "USB debugging (Security settings)". Without it the phone refuses taps and typing from adb.
+4. Plug the phone in with a data cable, unlock it and tap Allow on the "Allow USB debugging?" prompt.
+5. Run `device use android --as <name>`. With an emulator running too, or more than one phone, it lists them and you pick one with `android:<serial>`. A phone on wireless debugging is only used when named by its serial.
+
+Using one:
+
+- It's your real phone: a session can open any app and tap anything in it. There is no allowlist.
+- While the screen is off or locked, reads and actions say so and nothing is sent. Turn on "Stay awake" in Developer options for longer sessions.
+- If the cable comes out, an action that was under way is `outcome_unknown`. Plug it in, run `done` and reserve again.
+- Other accessibility services, such as TalkBack, are paused until `done`.
+- `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
+
 ## On the phone, in order
 
-Set the phone up as in the [README](../README.md#android-phones-experimental). Close any emulator for steps 1 to 14.
+Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emulator for steps 1 to 14.
 
 1. **Unauthorized.** In Developer options tap "Revoke USB debugging authorisations", replug, don't tap Allow. `dp use android --as test` should say to unlock the phone and tap Allow.
 2. **Reserve.** Tap Allow (tick "Always allow"). Note whether auto-rotate is on. `id=$(dp use android --as test)` should print an id within a few seconds.
