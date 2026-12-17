@@ -1,8 +1,6 @@
 <div align="center">
 
-  <!-- LOGO placeholder: when the Device icon is chosen, put it at docs/icon.png and add the line below here.
   <img src="docs/icon.png" width="128" alt="Device icon" />
-  -->
 
   <h1>Device</h1>
 
