@@ -6,6 +6,7 @@
 - Nothing is read from the screen for 1.8 seconds after the tap, so reading doesn't slow the app down. With `--expect`, the label is checked after that.
 - The output says when frames were left out or lost, and when the times couldn't be read. A freeze before the first frame or between two frames is not counted as a slow frame.
 - `perf` keeps its own counts.
+- Fixed: when scrcpy hadn't started recording after 15 seconds, `record start` said it had.
 - Tested on an emulator only. Not yet tested on a phone, or on a display faster than 60 Hz.
 
 ## 0.8.0
