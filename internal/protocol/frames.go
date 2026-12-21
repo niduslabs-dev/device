@@ -6,9 +6,24 @@ import (
 	"time"
 )
 
-// measuredTapTimeout is how long a tap with --frames may take: the tap, the quiet window after it
-// and reading the frame times.
-const measuredTapTimeout = 30 * time.Second
+// measuredTapTimeout is how long a tap with --frames or --trace may take: starting the trace, the
+// tap, the quiet window after it, reading the frame times and saving the trace. With the reads
+// around it, it must stay under the session's response timeout.
+const measuredTapTimeout = 65 * time.Second
+
+// Trace is the trace of a tap with --trace. The tap was sent even when there is no trace.
+type Trace struct {
+	Path        string `json:"path,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+}
+
+// Line is the trace as it is printed above the screen.
+func (t Trace) Line() string {
+	if t.Unavailable != "" {
+		return "trace    not saved: " + t.Unavailable + "\n"
+	}
+	return "trace    " + t.Path + "\n"
+}
 
 // Frames is how long the opened app took for each frame after a tap. Times are in milliseconds,
 // and the ones ending in AtMS count from the tap.

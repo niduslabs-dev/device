@@ -26,8 +26,9 @@ const defaultMetroPort = 8081
 const usage = `device                           who has what
 device use ios|android --as <name>   reserve a device, prints a short id
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
-device <id> tap <ref> [--expect <label>] [--frames]
+device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
                                  --frames: how long the app's frames took after the tap (Android)
+                                 --trace: save a Perfetto trace of the tap (Android)
 device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
 device <id> scroll up|down
@@ -72,9 +73,9 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout, last, port string
+	var expect, owner, timeout, last, port, trace string
 	var frames bool
-	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort bool
+	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -86,7 +87,7 @@ func parse(args []string) (command, error) {
 			parsed.json = true
 		case argument == "--frames":
 			frames = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -106,6 +107,8 @@ func parse(args []string) (command, error) {
 				last, hasLast = value, true
 			case "--port":
 				port, hasPort = value, true
+			case "--trace":
+				trace, hasTrace = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -122,7 +125,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames {
+		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -131,7 +134,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "update" {
-		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace {
 			return parsed, usageError("usage: device update [version]")
 		}
 		parsed.verb = "update"
@@ -141,7 +144,7 @@ func parse(args []string) (command, error) {
 		return parsed, nil
 	}
 	if words[0] == "use" {
-		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort || frames {
+		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort || frames || hasTrace {
 			return parsed, usageError("usage: device use ios|android --as <name>")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
@@ -158,7 +161,7 @@ func parse(args []string) (command, error) {
 		}
 		return nil
 	}
-	request := protocol.Request{Op: parsed.verb, Expect: expect, Frames: frames}
+	request := protocol.Request{Op: parsed.verb, Expect: expect, Frames: frames, Trace: trace}
 	var err error
 	switch parsed.verb {
 	case "open":
@@ -166,7 +169,7 @@ func parse(args []string) (command, error) {
 			request.App = rest[0]
 		}
 	case "tap":
-		if err = want(1, "tap <ref> [--expect <label>] [--frames]"); err == nil {
+		if err = want(1, "tap <ref> [--expect <label>] [--frames] [--trace <file>]"); err == nil {
 			request.Ref = rest[0]
 		}
 	case "type":
@@ -265,6 +268,9 @@ func parse(args []string) (command, error) {
 	}
 	if err == nil && frames && parsed.verb != "tap" {
 		err = usageError("--frames is only supported for tap")
+	}
+	if err == nil && hasTrace && parsed.verb != "tap" {
+		err = usageError("--trace is only supported for tap")
 	}
 	if err == nil && hasTimeout && parsed.verb != "wait" {
 		err = usageError("--timeout is only supported for wait")
@@ -373,6 +379,8 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		request.Path, err = outputPath("", "device-record-", ".mp4", time.Now())
 	case (request.Op == "record-stop" || request.Op == "install") && request.Path != "":
 		request.Path, err = filepath.Abs(request.Path)
+	case request.Trace != "":
+		request.Trace, err = filepath.Abs(request.Trace)
 	}
 	if err != nil {
 		return err
@@ -456,6 +464,9 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 	}
 	if response.Frames != nil {
 		io.WriteString(stdout, response.Frames.Lines())
+	}
+	if response.Trace != nil {
+		io.WriteString(stdout, response.Trace.Line())
 	}
 	if response.Failure != nil {
 		if len(response.Elements) == 0 {

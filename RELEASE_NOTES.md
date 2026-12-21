@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.10.0
+
+- New on Android: `tap <ref> --trace <file>` saves a [Perfetto](https://ui.perfetto.dev) trace of the tap and the 1.8 seconds after it. Add `--frames` to get the frame times too.
+- The tap is sent only once the device is tracing. If the trace can't start, nothing is sent. If it can't be saved, the tap's result still prints with the reason.
+- The trace is deleted from the device afterwards, also when the session is killed.
+- Tested on an emulator only. Not yet tested on a phone.
+
 ## 0.9.0
 
 - New on Android: `tap <ref> --frames` shows how long the opened app took to draw after the tap. It prints the frames drawn, the longest one and when it came, and how many were over budget at the display's refresh rate.

@@ -84,12 +84,12 @@ func (t *tailWriter) String() string {
 }
 
 func (a *androidBackend) startHelper(ctx context.Context) (*androidHelper, error) {
-	// A recording whose session and recorder were both killed is still on the device.
+	// A recording or trace whose session and recorder were both killed is still on the device.
 	clear := helperClearScript
 	if a.phone {
 		clear += "\n" + phoneRecordClearScript
 	}
-	if _, err := a.run(ctx, "shell", clear+"\nrm -f "+recordDevicePrefix+"*.mp4"); err != nil {
+	if _, err := a.run(ctx, "shell", clear+"\n"+traceClearScript+"\nrm -f "+recordDevicePrefix+"*.mp4"); err != nil {
 		return nil, fmt.Errorf("check for an earlier Android screen helper: %w", err)
 	}
 	directory, err := os.MkdirTemp("", "nidus-device-helper-*")

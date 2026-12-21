@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/recorder"
 )
 
 const (
@@ -37,28 +38,58 @@ const (
 	noAnswer      = "Failure while dumping the app"
 )
 
-// measuredTap taps, leaves the app alone for frameWindow and then reads how long its frames took.
-// Once the touch is sent, a failure to measure is part of the result and not an error.
+// measuredTap taps, leaves the app alone for frameWindow and then reads how long its frames took, if
+// asked. If asked for a trace, it records one around the tap. Once the touch is sent, a failure to
+// measure is part of the result and not an error.
 func (a *androidBackend) measuredTap(ctx context.Context, r protocol.Command) (protocol.Result, error) {
 	if a.app == "" {
-		return protocol.Result{}, fmt.Errorf("%w: --frames measures the opened app, so open one first", protocol.ErrNotSent)
+		return protocol.Result{}, fmt.Errorf("%w: --frames and --trace measure the opened app, so open one first", protocol.ErrNotSent)
 	}
-	rate, err := a.refreshRate(ctx)
-	if err != nil {
-		return protocol.Result{}, fmt.Errorf("%w: read the display's refresh rate: %w", protocol.ErrNotSent, err)
+	var rate float64
+	var err error
+	if r.Frames {
+		if rate, err = a.refreshRate(ctx); err != nil {
+			return protocol.Result{}, fmt.Errorf("%w: read the display's refresh rate: %w", protocol.ErrNotSent, err)
+		}
 	}
-	answer, err := a.helper.input(ctx, fmt.Sprintf("timed-tap %d %d", r.X, r.Y))
+	var trace *recorder.Recording
+	if r.Trace != "" {
+		if trace, err = a.startTrace(ctx, r.Trace); err != nil {
+			return protocol.Result{}, fmt.Errorf("%w: the trace did not start: %w", protocol.ErrNotSent, err)
+		}
+	}
+	tapCtx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	answer, err := a.helper.input(tapCtx, fmt.Sprintf("timed-tap %d %d", r.X, r.Y))
 	if err != nil {
+		if trace != nil {
+			trace.Discard(traceStopWait)
+		}
 		return protocol.Result{}, err
 	}
 	kind, touched, _ := strings.Cut(string(answer), " ")
 	result := protocol.Result{Inert: kind == "inert"}
-	frames, err := a.framesAfter(ctx, touched, rate)
-	if err != nil {
-		frames = protocol.Frames{Unavailable: err.Error()}
+	timer := time.NewTimer(frameWindow)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
 	}
-	frames.App = a.app
-	result.Frames = &frames
+	// The frames are read first: Android keeps only the latest ones, and saving a trace takes long.
+	if r.Frames {
+		frames, err := a.framesAfter(ctx, touched, rate)
+		if err != nil {
+			frames = protocol.Frames{Unavailable: err.Error()}
+		}
+		frames.App = a.app
+		result.Frames = &frames
+	}
+	if trace != nil {
+		result.Trace = &protocol.Trace{Path: r.Trace}
+		if err := saveTrace(trace, r.Trace); err != nil {
+			result.Trace = &protocol.Trace{Unavailable: err.Error()}
+		}
+	}
 	return result, nil
 }
 
@@ -74,19 +105,12 @@ func (a *androidBackend) refreshRate(ctx context.Context) (float64, error) {
 	return rate, nil
 }
 
-// framesAfter waits out the window and reads the frames. touched is the time of the touch in
+// framesAfter reads the frames once the window is over. touched is the time of the touch in
 // milliseconds of uptime, the clock that Android's frame times are nanoseconds of.
 func (a *androidBackend) framesAfter(ctx context.Context, touched string, rate float64) (protocol.Frames, error) {
 	touchMS, err := strconv.ParseInt(touched, 10, 64)
 	if err != nil {
 		return protocol.Frames{}, errors.New("the helper did not say when it touched the screen")
-	}
-	timer := time.NewTimer(frameWindow)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-		return protocol.Frames{}, ctx.Err()
 	}
 	readCtx, cancel := context.WithTimeout(ctx, frameReadTimeout)
 	defer cancel()

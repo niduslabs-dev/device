@@ -78,7 +78,12 @@ type Request struct {
 	Port   int    `json:"port,omitempty"`
 	// Frames asks a tap to measure the app's frames after it.
 	Frames bool `json:"frames,omitempty"`
+	// Trace is where a tap saves a trace of itself on this computer.
+	Trace string `json:"trace,omitempty"`
 }
+
+// measured reports whether the backend is to leave the app alone for a while after the tap.
+func (r Request) measured() bool { return r.Frames || r.Trace != "" }
 
 // noKeyboard is what a backend says, as ErrNotSent, when hide-keyboard finds no keyboard up.
 const noKeyboard = "no keyboard is up"
@@ -109,6 +114,9 @@ type Command struct {
 	// Frames asks a tap to leave the app alone for a while after the touch and then report how long
 	// its frames took. A failure to measure is in the result's Frames, because the tap was sent.
 	Frames bool `json:"-"`
+	// Trace asks a tap to record a trace around itself and save it at this path. A trace that is
+	// not saved is in the result's Trace.
+	Trace string `json:"-"`
 }
 
 type Element struct {
@@ -148,6 +156,8 @@ type Result struct {
 	Omitted    int         `json:"omitted,omitempty"`
 	// Frames is how long the app's frames took after a tap that asked for it.
 	Frames *Frames `json:"frames,omitempty"`
+	// Trace is the trace of a tap that asked for one.
+	Trace *Trace `json:"trace,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 	// Foreign is set by a snapshot that shows another app than the one opened.
@@ -267,6 +277,9 @@ func (r Request) Validate() error {
 	if r.Frames && r.Op != "tap" {
 		return errors.New("--frames is only supported for tap")
 	}
+	if r.Trace != "" && r.Op != "tap" {
+		return errors.New("--trace is only supported for tap")
+	}
 	return nil
 }
 
@@ -364,7 +377,7 @@ func failure(code, format string, args ...any) Response {
 }
 
 func (e *Executor) Execute(ctx context.Context, request Request) Response {
-	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames}
+	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames, Trace: request.Trace}
 	switch request.Op {
 	case "see":
 		previous := e.last()
@@ -464,7 +477,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.Op == "open" || request.Op == "relaunch" {
 		timeout = OpenTimeout
 	}
-	if request.Frames {
+	if request.measured() {
 		timeout = measuredTapTimeout
 	}
 	previous := e.last()
@@ -489,8 +502,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	cancel()
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrUnsupported) && request.Frames:
-		return failure("unsupported", "tap --frames works on Android only. Nothing was sent.")
+	case errors.Is(err, ErrUnsupported) && request.measured():
+		return failure("unsupported", "tap --frames and --trace work on Android only. Nothing was sent.")
 	case errors.Is(err, ErrUnsupported):
 		return failure("unsupported", "%s is not supported yet on this platform. Nothing was sent.", request.Op)
 	case errors.Is(err, ErrBackendStopped):
@@ -511,12 +524,12 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.Expect != "" {
 		response := e.awaitLabel(ctx, previous, request.Expect, expectTimeout,
 			"expect_not_seen", fmt.Sprintf("The tap was sent, but %q did not appear.", request.Expect))
-		response.Frames = acted.Frames
+		response.Frames, response.Trace = acted.Frames, acted.Trace
 		return response
 	}
 	wait := unchangedWait
 	// A measured tap has already given the app time to react.
-	if acted.Inert || request.Frames {
+	if acted.Inert || request.measured() {
 		wait = inertWait
 	}
 	scrolled := ""
@@ -524,7 +537,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		scrolled = request.Direction
 	}
 	response := e.settle(ctx, previous, scrolled, before, wait)
-	response.Frames = acted.Frames
+	response.Frames, response.Trace = acted.Frames, acted.Trace
 	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
 		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op), "\n")
 	}

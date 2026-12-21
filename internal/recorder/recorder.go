@@ -93,6 +93,15 @@ func (r *Recording) tail() string {
 	return strings.Join(r.output, "\n")
 }
 
+// Discard closes the recorder's input without telling it to keep anything, and waits for it to exit.
+func (r *Recording) Discard(wait time.Duration) {
+	r.stdin.Close()
+	select {
+	case <-r.exited:
+	case <-time.After(wait):
+	}
+}
+
 // Stop tells the recorder to finalize the video and waits for it to exit.
 func (r *Recording) Stop(wait time.Duration) error {
 	_, writeErr := io.WriteString(r.stdin, "keep\n")

@@ -116,6 +116,18 @@ out=$(d tap "$row" --frames)
 echo "$out"
 has "^frames +[0-9]+ drawn by com.android.settings|started and finished no countable frame" "$out"
 
+step "tap with a trace"
+d back >/dev/null
+row=$(ref '.label == "Network & internet"')
+out=$(d tap "$row" --trace "$work/tap.pftrace" --frames)
+echo "$out"
+has "^trace +$work/tap.pftrace" "$out"
+has "^frames +[0-9]+ drawn by com.android.settings|started and finished no countable frame" "$out"
+ls -l "$work/tap.pftrace"
+grep -qa "com.android.settings" "$work/tap.pftrace" || fail "the trace does not name the app"
+left=$(adb -s "$serial" shell 'ls /data/misc/perfetto-traces; ps -A -o ARGS' | grep nidus-device-trace || true)
+[ -z "$left" ] || fail "left on the device: $left"
+
 step "record"
 d record start >/dev/null
 d scroll down >/dev/null

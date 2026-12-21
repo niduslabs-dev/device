@@ -34,6 +34,9 @@ Using one:
   - Frames already under way at the tap, and ones Android marks as not normal (such as a window's first), are listed apart and not counted.
   - A window that closes during the 1.8 s takes its frames with it.
   - A display over 60 Hz that animates all the time can draw more than the 120 frames Android keeps per window. The output then says the first ones are missing.
+- `tap <ref> --trace <file>` saves a Perfetto trace of the tap on this computer. Open it at https://ui.perfetto.dev
+  - It covers scheduling, binder, frames and the app's own trace sections. Android shows an app's own sections only if it is debuggable or profileable.
+  - It holds at most the last 64 MB of events, and saving it over Wi-Fi can take several seconds.
 - `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
 
 ## Checklist for a new phone
@@ -61,6 +64,10 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
     - Tap something known to freeze for about 100 ms: the longest frame should be about that long.
     - Tap a control on a still screen, wait 5 s, tap it again: the first frame should start within about 50 ms of the tap. Android 13's source says a frame after a skipped one can be missing from the list after a stats reset. We don't reset, so none should be missing.
     - `dp $id perf` before and after: its count should keep growing.
+18. **Trace.** `dp $id tap <ref> --trace /tmp/tap.pftrace --frames` should print the frames, the trace's path and the screen.
+    - The file should open at https://ui.perfetto.dev and show the tap and the app's threads.
+    - `adb shell ls /data/misc/perfetto-traces` should have no `nidus-device-trace-*`, and `adb shell pidof perfetto` should print nothing.
+    - Run it again and pull the cable right after the tap. `dp $id done`, replug, `use` again, and repeat the two checks.
 
 ## Checked on a phone
 
@@ -112,6 +119,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
 - `tap --frames` on a phone. The meaning of the columns and flags, the 120 frame list, the shared clock and the wait for a busy main thread come from the source of Android 13 and 16.
+- `tap --trace` on a phone. That the shell user may trace every source in the config, and that `--background-wait` works as in Android 13's source.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
 - UiAutomation connects and reads trees on manufacturer builds (One UI, HyperOS, ColorOS, Funtouch).

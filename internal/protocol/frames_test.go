@@ -49,7 +49,7 @@ func TestMeasuredTapKeepsTheOutcomeWithoutTiming(t *testing.T) {
 
 func TestMeasuredTapOnAnotherPlatform(t *testing.T) {
 	response, _ := measuredTap(t, Request{}, Result{}, ErrUnsupported)
-	if response.Failure == nil || response.Failure.Code != "unsupported" || response.Failure.Message != "tap --frames works on Android only. Nothing was sent." {
+	if response.Failure == nil || response.Failure.Code != "unsupported" || response.Failure.Message != "tap --frames and --trace work on Android only. Nothing was sent." {
 		t.Fatalf("got %+v", response.Failure)
 	}
 }
@@ -58,7 +58,7 @@ func TestMeasuredTapOnAnotherPlatform(t *testing.T) {
 func TestFramesIsOnlySentWhenAsked(t *testing.T) {
 	plain, _ := json.Marshal(Request{Op: "tap", Ref: "e1"})
 	measured, _ := json.Marshal(Request{Op: "tap", Ref: "e1", Frames: true})
-	if strings.Contains(string(plain), "frames") || !strings.Contains(string(measured), `"frames":true`) {
+	if strings.Contains(string(plain), "frames") || strings.Contains(string(plain), "trace") || !strings.Contains(string(measured), `"frames":true`) {
 		t.Fatalf("%s, %s", plain, measured)
 	}
 	if _, err := DecodeRequest(strings.NewReader(`{"op":"tap","ref":"e1","a_newer_field":true}`)); err == nil {
@@ -66,6 +66,20 @@ func TestFramesIsOnlySentWhenAsked(t *testing.T) {
 	}
 	if err := (Request{Op: "hold", Ref: "e1", Frames: true}).Validate(); err == nil {
 		t.Fatal("--frames was accepted for hold")
+	}
+	if err := (Request{Op: "hold", Ref: "e1", Trace: "/t"}).Validate(); err == nil {
+		t.Fatal("--trace was accepted for hold")
+	}
+}
+
+func TestMeasuredTapReportsItsTrace(t *testing.T) {
+	trace := &Trace{Path: "/t.pftrace"}
+	response, _ := measuredTap(t, Request{Trace: trace.Path}, Result{Frames: &Frames{}, Trace: trace}, nil)
+	if response.Failure != nil || response.Trace != trace || response.Elements[0].Label != "Details" {
+		t.Fatalf("got %+v", response)
+	}
+	if got := trace.Line() + (Trace{Unavailable: "no space"}).Line(); got != "trace    /t.pftrace\ntrace    not saved: no space\n" {
+		t.Fatal(got)
 	}
 }
 

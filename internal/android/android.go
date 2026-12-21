@@ -171,7 +171,7 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: tap coordinates must be non-negative", protocol.ErrNotSent)
 		}
-		if r.Frames {
+		if r.Frames || r.Trace != "" {
 			return a.measuredTap(ctx, r)
 		}
 		answer, err := a.helper.input(ctx, fmt.Sprintf("tap %d %d", r.X, r.Y))
