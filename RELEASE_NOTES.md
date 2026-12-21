@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.8.0
+
+- Android phones from Android 13. It was 14. Phones are still experimental, and Android 13 is tested on an emulator, not yet on a phone.
+- `record` works on phones that block Android's own screen recorder, through [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer. Install it yourself: `brew install scrcpy`. Not yet tested on a phone.
+- When scrcpy is needed but missing or too old, `record start` says so.
+
 ## 0.7.0
 
 - New, experimental: Android phones, over USB or wireless debugging. Reads and actions are refused while the phone's screen is off or it's locked. Setup and what was tested: https://github.com/niduslabs-dev/device/blob/main/docs/android-phones.md
