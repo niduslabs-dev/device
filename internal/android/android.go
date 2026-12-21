@@ -41,6 +41,8 @@ type androidBackend struct {
 	helper     *androidHelper
 	recording  *recorder.Recording
 	recordPath string
+	// recordEnds is when the running recording reaches the device's own limit, if it has one.
+	recordEnds time.Time
 	// app is the package of the app opened in this session, when it is known.
 	app string
 }
@@ -203,7 +205,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 	case "logs":
 		return a.logs(ctx, r.Last)
 	case "record-start":
-		return protocol.Result{}, a.startRecording(ctx, r.Path)
+		note, err := a.startRecording(ctx, r.Path)
+		return protocol.Result{Note: note}, err
 	case "record-stop":
 		return a.stopRecording()
 	case "perf":

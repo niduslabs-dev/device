@@ -175,10 +175,10 @@ func TestScrcpyKeepsItsOwnError(t *testing.T) {
 
 func TestScrcpyThatLosesItsPhoneStops(t *testing.T) {
 	for _, test := range []struct {
-		mode, message string
-		video         bool
+		mode, note, message string
+		video               bool
 	}{
-		{mode: "disconnected", message: "scrcpy stopped before record stop", video: true},
+		{mode: "disconnected", note: "The recording ended by itself before record stop.", video: true},
 		{mode: "unfinished", message: "scrcpy did not finish the video"},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
@@ -200,9 +200,9 @@ func TestScrcpyThatLosesItsPhoneStops(t *testing.T) {
 			if scrcpyRunning(t, directory) {
 				t.Fatal("scrcpy outlived its phone")
 			}
-			_, err = a.stopRecording()
-			if err == nil || !strings.Contains(err.Error(), test.message) {
-				t.Fatalf("got %v", err)
+			result, err := a.stopRecording()
+			if result.Note != test.note || (err == nil) != test.video || err != nil && !strings.Contains(err.Error(), test.message) {
+				t.Fatalf("got %+v, %v", result, err)
 			}
 			if _, err := os.Stat(path); (err == nil) != test.video {
 				t.Fatalf("video: %v", err)

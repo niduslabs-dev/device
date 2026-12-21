@@ -9,7 +9,8 @@
 - New on Android: `tap <ref> --trace <file>` saves a [Perfetto](https://ui.perfetto.dev) trace of the tap and the 1.8 seconds after it. Add `--frames` to get the frame times too.
 - The tap is sent only once the device is tracing. If the trace can't start, nothing is sent. If it can't be saved, the tap's result still prints with the reason.
 - The trace is deleted from the device afterwards, also when the session is killed.
-- Fixed: `record` failed on an Android 13 emulator. A recording there stops by itself after 3 minutes.
+- Fixed: `record` failed on an Android 13 emulator. A recording there stops by itself after 3 minutes, and `record start` says so.
+- When a recording ended before `record stop`, `record stop` says so and still prints the video's path. It used to say nothing, or to fail when scrcpy was recording.
 - Fixed: when scrcpy hadn't started recording after 15 seconds, `record start` said it had.
 - Tested on an emulator only. Not yet tested on a phone, or on a display faster than 60 Hz.
 

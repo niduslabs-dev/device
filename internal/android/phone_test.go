@@ -291,7 +291,7 @@ exec /bin/cat >/dev/null`)
 
 func TestPhoneUnpluggedWhileRecordingReleases(t *testing.T) {
 	directory := fakePhone(t, "36", `case "$5" in
-*screenrecord*) echo recording; read -r _; exit 255 ;;
+*screenrecord*) echo "`+recordStarted+`"; read -r _; exit 255 ;;
 esac
 echo "ready 1"
 while [ ! -f "$d/unplugged" ]; do /bin/sleep 0.02; done`)

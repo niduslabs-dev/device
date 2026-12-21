@@ -68,6 +68,9 @@ until [ -s "$part" ]; do
 done
 echo ` + scrcpyStarted + `
 read -r _
+sleep 0 3>&-
+ended=
+kill -0 $pid 2>/dev/null || ended=1
 stop
 status=$?
 if ! LC_ALL=C grep -q moov "$part"; then
@@ -76,9 +79,8 @@ if ! LC_ALL=C grep -q moov "$part"; then
   exit 1
 fi
 mv -f "$part" "$path" || exit 1
-[ $status -eq 0 ] && exit 0
-echo "scrcpy stopped before record stop. What it had recorded is in $path"
-exit 1`
+[ -z "$ended" ] || echo "` + recordEnded + ` $status"
+exit 0`
 
 // screenrecordBlocked reports whether the phone doesn't let adb's shell run screenrecord at all.
 func (a *androidBackend) screenrecordBlocked(ctx context.Context) (bool, error) {

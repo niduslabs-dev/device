@@ -101,3 +101,11 @@ func TestIOSNeedsAMac(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordStopPrintsOnlyThePathOnStdout(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	printResponse(protocol.Response{Result: protocol.Result{Path: "/v.mp4", Note: "It ended early."}}, &stdout, &stderr)
+	if stdout.String() != "/v.mp4\n" || stderr.String() != "It ended early.\n" {
+		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}

@@ -16,23 +16,9 @@ const (
 	connectionTimeout = 3 * time.Second
 )
 
-// phoneRecordScript is recordScript for a phone, run behind the same recordWrapper. It survives the hangup of a pulled cable long
-// enough to stop the recorder, and falls back to screenrecord's own time limit where a
-// manufacturer's build refuses an unlimited one.
-const phoneRecordScript = `trap '' HUP
-screenrecord --time-limit 0 $f &
-pid=$!
-sleep 0.5
-if ! kill -0 $pid 2>/dev/null; then
-  screenrecord $f &
-  pid=$!
-  sleep 0.5
-  kill -0 $pid 2>/dev/null || exit 1
-fi
-echo recording
-read -r _
-kill -INT $pid 2>/dev/null
-wait $pid`
+// phoneRecordScript is recordScript for a phone. It survives the hangup of a pulled cable long
+// enough to stop the recorder.
+const phoneRecordScript = "trap '' HUP\n" + recordScript
 
 // phoneRecordClearScript stops a recorder an earlier session left running, before its video is deleted.
 // Recorders writing anywhere else are not touched.

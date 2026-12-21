@@ -127,7 +127,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Opening apps with several launcher icons.
 - Permission prompt owners `com.lbe.security.miui`, `com.coloros.securitypermission`, `com.oplus.securitypermission` and `com.vivo.permissionmanager` are from memory of those systems. Other manufacturers may use other packages, and a prompt drawn by SystemUI is not marked.
 - A foreground window owned by package `android` is treated as a system dialog. Manufacturers may own ordinary screens that way.
-- The fallback to `screenrecord`'s default 3 minute limit where a manufacturer refuses `--time-limit 0`.
+- The fallback to `screenrecord`'s own 3 minute limit where a manufacturer refuses `--time-limit 0`, and what `record start` and `record stop` say about it. The full 3 minutes haven't been waited out anywhere.
 - `logcat --uid`, `dumpsys gfxinfo`, `dumpsys meminfo` and `/proc/<pid>/stat` for another app on manufacturer builds.
 - The default display is the one in use. Foldables, external displays, work profiles and secondary users are untested.
 - Tap margins (32 px) and scroll and swipe distances on other densities.

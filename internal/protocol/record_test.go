@@ -29,3 +29,16 @@ func TestRecordStopMovesTheVideo(t *testing.T) {
 		t.Fatal("recording dropped the refs")
 	}
 }
+
+func TestRecordPassesTheDeviceNotesOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v.mp4")
+	executor := &Executor{Backend: fakeBackend{call: func(_ context.Context, command Command) (Result, error) {
+		return Result{Path: path, Note: "about " + command.Op}, nil
+	}}}
+	if response := executor.Execute(context.Background(), Request{Op: "record-start", Path: path}); response.Text != "Recording to "+path+"\nabout record-start" {
+		t.Fatalf("start: %+v", response)
+	}
+	if response := executor.Execute(context.Background(), Request{Op: "record-stop"}); response.Path != path || response.Note != "about record-stop" {
+		t.Fatalf("stop: %+v", response)
+	}
+}

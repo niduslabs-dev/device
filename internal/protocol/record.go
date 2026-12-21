@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -30,7 +31,7 @@ func (e *Executor) record(ctx context.Context, request Request) Response {
 		return failure("record_failed", "%v", err)
 	}
 	if request.Op == "record-start" {
-		return Response{Result: Result{Text: "Recording to " + request.Path}}
+		return Response{Result: Result{Text: strings.TrimSuffix("Recording to "+request.Path+"\n"+result.Note, "\n")}}
 	}
 	if request.Path != "" && request.Path != result.Path {
 		if err := moveFile(result.Path, request.Path); err != nil {
@@ -38,7 +39,7 @@ func (e *Executor) record(ctx context.Context, request Request) Response {
 		}
 		result.Path = request.Path
 	}
-	return Response{Result: Result{Path: result.Path}}
+	return Response{Result: Result{Path: result.Path, Note: result.Note}}
 }
 
 // moveFile renames, or copies when the two paths are on different volumes.

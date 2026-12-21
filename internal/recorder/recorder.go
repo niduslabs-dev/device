@@ -19,11 +19,13 @@ import (
 // Recording is a running recorder. Its command must announce itself on stdout or stderr, read one
 // line from stdin, finalize the video when that line or end of input arrives, and exit.
 type Recording struct {
-	stdin  *os.File
-	exited chan struct{}
-	err    error
-	mu     sync.Mutex
-	output []string
+	// Started is the line of output that the start was read from.
+	Started string
+	stdin   *os.File
+	exited  chan struct{}
+	err     error
+	mu      sync.Mutex
+	output  []string
 }
 
 const outputLines = 6
@@ -66,7 +68,7 @@ func Start(ctx context.Context, command *exec.Cmd, started string) (*Recording, 
 			}
 			r.mu.Unlock()
 			if !announced && strings.Contains(line, started) {
-				announced = true
+				announced, r.Started = true, line
 				close(ready)
 			}
 		}
@@ -92,6 +94,9 @@ func (r *Recording) tail() string {
 	defer r.mu.Unlock()
 	return strings.Join(r.output, "\n")
 }
+
+// Said reports whether one of the last lines of a recorder that has exited contains text.
+func (r *Recording) Said(text string) bool { return strings.Contains(r.tail(), text) }
 
 // Discard closes the recorder's input without telling it to keep anything, and waits for it to exit.
 func (r *Recording) Discard(wait time.Duration) {

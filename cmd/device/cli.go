@@ -478,6 +478,10 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 		return
 	}
 	if response.Path != "" {
+		// Only the path goes to stdout, for scripts that read it.
+		if response.Note != "" {
+			fmt.Fprintln(stderr, response.Note)
+		}
 		fmt.Fprintln(stdout, response.Path)
 		return
 	}

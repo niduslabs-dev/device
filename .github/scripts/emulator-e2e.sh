@@ -129,11 +129,16 @@ left=$(adb -s "$serial" shell 'ls /data/misc/perfetto-traces; ps -A -o ARGS' | g
 [ -z "$left" ] || fail "left on the device: $left"
 
 step "record"
-d record start >/dev/null
+out=$(d record start)
+echo "$out"
+if [ "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" -eq 33 ]; then
+    has "stops by itself after 3 minutes" "$out"
+fi
 d scroll down >/dev/null
 sleep 2
 d scroll up >/dev/null
-video=$(d record stop "$work/video.mp4")
+video=$(d record stop "$work/video.mp4" 2>"$work/note")
+if grep -q "by itself" "$work/note"; then fail "the recording ended early: $(cat "$work/note")"; fi
 [ -s "$video" ] || fail "no video at $video"
 
 step "done"
