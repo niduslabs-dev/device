@@ -72,14 +72,19 @@ duration_ms: %d
 // --background-wait perfetto prints its process id and returns once every data source has started.
 // It can also return without an error when the trace has already failed, so the process is checked
 // too. The trace is kept only if a line arrives. End of input means nobody wants it anymore.
+//
+// Android may not let adb's shell signal perfetto with 0, so only "No such process" means it ended.
 const traceScript = `trap '' HUP
+alive() {
+  case $(kill -0 $pid 2>&1) in *"No such process"*) return 1 ;; esac
+}
 pid=$(echo '%s' | perfetto -c - --txt --background-wait -o $f)
 started=$?
 case $pid in ''|*[!0-9]*) rm -f $f; exit 1 ;; esac
-if [ $started -ne 0 ] || ! kill -0 $pid 2>/dev/null; then
+if [ $started -ne 0 ] || ! alive; then
   kill -TERM $pid 2>/dev/null
   rm -f $f
-  echo "perfetto did not start tracing"
+  echo "perfetto did not start tracing (exit status $started)"
   exit 1
 fi
 echo ` + traceStarted + `
@@ -87,7 +92,7 @@ read -r _
 keep=$?
 kill -TERM $pid 2>/dev/null
 n=0
-while kill -0 $pid 2>/dev/null; do
+while alive; do
   if [ $n -ge 200 ]; then
     kill -9 $pid
     keep=1
