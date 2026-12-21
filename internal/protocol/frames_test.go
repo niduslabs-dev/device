@@ -84,11 +84,12 @@ func TestMeasuredTapReportsItsTrace(t *testing.T) {
 }
 
 func TestFrameLines(t *testing.T) {
-	got := Frames{App: "com.example.app", WindowMS: 1800, RefreshHz: 60, Drawn: 34, OverBudget: 1, LongestMS: 85.3, LongestAt: 12, FirstAt: 4, LastAt: 412,
+	got := Frames{App: "com.example.app", WindowMS: 1800, RefreshHz: 60, Drawn: 34, Late: 1, NoDeadline: 2, LongestMS: 85.3, LongestAt: 12, FirstAt: 4, LastAt: 412,
 		Early: 1, EarlyLongest: 23, Marked: 2, MarkedLongest: 110.2, Unfinished: 1, Lost: true}.Lines()
-	want := `frames   34 drawn by com.example.app in the 1.8 s after the tap, 1 over budget (16.7 ms at 60 Hz)
+	want := `frames   34 drawn by com.example.app in the 1.8 s after the tap, 1 late (display at 60 Hz)
 longest  85.3 ms, starting 12 ms after the tap
          first frame started at 4 ms, last finished at 412 ms. A freeze between frames is not counted as a slow frame.
+         Android gave no usable deadline for 2 frames, so whether they were late is unknown
          not counted: 1 frame that started before the tap (longest 23.0 ms)
          not counted: 2 frames Android marks as not normal, such as a window's first (longest 110.2 ms)
          not counted: 1 frame still not finished when the times were read
@@ -96,6 +97,9 @@ longest  85.3 ms, starting 12 ms after the tap
 `
 	if got != want {
 		t.Fatalf("got:\n%s", got)
+	}
+	if got := (Frames{App: "a.b", WindowMS: 1800, Drawn: 2, NoDeadline: 2}).Lines(); !strings.Contains(got, "after the tap, late ones unknown\n") || strings.Contains(got, "0 late") {
+		t.Fatalf("unknown reads as none late:\n%s", got)
 	}
 	if got := (Frames{App: "a.b", WindowMS: 1800, RefreshHz: 60}).Lines(); !strings.Contains(got, "or the app was blocked") {
 		t.Fatalf("no frames reads as no freeze:\n%s", got)

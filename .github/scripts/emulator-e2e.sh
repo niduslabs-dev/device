@@ -108,7 +108,7 @@ d wait "Network & internet" --timeout 30 >/dev/null
 row=$(ref '.label == "Network & internet"')
 out=$(d tap "$row" --frames --expect "Airplane mode" --json)
 jq .frames <<< "$out"
-jq -e '.frames | (has("unavailable") | not) and .refresh_hz > 0 and .drawn + (.marked // 0) > 0' <<< "$out" >/dev/null || fail "no frame times after the tap"
+jq -e '.frames | (has("unavailable") | not) and .refresh_hz > 0 and .drawn + (.marked // 0) > 0 and .late <= .drawn and (.drawn == 0 or (.no_deadline // 0) < .drawn)' <<< "$out" >/dev/null || fail "no frame times after the tap"
 jq -e '[.elements[] | select(.label == "Airplane mode")] | length > 0' <<< "$out" >/dev/null || fail "the screen did not follow the frame times"
 d back >/dev/null
 row=$(ref '.label == "Network & internet"')

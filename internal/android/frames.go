@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,8 @@ const (
 	// frameListSize is how many frames Android keeps for each window (JankTracker.h).
 	frameListSize = 120
 	// frameReadTimeout covers two reads that each wait 5 s for an app whose main thread is busy.
-	frameReadTimeout = 12 * time.Second
+	frameReadTimeout   = 12 * time.Second
+	refreshRateTimeout = 2 * time.Second
 	// skippedFrame is the bit in Flags of a frame that drew nothing (FrameInfo.h).
 	skippedFrame = 1 << 3
 )
@@ -45,13 +47,7 @@ func (a *androidBackend) measuredTap(ctx context.Context, r protocol.Command) (p
 	if a.app == "" {
 		return protocol.Result{}, fmt.Errorf("%w: --frames and --trace measure the opened app, so open one first", protocol.ErrNotSent)
 	}
-	var rate float64
 	var err error
-	if r.Frames {
-		if rate, err = a.refreshRate(ctx); err != nil {
-			return protocol.Result{}, fmt.Errorf("%w: read the display's refresh rate: %w", protocol.ErrNotSent, err)
-		}
-	}
 	var trace *recorder.Recording
 	if r.Trace != "" {
 		if trace, err = a.startTrace(ctx, r.Trace); err != nil {
@@ -77,11 +73,14 @@ func (a *androidBackend) measuredTap(ctx context.Context, r protocol.Command) (p
 	}
 	// The frames are read first: Android keeps only the latest ones, and saving a trace takes long.
 	if r.Frames {
-		frames, err := a.framesAfter(ctx, touched, rate)
+		// The rate is only for the person to read, so the report does without it if it must.
+		rate, _ := a.refreshRate(ctx)
+		frames, err := a.framesAfter(ctx, touched)
 		if err != nil {
 			frames = protocol.Frames{Unavailable: err.Error()}
 		}
 		frames.App = a.app
+		frames.RefreshHz = rate
 		result.Frames = &frames
 	}
 	if trace != nil {
@@ -94,6 +93,8 @@ func (a *androidBackend) measuredTap(ctx context.Context, r protocol.Command) (p
 }
 
 func (a *androidBackend) refreshRate(ctx context.Context) (float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, refreshRateTimeout)
+	defer cancel()
 	answer, err := a.helper.query(ctx, "refresh-rate")
 	if err != nil {
 		return 0, err
@@ -107,7 +108,7 @@ func (a *androidBackend) refreshRate(ctx context.Context) (float64, error) {
 
 // framesAfter reads the frames once the window is over. touched is the time of the touch in
 // milliseconds of uptime, the clock that Android's frame times are nanoseconds of.
-func (a *androidBackend) framesAfter(ctx context.Context, touched string, rate float64) (protocol.Frames, error) {
+func (a *androidBackend) framesAfter(ctx context.Context, touched string) (protocol.Frames, error) {
 	touchMS, err := strconv.ParseInt(touched, 10, 64)
 	if err != nil {
 		return protocol.Frames{}, errors.New("the helper did not say when it touched the screen")
@@ -118,23 +119,24 @@ func (a *androidBackend) framesAfter(ctx context.Context, touched string, rate f
 	if err != nil {
 		return protocol.Frames{}, fmt.Errorf("Android did not list the app's frames: %w", err)
 	}
-	frames, err := measureFrames(string(output), touchMS*int64(time.Millisecond), rate)
-	if err != nil {
-		return protocol.Frames{}, err
-	}
-	// The display can change its rate when it is touched. The budget is for the fastest one seen.
-	if after, err := a.refreshRate(readCtx); err == nil && after != rate {
-		frames, err = measureFrames(string(output), touchMS*int64(time.Millisecond), max(rate, after))
-		if err != nil {
-			return protocol.Frames{}, err
-		}
-		frames.LowestHz = min(rate, after)
-	}
-	return frames, nil
+	return measureFrames(string(output), touchMS*int64(time.Millisecond))
 }
 
 // frame is one line of a frame list. Times are nanoseconds of uptime.
-type frame struct{ flags, intended, synced, completed int64 }
+type frame struct{ flags, intended, synced, completed, deadline, drawn int64 }
+
+// noDeadline is what Android writes when it doesn't know a frame's deadline.
+const noDeadline = math.MaxInt64
+
+// late reports whether the frame missed the deadline that Android gave it, by the test that
+// Android's own jank count uses (JankTracker.cpp). Android has already moved the deadline of a frame
+// that waited behind a late one. known is false when there is no usable deadline or end to compare.
+func (f frame) late() (late, known bool) {
+	if f.deadline <= f.intended || f.deadline == noDeadline || f.drawn <= f.intended {
+		return false, false
+	}
+	return f.drawn >= f.deadline, true
+}
 
 // finished reports whether the frame has an end. A line is reused for new frames, so until then it
 // can hold the end of an older one.
@@ -155,12 +157,12 @@ func (w frameWindowList) lost(touch int64) bool {
 }
 
 // measureFrames reads frameScript's output for the frames of the window that began at touch.
-func measureFrames(output string, touch int64, rate float64) (protocol.Frames, error) {
+func measureFrames(output string, touch int64) (protocol.Frames, error) {
 	first, second, _ := strings.Cut(output, secondRead)
 	if strings.Contains(second, noAnswer) {
 		return protocol.Frames{}, errors.New("the app's main thread did not answer Android for 5 s, so it may still be frozen")
 	}
-	result := protocol.Frames{WindowMS: frameWindow.Milliseconds(), RefreshHz: rate}
+	result := protocol.Frames{WindowMS: frameWindow.Milliseconds()}
 	seen := map[string]bool{}
 	// A frame is told apart by when it was due and when it was handed over for drawing. The later
 	// read wins, because the frame may have finished in between.
@@ -187,7 +189,6 @@ func measureFrames(output string, touch int64, rate float64) (protocol.Frames, e
 	}
 	const millisecond = float64(time.Millisecond)
 	after := func(at int64) float64 { return float64(at-touch) / millisecond }
-	budget := float64(time.Second) / rate
 	end := touch + int64(frameWindow)
 	for _, f := range all {
 		took := float64(f.took()) / millisecond
@@ -210,8 +211,11 @@ func measureFrames(output string, touch int64, rate float64) (protocol.Frames, e
 			}
 			result.Drawn++
 			result.LastAt = max(result.LastAt, after(f.completed))
-			if float64(f.took()) > budget {
-				result.OverBudget++
+			switch late, known := f.late(); {
+			case !known:
+				result.NoDeadline++
+			case late:
+				result.Late++
 			}
 			if took > result.LongestMS {
 				result.LongestMS, result.LongestAt = took, after(f.intended)
@@ -250,6 +254,8 @@ func parseFrameLists(output string) ([]frameWindowList, error) {
 				}
 				columns = append(columns, column)
 			}
+			// Without these a frame still has its time, but not whether it was late.
+			columns = append(columns, slices.Index(names, "FrameDeadline"), slices.Index(names, "GpuCompleted"))
 		default:
 			if f, ok := parseFrame(strings.Split(line, ","), columns); ok {
 				window := &windows[len(windows)-1]
@@ -261,8 +267,11 @@ func parseFrameLists(output string) ([]frameWindowList, error) {
 }
 
 func parseFrame(fields []string, columns []int) (frame, bool) {
-	var values [4]int64
+	var values [6]int64
 	for index, column := range columns {
+		if column < 0 {
+			continue
+		}
 		if column >= len(fields) {
 			return frame{}, false
 		}
@@ -272,5 +281,5 @@ func parseFrame(fields []string, columns []int) (frame, bool) {
 		}
 		values[index] = value
 	}
-	return frame{flags: values[0], intended: values[1], synced: values[2], completed: values[3]}, true
+	return frame{flags: values[0], intended: values[1], synced: values[2], completed: values[3], deadline: values[4], drawn: values[5]}, true
 }

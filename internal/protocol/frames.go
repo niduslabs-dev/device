@@ -32,12 +32,13 @@ type Frames struct {
 	// Unavailable says why there are no numbers. The tap was still sent.
 	Unavailable string `json:"unavailable,omitempty"`
 	WindowMS    int64  `json:"window_ms,omitempty"`
-	// RefreshHz is the display's rate that the budget comes from. LowestHz is set when the rate
-	// changed during the window, and RefreshHz is then the highest.
-	RefreshHz  float64 `json:"refresh_hz,omitempty"`
-	LowestHz   float64 `json:"lowest_hz,omitempty"`
-	Drawn      int     `json:"drawn"`
-	OverBudget int     `json:"over_budget"`
+	// RefreshHz is the display's rate at the end of the window. It is zero if it couldn't be read.
+	RefreshHz float64 `json:"refresh_hz,omitempty"`
+	Drawn     int     `json:"drawn"`
+	// Late is how many of the drawn frames missed the deadline that Android gave them. NoDeadline is
+	// how many had none, so whether those were late is not known.
+	Late       int     `json:"late"`
+	NoDeadline int     `json:"no_deadline,omitempty"`
 	LongestMS  float64 `json:"longest_ms,omitempty"`
 	LongestAt  float64 `json:"longest_at_ms,omitempty"`
 	FirstAt    float64 `json:"first_at_ms,omitempty"`
@@ -74,13 +75,19 @@ func (f Frames) Lines() string {
 		fmt.Fprintf(&out, "frames   %s started and finished no countable frame in the %s\n", f.App, window)
 		out.WriteString("         Either nothing was drawn, or the app was blocked before it could start a frame.\n")
 	} else {
-		rate := fmt.Sprintf("%.0f Hz", f.RefreshHz)
-		if f.LowestHz > 0 {
-			rate = fmt.Sprintf("%.0f Hz, the highest rate; it was also %.0f", f.RefreshHz, f.LowestHz)
+		late := fmt.Sprintf("%d late", f.Late)
+		if f.NoDeadline == f.Drawn {
+			late = "late ones unknown"
 		}
-		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %d over budget (%.1f ms at %s)\n", f.Drawn, f.App, window, f.OverBudget, millisPerSecond/f.RefreshHz, rate)
+		if f.RefreshHz > 0 {
+			late += fmt.Sprintf(" (display at %.0f Hz)", f.RefreshHz)
+		}
+		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %s\n", f.Drawn, f.App, window, late)
 		fmt.Fprintf(&out, "longest  %.1f ms, starting %.0f ms after the tap\n", f.LongestMS, f.LongestAt)
 		fmt.Fprintf(&out, "         first frame started at %.0f ms, last finished at %.0f ms. A freeze between frames is not counted as a slow frame.\n", f.FirstAt, f.LastAt)
+	}
+	if f.NoDeadline > 0 {
+		fmt.Fprintf(&out, "         Android gave no usable deadline for %s, so whether they were late is unknown\n", plural(f.NoDeadline, "frame", "frames"))
 	}
 	if f.Early > 0 {
 		fmt.Fprintf(&out, "         not counted: %s started before the tap (longest %.1f ms)\n", plural(f.Early, "frame that", "frames that"), f.EarlyLongest)

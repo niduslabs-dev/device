@@ -80,7 +80,7 @@ func TestTraceGoesAroundTheTap(t *testing.T) {
 		requests string
 	}{
 		{requests: "trace-start timed-tap trace-removed"},
-		{frames: true, requests: "refresh-rate trace-start timed-tap dumpsys refresh-rate trace-removed"},
+		{frames: true, requests: "trace-start timed-tap refresh-rate dumpsys trace-removed"},
 	} {
 		a, directory := tracingAndroid(t)
 		path := filepath.Join(t.TempDir(), "a tap.pftrace")
