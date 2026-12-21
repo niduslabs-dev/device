@@ -166,3 +166,10 @@ func TestIsRunning(t *testing.T) {
 		}
 	}
 }
+
+func TestMeasuredTapIsRefusedBeforeTheRunner(t *testing.T) {
+	// A backend with no runner would fail differently if it tried to send anything.
+	if _, err := new(iosBackend).Call(context.Background(), protocol.Command{Op: "tap", X: 1, Y: 1, Frames: true}); !errors.Is(err, protocol.ErrUnsupported) {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -1,0 +1,83 @@
+package protocol
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// measuredTapTimeout is how long a tap with --frames may take: the tap, the quiet window after it
+// and reading the frame times.
+const measuredTapTimeout = 30 * time.Second
+
+// Frames is how long the opened app took for each frame after a tap. Times are in milliseconds,
+// and the ones ending in AtMS count from the tap.
+type Frames struct {
+	App string `json:"app"`
+	// Unavailable says why there are no numbers. The tap was still sent.
+	Unavailable string `json:"unavailable,omitempty"`
+	WindowMS    int64  `json:"window_ms,omitempty"`
+	// RefreshHz is the display's rate that the budget comes from. LowestHz is set when the rate
+	// changed during the window, and RefreshHz is then the highest.
+	RefreshHz  float64 `json:"refresh_hz,omitempty"`
+	LowestHz   float64 `json:"lowest_hz,omitempty"`
+	Drawn      int     `json:"drawn"`
+	OverBudget int     `json:"over_budget"`
+	LongestMS  float64 `json:"longest_ms,omitempty"`
+	LongestAt  float64 `json:"longest_at_ms,omitempty"`
+	FirstAt    float64 `json:"first_at_ms,omitempty"`
+	// LastAt is when the last frame finished.
+	LastAt float64 `json:"last_at_ms,omitempty"`
+	// Early is the frames already under way at the tap, and Marked the ones Android marks as not
+	// normal, such as the first of a window. Neither is in the counts above.
+	Early         int     `json:"early,omitempty"`
+	EarlyLongest  float64 `json:"early_longest_ms,omitempty"`
+	Marked        int     `json:"marked,omitempty"`
+	MarkedLongest float64 `json:"marked_longest_ms,omitempty"`
+	Unfinished    int     `json:"unfinished,omitempty"`
+	// Lost is set when Android had already dropped some of the window's first frames.
+	Lost bool `json:"lost,omitempty"`
+}
+
+const millisPerSecond = 1000.0
+
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", count, many)
+}
+
+// Lines is the report as it is printed above the screen.
+func (f Frames) Lines() string {
+	if f.Unavailable != "" {
+		return "frames   not available: " + f.Unavailable + "\n"
+	}
+	var out strings.Builder
+	window := fmt.Sprintf("%.1f s after the tap", float64(f.WindowMS)/millisPerSecond)
+	if f.Drawn == 0 {
+		fmt.Fprintf(&out, "frames   %s started and finished no countable frame in the %s\n", f.App, window)
+		out.WriteString("         Either nothing was drawn, or the app was blocked before it could start a frame.\n")
+	} else {
+		rate := fmt.Sprintf("%.0f Hz", f.RefreshHz)
+		if f.LowestHz > 0 {
+			rate = fmt.Sprintf("%.0f Hz, the highest rate; it was also %.0f", f.RefreshHz, f.LowestHz)
+		}
+		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %d over budget (%.1f ms at %s)\n", f.Drawn, f.App, window, f.OverBudget, millisPerSecond/f.RefreshHz, rate)
+		fmt.Fprintf(&out, "longest  %.1f ms, starting %.0f ms after the tap\n", f.LongestMS, f.LongestAt)
+		fmt.Fprintf(&out, "         first frame started at %.0f ms, last finished at %.0f ms. A freeze between frames is not counted as a slow frame.\n", f.FirstAt, f.LastAt)
+	}
+	if f.Early > 0 {
+		fmt.Fprintf(&out, "         not counted: %s started before the tap (longest %.1f ms)\n", plural(f.Early, "frame that", "frames that"), f.EarlyLongest)
+	}
+	if f.Marked > 0 {
+		fmt.Fprintf(&out, "         not counted: %s Android marks as not normal, such as a window's first (longest %.1f ms)\n", plural(f.Marked, "frame", "frames"), f.MarkedLongest)
+	}
+	if f.Unfinished > 0 {
+		fmt.Fprintf(&out, "         not counted: %s still not finished when the times were read\n", plural(f.Unfinished, "frame", "frames"))
+	}
+	if f.Lost {
+		out.WriteString("         incomplete: a window drew more frames than Android keeps, so the first ones after the tap are missing\n")
+	}
+	return out.String()
+}

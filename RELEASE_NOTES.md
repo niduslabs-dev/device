@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.0
+
+- New on Android: `tap <ref> --frames` shows how long the opened app took to draw after the tap. It prints the frames drawn, the longest one and when it came, and how many were over budget at the display's refresh rate.
+- Nothing is read from the screen for 1.8 seconds after the tap, so reading doesn't slow the app down. With `--expect`, the label is checked after that.
+- The output says when frames were left out or lost, and when the times couldn't be read. A freeze before the first frame or between two frames is not counted as a slow frame.
+- `perf` keeps its own counts.
+- Tested on an emulator only. Not yet tested on a phone, or on a display faster than 60 Hz.
+
 ## 0.8.0
 
 - Android phones from Android 13. It was 14. Phones are still experimental, and Android 13 is tested on an emulator, not yet on a phone.

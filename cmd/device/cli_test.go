@@ -24,6 +24,7 @@ func TestParse(t *testing.T) {
 		{args: "use --as=QA android", verb: "use"},
 		{args: "abcd2345 open com.android.settings", verb: "open", request: protocol.Request{Op: "open", App: "com.android.settings"}},
 		{args: "abcd2345 tap e3 --expect Account", verb: "tap", request: protocol.Request{Op: "tap", Ref: "e3", Expect: "Account"}},
+		{args: "abcd2345 tap e3 --frames", verb: "tap", request: protocol.Request{Op: "tap", Ref: "e3", Frames: true}},
 		{args: "abcd2345 type e3 -5", verb: "type", request: protocol.Request{Op: "type", Ref: "e3", Text: "-5"}},
 		{args: "abcd2345 type e3 -- --json", verb: "type", request: protocol.Request{Op: "type", Ref: "e3", Text: "--json"}},
 		{args: "abcd2345 scroll down --json", verb: "scroll", request: protocol.Request{Op: "scroll", Direction: "down"}},
@@ -36,7 +37,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%q: %+v, %v", test.args, parsed, err)
 		}
 	}
-	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 type e1 --hunter2"} {
+	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 hold e1 --frames", "--frames", "use ios --as QA --frames", "abcd2345 type e1 --hunter2"} {
 		_, err := parse(strings.Fields(args))
 		if err == nil {
 			t.Errorf("%q was accepted", args)

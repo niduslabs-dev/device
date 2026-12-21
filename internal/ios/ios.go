@@ -344,6 +344,9 @@ func iosEnvironment(extra ...string) []string {
 }
 
 func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protocol.Result, error) {
+	if request.Frames {
+		return protocol.Result{}, protocol.ErrUnsupported
+	}
 	if request.Op == "screenshot" {
 		output, err := b.simctl(ctx, "io", b.device, "screenshot", request.Path).CombinedOutput()
 		if err != nil {

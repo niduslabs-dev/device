@@ -101,6 +101,21 @@ out=$(d perf)
 echo "$out"
 has "memory +[0-9]+ MB" "$out"
 
+step "tap with frame times"
+adb -s "$serial" shell am force-stop com.android.settings
+adb -s "$serial" shell am start -W -a android.settings.SETTINGS >/dev/null
+d wait "Network & internet" --timeout 30 >/dev/null
+row=$(ref '.label == "Network & internet"')
+out=$(d tap "$row" --frames --expect "Airplane mode" --json)
+jq .frames <<< "$out"
+jq -e '.frames | (has("unavailable") | not) and .refresh_hz > 0 and .drawn + (.marked // 0) > 0' <<< "$out" >/dev/null || fail "no frame times after the tap"
+jq -e '[.elements[] | select(.label == "Airplane mode")] | length > 0' <<< "$out" >/dev/null || fail "the screen did not follow the frame times"
+d back >/dev/null
+row=$(ref '.label == "Network & internet"')
+out=$(d tap "$row" --frames)
+echo "$out"
+has "^frames +[0-9]+ drawn by com.android.settings|started and finished no countable frame" "$out"
+
 step "record"
 d record start >/dev/null
 d scroll down >/dev/null

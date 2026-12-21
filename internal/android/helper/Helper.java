@@ -45,6 +45,9 @@ import java.util.concurrent.TimeoutException;
  *   <li>peek: the screen as it is now
  *   <li>wait MS: returns at the first accessibility event since the last read began, or after MS
  *   <li>tap X Y: answers "inert" if nothing at that point takes input
+ *   <li>timed-tap X Y: a tap that answers "inert MS" or "live MS", where MS is the uptime of the
+ *       touch
+ *   <li>refresh-rate: the display's current rate in Hz
  *   <li>hold X Y: a long press
  *   <li>text X Y TEXT: replaces the text of the field at that point. TEXT is base64 of UTF-8, or -
  *       for none
@@ -91,6 +94,9 @@ public final class Helper {
             super(message);
         }
     }
+
+    /** The uptime of the last touch sent by tap. */
+    private long touchedAt;
 
     private final UiAutomation automation;
     private final Display display;
@@ -222,6 +228,11 @@ public final class Helper {
                 return "";
             case "tap":
                 return tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), 0);
+            case "timed-tap":
+                String answer = tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), 0);
+                return (answer.isEmpty() ? "live" : answer) + " " + touchedAt;
+            case "refresh-rate":
+                return String.valueOf(display.getRefreshRate());
             case "hold":
                 tap(Integer.parseInt(fields[2]), Integer.parseInt(fields[3]), HOLD_MS);
                 return "";
@@ -329,6 +340,7 @@ public final class Helper {
             throw new Unsent(String.valueOf(error));
         }
         long down = SystemClock.uptimeMillis();
+        touchedAt = down;
         if (!touch(down, MotionEvent.ACTION_DOWN, x, y)) {
             throw new IllegalStateException("the touch was not accepted");
         }

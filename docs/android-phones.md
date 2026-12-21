@@ -30,6 +30,10 @@ Using one:
 - If the cable comes out or Wi-Fi drops, an action that was under way is `outcome_unknown`. Reconnect, run `done` and reserve again.
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
+- `tap <ref> --frames` reports how long the opened app took for each frame in the 1.8 s after the tap.
+  - Frames already under way at the tap, and ones Android marks as not normal (such as a window's first), are listed apart and not counted.
+  - A window that closes during the 1.8 s takes its frames with it.
+  - A display over 60 Hz that animates all the time can draw more than the 120 frames Android keeps per window. The output then says the first ones are missing.
 - `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
 
 ## Checklist for a new phone
@@ -52,6 +56,11 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
 14. **Cable back.** Replug. `adb shell 'ps -A | grep -E "screenrecord|nidus"'` should show nothing (if it does, note it, then continue). `id=$(dp use android --as test)` should work, and `adb shell ls /data/local/tmp` should have no `nidus-device-record-*.mp4`. `dp $id done`.
 15. **Two devices.** Start the emulator too. `dp use android --as test` should list both with model names. `dp use android:<phone serial> --as test` should reserve the phone.
 16. **A dev build, if handy.** `adb -s <serial> reverse tcp:8081 tcp:8081`, open the app, `dp $id react`.
+17. **Frame times.** Open an app and animate something, then:
+    - `dp $id tap <ref> --frames` on a row that opens a new screen: it should count frames and name the display's real rate (Developer options > Show refresh rate).
+    - Tap something known to freeze for about 100 ms: the longest frame should be about that long.
+    - Tap a control on a still screen, wait 5 s, tap it again: the first frame should start within about 50 ms of the tap. Android 13's source says a frame after a skipped one can be missing from the list after a stats reset. We don't reset, so none should be missing.
+    - `dp $id perf` before and after: its count should keep growing.
 
 ## Checked on a phone
 
@@ -102,6 +111,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
 - Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
+- `tap --frames` on a phone. The meaning of the columns and flags, the 120 frame list, the shared clock and the wait for a busy main thread come from the source of Android 13 and 16.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
 - UiAutomation connects and reads trees on manufacturer builds (One UI, HyperOS, ColorOS, Funtouch).
