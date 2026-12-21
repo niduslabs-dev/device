@@ -19,8 +19,10 @@ const (
 	// scrcpyMajor and scrcpyMinor are the first scrcpy with every flag in scrcpyWrapper.
 	// --no-window is the newest of them.
 	scrcpyMajor, scrcpyMinor = 2, 5
-	scrcpyVersionTimeout     = 5 * time.Second
-	scrcpyLinuxGuide         = "https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md"
+	// scrcpyStarted is a line that no error message contains.
+	scrcpyStarted        = "nidus-scrcpy-started"
+	scrcpyVersionTimeout = 5 * time.Second
+	scrcpyLinuxGuide     = "https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md"
 )
 
 // screenrecordProbe prints the exit status of a screenrecord that only prints its help. The shell
@@ -64,7 +66,7 @@ until [ -s "$part" ]; do
   n=$((n+1))
   sleep 0.1 3>&-
 done
-echo recording
+echo ` + scrcpyStarted + `
 read -r _
 stop
 status=$?
@@ -95,7 +97,7 @@ func (a *androidBackend) startScrcpy(ctx context.Context, path string) error {
 	}
 	command := exec.Command("/bin/sh", "-c", scrcpyWrapper, "sh", scrcpy, a.serial, path)
 	command.ExtraFiles = []*os.File{a.lock}
-	recording, err := recorder.Start(ctx, command, "recording")
+	recording, err := recorder.Start(ctx, command, scrcpyStarted)
 	if err != nil {
 		return err
 	}

@@ -229,3 +229,10 @@ func TestScrcpyFinishesWhenItsSessionIsKilled(t *testing.T) {
 		t.Fatalf("video = %q", data)
 	}
 }
+
+// The recorder takes any line with the start sign in it as a start.
+func TestScrcpyFailuresDoNotLookLikeAStart(t *testing.T) {
+	if strings.Count(scrcpyWrapper, scrcpyStarted) != 1 {
+		t.Fatal("another line contains the start sign")
+	}
+}
