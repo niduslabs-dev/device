@@ -1,24 +1,21 @@
 # Release notes
 
-## 0.10.0
-
-- New on Android: `tap <ref> --trace <file>` saves a [Perfetto](https://ui.perfetto.dev) trace of the tap and the 1.8 seconds after it. Add `--frames` to get the frame times too.
-- The tap is sent only once the device is tracing. If the trace can't start, nothing is sent. If it can't be saved, the tap's result still prints with the reason.
-- The trace is deleted from the device afterwards, also when the session is killed.
-- Tested on an emulator only. Not yet tested on a phone.
-
 ## 0.9.0
 
 - New on Android: `tap <ref> --frames` shows how long the opened app took to draw after the tap. It prints the frames drawn, the longest one and when it came, and how many were over budget at the display's refresh rate.
 - Nothing is read from the screen for 1.8 seconds after the tap, so reading doesn't slow the app down. With `--expect`, the label is checked after that.
 - The output says when frames were left out or lost, and when the times couldn't be read. A freeze before the first frame or between two frames is not counted as a slow frame.
 - `perf` keeps its own counts.
+- New on Android: `tap <ref> --trace <file>` saves a [Perfetto](https://ui.perfetto.dev) trace of the tap and the 1.8 seconds after it. Add `--frames` to get the frame times too.
+- The tap is sent only once the device is tracing. If the trace can't start, nothing is sent. If it can't be saved, the tap's result still prints with the reason.
+- The trace is deleted from the device afterwards, also when the session is killed.
+- Fixed: `record` failed on an Android 13 emulator. A recording there stops by itself after 3 minutes.
 - Fixed: when scrcpy hadn't started recording after 15 seconds, `record start` said it had.
 - Tested on an emulator only. Not yet tested on a phone, or on a display faster than 60 Hz.
 
 ## 0.8.0
 
-- Android phones from Android 13. It was 14. Phones are still experimental, and Android 13 is tested on an emulator, not yet on a phone.
+- Android phones from Android 13. It was 14. Phones are still experimental. Android 13 is tested on an emulator only, where `record` fails. 0.9.0 fixes that.
 - `record` works on phones that block Android's own screen recorder, through [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer. Install it yourself: `brew install scrcpy`. Not yet tested on a phone.
 - When scrcpy is needed but missing or too old, `record start` says so.
 

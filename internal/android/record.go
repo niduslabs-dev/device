@@ -20,11 +20,17 @@ const (
 )
 
 // recordScript runs on the device with the video's path as f. It finalizes the video when a line or
-// end of input arrives.
+// end of input arrives. Android 13 refuses an unlimited recording, so there it records for
+// screenrecord's own limit of 3 minutes.
 const recordScript = `screenrecord --time-limit 0 $f &
 pid=$!
 sleep 0.5
-kill -0 $pid 2>/dev/null || exit 1
+if ! kill -0 $pid 2>/dev/null; then
+  screenrecord $f &
+  pid=$!
+  sleep 0.5
+  kill -0 $pid 2>/dev/null || exit 1
+fi
 echo recording
 read -r _
 kill -INT $pid 2>/dev/null
