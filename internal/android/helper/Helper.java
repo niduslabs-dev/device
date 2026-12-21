@@ -6,6 +6,7 @@ import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.graphics.RegionIterator;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -534,9 +535,7 @@ public final class Helper {
         AccessibilityNodeInfo root;
         while (true) {
             // The accessibility cache is updated by events and can lag behind the screen.
-            if (!automation.clearCache()) {
-                throw new IllegalStateException("could not clear the accessibility cache");
-            }
+            clearCache();
             root = automation.getRootInActiveWindow();
             if (root != null) {
                 return root;
@@ -546,6 +545,20 @@ public final class Helper {
             }
             Thread.sleep(ROOT_POLL_MS);
         }
+    }
+
+    private void clearCache() throws Exception {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (!automation.clearCache()) {
+                throw new IllegalStateException("could not clear the accessibility cache");
+            }
+            return;
+        }
+        // Android 13 has no UiAutomation.clearCache, only the hidden call that it wraps later on.
+        Class<?> clients = Class.forName("android.view.accessibility.AccessibilityInteractionClient");
+        Object client = clients.getMethod("getInstance").invoke(null);
+        Object connection = UiAutomation.class.getMethod("getConnectionId").invoke(automation);
+        clients.getMethod("clearCache", int.class).invoke(client, connection);
     }
 
     private String snapshot() throws Exception {

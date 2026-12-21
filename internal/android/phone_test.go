@@ -153,14 +153,19 @@ func TestPhoneModeReachesHelper(t *testing.T) {
 	}
 }
 
-func TestPhoneTooOld(t *testing.T) {
+func TestPhoneOnAndroid13(t *testing.T) {
 	fakePhone(t, "33", answering)
+	openFakePhone(t)
+}
+
+func TestPhoneTooOld(t *testing.T) {
+	fakePhone(t, "32", answering)
 	lock, err := os.Create(filepath.Join(t.TempDir(), "lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if _, err := New(phoneSerial, lock); err == nil || !strings.Contains(err.Error(), "Android 14") {
+	if _, err := New(phoneSerial, lock); err == nil || !strings.Contains(err.Error(), "Android 13") {
 		t.Fatalf("got %v", err)
 	}
 }

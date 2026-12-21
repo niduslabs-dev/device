@@ -31,7 +31,7 @@ device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
 device <id> scroll up|down
 device <id> swipe left|right [<ref>]
-device <id> install <path>       a .app on the simulator, an .apk on the emulator
+device <id> install <path>       a .app on the simulator, an .apk on Android
 device <id> back
 device <id> home                 press Home; on iOS, open an app to tap again
 device <id> hide-keyboard        close the keyboard without going back or submitting

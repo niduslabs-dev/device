@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	minPhoneSDK       = 34
+	minPhoneSDK       = 33
 	connectionTimeout = 3 * time.Second
 )
 
@@ -47,7 +47,7 @@ func (a *androidBackend) checkVersion(ctx context.Context) error {
 	}
 	sdk, err := strconv.Atoi(strings.TrimSpace(string(output)))
 	if err == nil && sdk < minPhoneSDK {
-		return fmt.Errorf("%s runs Android API %d. device needs Android 14 (API %d) or newer", a.serial, sdk, minPhoneSDK)
+		return fmt.Errorf("%s runs Android API %d. device needs Android 13 (API %d) or newer", a.serial, sdk, minPhoneSDK)
 	}
 	return nil
 }

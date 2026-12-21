@@ -51,6 +51,15 @@ func (a *androidBackend) startRecording(ctx context.Context, path string) error 
 	if _, err := a.run(ctx, "get-state"); err != nil {
 		return err
 	}
+	if a.phone {
+		blocked, err := a.screenrecordBlocked(ctx)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return a.startScrcpy(ctx, path)
+		}
+	}
 	remote := recordDevicePrefix + strings.ToLower(rand.Text()) + ".mp4"
 	script := recordScript
 	if a.phone {

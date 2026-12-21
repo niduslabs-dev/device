@@ -1,6 +1,6 @@
 # Android phones (experimental)
 
-Phones over USB or Wi-Fi are supported, experimentally. Tested on one Pixel; manufacturer builds are untested.
+Phones over USB or Wi-Fi are supported, experimentally, from Android 13 (API 33). Tested on one Pixel; manufacturer builds are untested.
 
 ## Build it
 
@@ -29,6 +29,7 @@ Using one:
 - While the screen is off or locked, reads and actions say so and nothing is sent. Turn on "Stay awake" in Developer options for longer sessions.
 - If the cable comes out or Wi-Fi drops, an action that was under way is `outcome_unknown`. Reconnect, run `done` and reserve again.
 - Other accessibility services, such as TalkBack, are paused until `done`.
+- Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
 - `react` needs the phone to reach Metro: `adb -s <serial> reverse tcp:8081 tcp:8081`.
 
 ## Checklist for a new phone
@@ -99,6 +100,8 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 ## Unverified
 
 - Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
+- Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
+- Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
 - UiAutomation connects and reads trees on manufacturer builds (One UI, HyperOS, ColorOS, Funtouch).
