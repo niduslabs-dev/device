@@ -21,8 +21,13 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The oldest Android that Device supports and the one it is mostly used on.
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 36]
     env:
-      IMAGE: "system-images;android-36;google_apis;x86_64"
+      IMAGE: "system-images;android-${{ matrix.api }};google_apis;x86_64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
