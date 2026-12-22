@@ -640,11 +640,16 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 			value = "selected"
 		}
 	}
+	secret := attrs["password"] == "true"
+	if attrs["password"] == "" && (attrs["editable"] == "true" || strings.Contains(attrs["class"], "EditText")) {
+		// The helper always says it of a field, so this one could be a password.
+		secret = true
+	}
 	if label == "" && attrs["resource-id"] == "" && role == "" {
 		return protocol.Element{}, false
 	}
 	return protocol.Element{
-		Label: label, Value: value, Selected: selected, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true",
+		Label: label, Value: value, Selected: selected, ID: attrs["resource-id"], Role: role, Blocks: attrs["takes"] == "true", Secret: secret,
 		X: edges[0], Y: edges[1], Width: edges[2] - edges[0], Height: edges[3] - edges[1],
 	}, true
 }

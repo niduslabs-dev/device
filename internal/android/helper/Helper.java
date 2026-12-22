@@ -625,6 +625,9 @@ public final class Helper {
                 xml.append(" showing-hint=\"true\"");
             }
         }
+        if (node.isPassword() || node.isEditable() || isEditText(node)) {
+            xml.append(" password=\"").append(node.isPassword()).append('"');
+        }
         if (node.isCheckable()) {
             xml.append(" checked=\"").append(node.isChecked()).append('"');
         }
@@ -648,6 +651,11 @@ public final class Helper {
             }
         }
         xml.append("</node>");
+    }
+
+    private static boolean isEditText(AccessibilityNodeInfo node) {
+        CharSequence name = node.getClassName();
+        return name != null && name.toString().contains("EditText");
     }
 
     /** Material's navigation bars and React Native both mark a tab with its role description. */

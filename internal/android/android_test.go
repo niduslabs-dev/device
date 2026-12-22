@@ -103,6 +103,26 @@ func TestAndroidFieldIsNamedByPlaceholder(t *testing.T) {
 	}
 }
 
+func TestAndroidPasswordFields(t *testing.T) {
+	for _, test := range []struct {
+		attrs  string
+		secret bool
+	}{
+		{`class="android.widget.EditText" editable="true" password="true"`, true},
+		{`class="android.widget.EditText" editable="true" password="false"`, false},
+		{`class="android.widget.EditText" editable="true"`, true},
+		{`class="android.widget.EditText"`, true},
+		{`class="android.view.View" editable="true"`, true},
+		{`class="android.widget.TextView" password="true"`, true},
+		{`class="android.widget.TextView"`, false},
+	} {
+		elements, err := parseAndroidXML([]byte(`<node ` + test.attrs + ` text="x" bounds="[0,0][10,10]"/>`))
+		if err != nil || len(elements) != 1 || elements[0].Secret != test.secret {
+			t.Fatalf("%s: %+v, %v", test.attrs, elements, err)
+		}
+	}
+}
+
 func TestAndroidOpensLinks(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "commands")
