@@ -111,7 +111,8 @@ for _ in 1 2 3 4 5; do
 done
 [ -n "$row" ] || fail "swipe down did not bring the top of the list back"
 d swipe down "$row" >/dev/null
-in_front() { adb -s "$serial" shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; }
+# Only the displays: the full dump can also hold the windows from an app's last freeze.
+in_front() { adb -s "$serial" shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'; }
 has "com.android.settings" "$(in_front)"
 if grep -q "NotificationShade" <<< "$(in_front)"; then fail "a swipe down opened the notification shade"; fi
 
