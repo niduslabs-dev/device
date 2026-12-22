@@ -1,6 +1,6 @@
 # Android phones (experimental)
 
-Phones over USB or Wi-Fi are supported, experimentally, from Android 13 (API 33). Tested on one Pixel; manufacturer builds are untested.
+Phones over USB or Wi-Fi are supported, experimentally, from Android 13 (API 33). Tested on a Pixel 7a (Android 17 beta), and in part on a OnePlus Nord CE (Android 13, OxygenOS): reading, tapping, typing, scrolling, `back`, `home`, `open` and screenshots. Other manufacturers' builds are untested.
 
 ## Build it
 
