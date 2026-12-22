@@ -80,7 +80,7 @@ func (f Frames) Lines() string {
 			late = "late ones unknown"
 		}
 		if f.RefreshHz > 0 {
-			late += fmt.Sprintf(" (display at %.0f Hz)", f.RefreshHz)
+			late += fmt.Sprintf(" (display at %.0f Hz when read)", f.RefreshHz)
 		}
 		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %s\n", f.Drawn, f.App, window, late)
 		fmt.Fprintf(&out, "longest  %.1f ms, starting %.0f ms after the tap\n", f.LongestMS, f.LongestAt)

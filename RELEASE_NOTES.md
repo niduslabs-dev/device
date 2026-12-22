@@ -6,7 +6,8 @@
 - `--keep` takes more than 10 minutes and up to 1 hour. It is not a total: every call starts it again. `done` frees the device at once, as before.
 - `device` shows it, so others know how long a silent session may hold the device.
 - The message for an expired session names that session's own limit.
-- Tested with a stand-in for the device only. Not yet run on the iPhone simulator, an emulator or a phone.
+- `tap --frames` says `display at 90 Hz when read`. Some phones change their rate during an animation, so don't work out a frame's limit from it. The late count uses the deadline Android gave each frame. It can differ from Perfetto's.
+- `--keep` is tested on the iPhone simulator, except for a full wait past 10 minutes, which is tested with shorter times and a stand-in for the device.
 
 ## 0.10.1
 

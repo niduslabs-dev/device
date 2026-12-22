@@ -86,7 +86,7 @@ func TestMeasuredTapReportsItsTrace(t *testing.T) {
 func TestFrameLines(t *testing.T) {
 	got := Frames{App: "com.example.app", WindowMS: 1800, RefreshHz: 60, Drawn: 34, Late: 1, NoDeadline: 2, LongestMS: 85.3, LongestAt: 12, FirstAt: 4, LastAt: 412,
 		Early: 1, EarlyLongest: 23, Marked: 2, MarkedLongest: 110.2, Unfinished: 1, Lost: true}.Lines()
-	want := `frames   34 drawn by com.example.app in the 1.8 s after the tap, 1 late (display at 60 Hz)
+	want := `frames   34 drawn by com.example.app in the 1.8 s after the tap, 1 late (display at 60 Hz when read)
 longest  85.3 ms, starting 12 ms after the tap
          first frame started at 4 ms, last finished at 412 ms. A freeze between frames is not counted as a slow frame.
          Android gave no usable deadline for 2 frames, so whether they were late is unknown
