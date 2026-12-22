@@ -37,109 +37,254 @@ iPhone simulator with Xcode 27.3. No video was added during a session, after `do
 
 ## 0.16.0
 
-- Fixed: on the iPhone simulator, the text given to `type`, passwords included, was written to log files on this Mac. Now it is not. Android was not affected.
-- Where it was, in 0.15.0: the session's log files (`xcodebuild.log` and Xcode's test results beside it), deleted about 2 minutes after `done`, or later when another session took over. After a crash they stayed until the next `use`.
-- It was also in the simulator's own system log. `done` does not delete that, and this update does not either. The simulator drops old entries by itself, but we did not measure when: entries from the day before were still there. If you typed a real password on a simulator, treat it as saved there.
-- If a later Xcode removes what this relies on, `type` refuses password fields and says why. Other fields still work, with a note that this Xcode logs the text.
-- Still logged: whenever the screen is read, the simulator's system log gets the text on it, including what is in an ordinary field. A password field shows only dots there, one for each character. An app can also log what is typed into it.
-- Tested on the iPhone simulator with Xcode 27.3, in Settings and in Safari. Typing takes about as long as before.
+**On the iPhone simulator, what you `type` no longer ends up in log files.**
+
+### Fixed
+
+- Text given to `type`, passwords included, was written to logs on your Mac. Now it isn't. Android was not affected.
+
+### If you typed a real password on a simulator
+
+Treat it as saved on your Mac, and change it. Older versions wrote it to two places:
+
+- **The session's log files.** They were deleted about 2 minutes after `done`, or later if another session took over. After a crash they stayed until the next `use`.
+- **The simulator's own system log.** Neither `done` nor this update deletes that. Entries from the day before were still there.
+
+### Still logged
+
+- Each time the screen is read, the simulator's system log gets the text on it, including what is in an ordinary field. A password field shows only dots, one for each character.
+- An app can log what is typed into it.
+
+### Good to know
+
+- If a later Xcode removes what this relies on, `type` refuses password fields and says why. Other fields still work, with a note that the text is logged.
+- Typing takes about as long as before.
+
+### Tested
+
+iPhone simulator with Xcode 27.3, in Settings and Safari.
 
 ## 0.15.0
 
-- Fixed: on the iPhone simulator, `type` works in text and password fields on web pages in Safari. Before, it timed out after 10 seconds and the session had to be ended.
-- On iOS, `type` now checks that the field you named has the keyboard's focus before it changes or types anything. If something covers the field, it says so and types nothing.
-- Fixed: on iOS, replacing a field's text sometimes stopped with "only partly cleared". It now tries again, up to 3 times.
-- On iOS, when the runner on the simulator stops in the middle of an action, the call says so at once and names the log. Before, it waited 10 seconds and reported a timeout, and so did every call after it. End the session with `done` and reserve again.
-- Tested on the iPhone simulator, in Safari and Settings, with a password typed and then shown on the page: it was not in the trail. Web views inside other apps are not tested. Android is unchanged.
+**`type` works on web pages in Safari on the iPhone simulator.**
+
+### Fixed
+
+- `type` works in text and password fields in Safari. Before, it timed out after 10 seconds and the session had to be ended.
+- Replacing a field's text no longer stops with "only partly cleared". It tries again, up to 3 times.
+- When the runner on the simulator stops during an action, you are told at once, with the log's path. Before, that took 10 seconds and looked like a timeout. Run `done` and reserve again.
+
+### Changed
+
+- On iOS, `type` first checks that the field you named has the keyboard's focus. If something covers it, nothing is typed and the output says so.
+
+### Tested
+
+iPhone simulator, in Safari and Settings. Web views inside other apps are not tested. Android is unchanged.
 
 ## 0.14.0
 
-- New: `device trail` lists the sessions of the last 3 days, `device trail <n>` shows what one did step by step, and `device trail <n> <step>` shows one step with the screens before and after it. All take `--json`.
-- It is on for simulators and emulators. To turn it off: `device trail off`. That also stops a running session's trail, and deletes nothing.
-- It is off for Android phones. To turn it on for one: `device trail on android:<serial>`.
-- Saved for each step: the command, the element and point it touched, how long it took, the result or error, and the screens as text. The owner's name is saved too. No pictures.
-- The files are on this computer only, readable only by you, in the `trail` folder of device's state directory. `device trail on` and `device trail off` print where that is.
-- A file is deleted 3 days after its last step, or sooner if all of them pass 200 MB. One session saves up to 50 MB. The clean-up runs at the next `use`.
-- Never saved: session ids, the text given to `type`, what is in a password field, keyboard keys, a link's query, fragment and login, and what `logs` and `react` print.
-- Good to know: text typed into an ordinary field can show on a saved screen, because the screen shows it. A secret in a link's path is saved. An app that shows a password by swapping in a new field can get past the filter.
-- Tested on Android 13 and 16 emulators, with a real password screen, and on the iPhone simulator, without typing into a password field there. Not yet tried on a phone.
-- Known problem, older than this release: on iOS, `type` into a field on a web page in Safari times out, and the session has to be ended with `done`. 0.15.0 fixes it.
+**Look back at what a session did with `device trail`.**
+
+### New
+
+- `device trail` lists the sessions of the last 3 days.
+- `device trail <n>` shows one step by step: the command, what it touched, how long it took and what changed.
+- `device trail <n> <step>` shows one step with the screens before and after it.
+
+All take `--json`.
+
+### When it saves
+
+- **Simulators and emulators:** on. `device trail off` turns it off, also for running sessions, and deletes nothing.
+- **Android phones:** off. `device trail on android:<serial>` turns it on for one phone.
+
+### What it saves
+
+- **Saved:** each command, the element and point it touched, its result, the screens as text, and the name given to `--as`. No pictures.
+- **Never saved:** session ids, text given to `type`, password fields, keyboard keys, what `logs` and `react` print, and a link's query, fragment and login.
+- **Where:** on your computer only, readable only by you. `device trail on` prints the folder.
+- **How long:** 3 days, or less if all files together pass 200 MB. One session saves up to 50 MB. The clean-up runs at the next `use`.
+
+### Good to know
+
+- Text typed into an ordinary field can show on a saved screen.
+- A secret in a link's path is saved.
+- An app that swaps in a new field to show a password can get past the filter.
+
+### Known problem
+
+- On iOS, `type` on a web page in Safari times out. 0.15.0 fixes it.
+
+### Tested
+
+Android 13 and 16 emulators, with a real password screen, and the iPhone simulator. Not tried on a phone.
 
 ## 0.13.0
 
-- New: `device use ios|android --as <name> --wait 10m` waits for a taken device and reserves it when it is your turn. It takes up to 1 hour and works with `--keep` and `--json`.
-- First come, first served. While someone waits, a `use` without `--wait` is refused with exit status 3, even when the device is free for a moment.
-- While waiting, stderr says who holds the device and your place in line, again only when that changes. stdout has only the id.
-- `device` lists who is waiting, in order. `--json` has it as `waiting`. A device that is free but waited for is listed too, with `"reserved": false`.
-- When the time runs out, the exit status is 3 and the `--json` code is `wait_timeout`. The limit is on the waiting: a start that has begun is finished.
-- Ctrl-C and SIGTERM end the wait with exit status 130 and 143, and nothing stays reserved. If the session was just starting, the device can stay reserved for a moment before it frees itself. The message says so.
+**Wait in line for a taken device with `--wait`.**
+
+### New
+
+- `device use ios --as "name" --wait 10m` waits for its turn, then reserves the device and prints the id. Up to 1 hour. Works with `--keep` and `--json`.
+- First come, first served. While someone waits, a `use` without `--wait` is refused.
+- `device` lists who is waiting, in order.
+
+### For scripts
+
+- While waiting, stderr says who holds the device and your place in line. stdout has only the id.
+- **Time ran out:** exit status 3, code `wait_timeout`. The limit is on the waiting: a start that has begun is finished.
+- **Stopped with Ctrl-C or SIGTERM:** exit status 130 or 143, and nothing stays reserved. If the session was just starting, the device can take a moment to free itself. The message says so.
+- `--json` has the line as `waiting`. A free device that is waited for is listed with `"reserved": false`.
+
+### Fixed
+
+- If `use` can't print the id, it ends the session instead of leaving the device reserved.
+
+### Good to know
+
 - A waiter that is killed drops out by itself. If the device goes away, the wait stops and says so.
-- If the id can't be printed, `use` now ends the session instead of leaving the device reserved.
-- Older versions of `device` don't know the queue and can jump it.
-- Tested on the iPhone simulator and on Android 13 and 16 emulators. Not yet tried on a phone.
+- Versions before 0.13.0 don't see the line and can skip it.
+
+### Tested
+
+iPhone simulator, and Android 13 and 16 emulators. Not tried on a phone.
 
 ## 0.12.0
 
-- `tap --frames` says how much of the longest frame was the app being busy before it started on that frame: `The app was busy for 34.0 ms of it before starting.`
-- A wait under 2 ms is not printed. `--json` has any known wait as `longest_wait_ms`. When Android doesn't give a usable time, both leave it out.
-- Which frames count, the late count and the other numbers are the same as before.
-- Tested on Android 13 and 16 emulators. The wait hasn't been compared with a trace, or tried on a phone.
+**`tap --frames` tells you whether a slow frame was waiting or drawing.**
+
+### New
+
+- For the longest frame, it says how long the app was busy before it started: `The app was busy for 34.0 ms of it before starting.`
+
+### Good to know
+
+- A wait under 2 ms is not printed. `--json` has every known wait as `longest_wait_ms`.
+- When Android gives no usable time, the wait is left out.
+- All other numbers are counted as before.
+
+### Tested
+
+Android 13 and 16 emulators. Not compared with a trace, and not tried on a phone.
 
 ## 0.11.0
 
-- New: `device use ios|android --as <name> --keep 30m`. The session may then go that long without a `device` call before the device is freed. It is for an agent that drives the device with its own touch tool in between. Without it the limit stays 10 minutes.
-- `--keep` takes more than 10 minutes and up to 1 hour. It is not a total: every call starts it again. `done` frees the device at once, as before.
+**Keep a device longer without calling it, with `--keep`.**
+
+### New
+
+- `device use ios --as "name" --keep 30m` keeps the session that long without a `device` call. It takes more than 10 minutes, up to 1 hour. Without it the limit stays 10 minutes.
+- It is for agents that use their own touch tool in between. Every call starts the time again, and `done` frees the device at once.
 - `device` shows it, so others know how long a silent session may hold the device.
-- The message for an expired session names that session's own limit.
-- `tap --frames` says `display at 90 Hz when read`. Some phones change their rate during an animation, so don't work out a frame's limit from it. The late count uses the deadline Android gave each frame.
-- `tap --frames` says that the longest frame counts from when it was due. That includes the wait for a busy app, so it can be longer than in Perfetto. Late frames can include ones held up behind a slow one, which Perfetto often counts apart.
-- `--keep` is tested on the iPhone simulator, except for a full wait past 10 minutes, which is tested with shorter times and a stand-in for the device.
+
+### Changed
+
+- `tap --frames` says `display at 90 Hz when read`. Some phones change their rate during an animation, so don't work out a frame's limit from it.
+- `tap --frames` says that the longest frame counts from when it was due. That includes the wait for a busy app.
+- An expired session names its own limit.
+
+### Good to know
+
+- Frame numbers can differ from Perfetto's. Perfetto leaves out that wait, and often counts frames held up behind a slow one apart.
+
+### Tested
+
+iPhone simulator. A real wait past 10 minutes was not tried, only shorter ones with a stand-in for the device.
 
 ## 0.10.1
 
-- Fixed: with the software keyboard up, `scroll` and `swipe` could start on the keyboard and type into the field. They now stay above it, in every direction, with or without a ref.
-- When the keyboard leaves too little room, nothing is sent and the output says so. `hide-keyboard` closes it.
-- The screen is read just before each of these gestures to find the keyboard. If it can't be read, nothing is sent.
+**`scroll` and `swipe` no longer type into the keyboard.**
+
+### Fixed
+
+- With the software keyboard up, `scroll` and `swipe` could start on the keyboard and type into the field. They now stay above it, in every direction, with or without a ref.
+
+### Good to know
+
+- If the keyboard leaves too little room, nothing is sent and the output says so. `hide-keyboard` closes it.
+- The screen is read just before each of these gestures. If it can't be read, nothing is sent.
 - A floating or split keyboard counts from its highest part, across the whole width.
-- On iOS, a `scroll` with the keyboard up can glide on a little after the finger lifts.
-- The bug was seen on an Android 13 phone and not reproduced on iOS. The fix is tested on that phone, on Android 13 and 16 emulators and on the iPhone simulator. Floating and split keyboards are untested.
+- On iOS, a `scroll` with the keyboard up can glide on a little.
+
+### Tested
+
+The Android 13 phone that had the problem, Android 13 and 16 emulators, and the iPhone simulator, where the problem was never seen. Floating and split keyboards are not tested.
 
 ## 0.10.0
 
-- New: `stop [app]` closes the opened app, or the one named, without starting it again. Its data stays. An app that isn't running is not an error: the output says so. On iOS, `open` an app before reading or tapping again.
-- New: `swipe up` and `swipe down`, with or without a ref, to pull to refresh or close a sheet. The direction is the finger's: `swipe down` pulls to refresh. `scroll` works as before.
-- Without a ref the swipe stays in the middle of the screen. A swipe on a ref is refused when the ref is too close to the edge to swipe from.
-- After `swipe down`, an unchanged screen is read for a second before the output says `no change`. New data can still arrive later: use `wait` for it.
-- Fixed: a note, such as a swipe having opened a new screen, was left out when only the changes were printed.
-- New: `set appearance light|dark` and `set text-size small|normal|large|accessibility`. They change the whole device, for checking an app in dark mode or with large text.
-- `done` puts back what was there, including an automatic or scheduled dark theme. So does a session that expires. If a session is killed, the next `use` does it.
-- If something can't be put back, `done` or `use` says so, and the next `use` tries again.
-- `normal` is the default size. `large` is the largest ordinary size on iOS and 1.3 on Android. `accessibility` is about twice the normal size on both.
-- The output says what was set, because colours don't show in a list of elements. Use `shot` to see them.
+**Close apps, pull to refresh, and check dark mode and large text.**
+
+### New
+
+- **`stop [app]`** closes the opened app, or the one named, and keeps its data. On iOS, `open` an app before reading or tapping again.
+- **`swipe up` and `swipe down`**, with or without a ref. The direction is the finger's, so `swipe down` pulls to refresh or closes a sheet.
+- **`set appearance light|dark`** switches the whole device.
+- **`set text-size small|normal|large|accessibility`** does too. `normal` is the default, `large` is the largest ordinary size on iOS and 1.3 on Android, and `accessibility` is about twice the default.
+
+### Settings are put back
+
+- `done` restores what was there, including a scheduled dark theme. So does a session that expires. After a killed session, the next `use` does it.
+- If something can't be put back, you are told, and the next `use` tries again.
+
+### Fixed
+
+- A note, such as a swipe having opened a new screen, was left out when only the changes were printed.
+
+### Good to know
+
+- Colours don't show in the output. Use `shot` to see them.
+- After `swipe down`, an unchanged screen is read for a second before the output says `no change`. For slower data, use `wait`.
+- A swipe is refused when its ref is too close to the edge.
 - On a phone, `set` is refused while it is locked or its screen is off. Putting settings back is not.
-- Tested on the iPhone simulator and on Android 13 and 16 emulators. Not yet tested on a phone.
+
+### Tested
+
+iPhone simulator, and Android 13 and 16 emulators. Not tried on a phone.
 
 ## 0.9.1
 
-There is no 0.9.0 release.
+**Measure how smooth a tap is on Android.** There is no 0.9.0 release.
 
-- New on Android: `tap <ref> --frames` shows how long the opened app took to draw after the tap. It prints the frames drawn, the longest one and when it came, and how many were late: they missed the deadline Android gave them, which is how Android counts janky frames.
-- Nothing is read from the screen for 1.8 seconds after the tap, so reading doesn't slow the app down. With `--expect`, the label is checked after that.
-- The output says when frames were left out or lost, and when the times couldn't be read. A freeze before the first frame or between two frames is not counted as a slow frame.
+### New
+
+- **`tap <ref> --frames`** shows the frames drawn after a tap: how many, how many were late, and the longest one with when it came. A frame is late when it missed the deadline Android gave it.
+- **`tap <ref> --trace <file>`** saves a [Perfetto](https://ui.perfetto.dev) trace of the tap. It works together with `--frames`.
+
+### Fixed
+
+- `record` failed on an Android 13 emulator. A recording there stops by itself after 3 minutes, and `record start` says so.
+- `record stop` says when a recording had already ended, and still prints the video's path.
+- `record start` said that scrcpy was recording when it hadn't started after 15 seconds.
+
+### Good to know
+
+- Nothing reads the screen for 1.8 seconds after the tap, so the app isn't slowed down. `--expect` is checked after that.
+- The output says when frames were left out or lost. A freeze between two frames is not counted as a slow frame.
+- If a trace can't start, no tap is sent. If it can't be saved, the tap's result still prints. The trace is deleted from the device afterwards.
 - `perf` keeps its own counts.
-- New on Android: `tap <ref> --trace <file>` saves a [Perfetto](https://ui.perfetto.dev) trace of the tap and the 1.8 seconds after it. Add `--frames` to get the frame times too.
-- The tap is sent only once the device is tracing. If the trace can't start, nothing is sent. If it can't be saved, the tap's result still prints with the reason.
-- The trace is deleted from the device afterwards, also when the session is killed.
-- Fixed: `record` failed on an Android 13 emulator. A recording there stops by itself after 3 minutes, and `record start` says so.
-- When a recording ended before `record stop`, `record stop` says so and still prints the video's path. It used to say nothing, or to fail when scrcpy was recording.
-- Fixed: when scrcpy hadn't started recording after 15 seconds, `record start` said it had.
-- Tested on an emulator only. Not yet tested on a phone, or on a display faster than 60 Hz.
+
+### Tested
+
+Emulators at release. Later also a OnePlus with Android 13, whose display changes between 60 and 90 Hz.
 
 ## 0.8.0
 
-- Android phones from Android 13. It was 14. Phones are still experimental. Android 13 is tested on an emulator only, where `record` fails. 0.9.1 fixes that.
-- `record` works on phones that block Android's own screen recorder, through [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer. Install it yourself: `brew install scrcpy`. Not yet tested on a phone.
-- When scrcpy is needed but missing or too old, `record start` says so.
+**Android phones from Android 13, and recording on phones that block it.**
+
+### New
+
+- Android phones work from Android 13. Before, it was 14. Phones are still experimental.
+- `record` works on phones that block Android's own screen recorder, through [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer. Install it yourself: `brew install scrcpy`.
+- If scrcpy is needed but missing or too old, `record start` says so.
+
+### Known problem
+
+- `record` fails on an Android 13 emulator. 0.9.1 fixes it.
+
+### Tested
+
+Android 13 and 16 emulators at release. Later also a OnePlus with Android 13, recording included.
 
 ## 0.7.0
 

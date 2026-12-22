@@ -120,6 +120,12 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 ## Releasing
 
+- **Release notes follow one layout** (Jatin, 2026-12-23), in `RELEASE_NOTES.md` and so on the release page. Look at 0.17.0 and 0.14.0.
+  - First one bold line: what this version means for the person using it.
+  - Then `###` sections, only the ones it needs, in this order: New, Changed, Fixed, a section of its own for something people have to do or know (such as clearing old files), Good to know, Known problem, Tested. `##` is for versions only, because the release scripts split on it.
+  - One fact per bullet, in plain words. Steps are a numbered list, commands are in code blocks.
+  - Tested comes last and says what was not tested. Never drop a warning to make it shorter.
+  - To correct a published version, change the file and the release page together: `gh release edit vX.Y.Z --notes-file`.
 - **Ship each requested feature on its own** (Jatin, 2026-12-22): once CI and the Emulator workflow pass on the commit, push, tag the next version without asking again, run `device update` on this Mac, and ask the session that requested it to test the released version. The notes say what hasn't run on real hardware.
 - Push a tag `vX.Y.Z` only on code that CI and the Emulator workflow passed on. Jatin's sessions do it with `scripts run release-when-green -- <repo dir> <version> --start emulator.yml`, never with a script of their own: a hand-written one once released a commit whose check had failed. `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. Run the workflow by hand with `dry_run` to build without secrets or publishing.
 - Installed copies update from `device_<version>_<os>_<arch>.tar.gz` (`darwin` or `linux`, `arm64` or `amd64`, `device` at its root) and `checksums.txt`. Don't rename them, and keep `device --version` printing exactly `device X.Y.Z`: `update` checks it.
