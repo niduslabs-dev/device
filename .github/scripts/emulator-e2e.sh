@@ -258,8 +258,8 @@ for _ in $(seq 10); do
     adb -s "$serial" shell am force-stop com.android.settings
     adb -s "$serial" shell am start -W -a android.app.action.SET_NEW_PASSWORD >/dev/null
     sleep 2
-    # With a fingerprint sensor the row also names the fingerprint.
-    if row=$(ref '.label | test("^(Fingerprint \\+ )?Password\\b")') && d tap "$row" >/dev/null; then
+    # With a fingerprint sensor the row names that first, such as "Pixel Imprint + Password".
+    if row=$(ref '.label | test("^(.+ \\+ )?Password$")') && d tap "$row" >/dev/null; then
         sleep 2
         if field=$(ref "$field_filter") && d type "$field" "$secret" >/dev/null; then
             typed=1
