@@ -452,12 +452,13 @@ func TestPlainUseDoesNotJumpTheQueue(t *testing.T) {
 	}
 	own.leave()
 	id := holdDevice(t, queueDevice, "plain")
-	startWaiter(t, "android", "next", "1m")
+	next := startWaiter(t, "android", "next", "1m")
 	awaitQueue(t, "next")
 	if _, _, err := Use("android", "plain", 0); codeOf(err) != "busy" || !strings.Contains(err.Error(), `taken by "plain"`) || !strings.Contains(err.Error(), `Waiting: "next"`) {
 		t.Fatalf("plain use on a taken device: %v", err)
 	}
 	release(t, id)
+	release(t, next.reserved(t))
 }
 
 // Two waiters and a caller that ignores the queue, as an older version does, all go for the device
