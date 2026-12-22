@@ -14,7 +14,8 @@ finish() {
 trap finish EXIT
 
 night_mode() { adb -s "$serial" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p'; }
-font_scale() { adb -s "$serial" shell settings get system font_scale | tr -d '\r'; }
+# No font scale means 1.0, and Android can write that itself.
+font_scale() { adb -s "$serial" shell settings get system font_scale | tr -d '\r' | sed 's/^null$/1.0/'; }
 # settings_are <night mode> <font scale> <when>
 settings_are() {
     [ "$(night_mode)" = "$1" ] && [ "$(font_scale)" = "$2" ] || fail "$3: night mode $(night_mode) and font scale $(font_scale), want $1 and $2"
@@ -216,7 +217,7 @@ if out=$("$device" "$ended" see 2>&1); then fail "a call worked after done"; fi
 step "a killed runner frees the device"
 adb -s "$serial" shell cmd uimode night custom_schedule >/dev/null
 adb -s "$serial" shell settings delete system font_scale >/dev/null
-settings_are custom_schedule null "before set"
+settings_are custom_schedule 1.0 "before set"
 id=$(timeout 90 "$device" use android --as doomed)
 d see >/dev/null
 d set appearance dark >/dev/null
@@ -236,7 +237,7 @@ killed=$SECONDS
 id=
 id=$(timeout 90 "$device" use android --as survivor)
 echo "reserved again after $((SECONDS - killed))s"
-settings_are custom_schedule null "after the next use"
+settings_are custom_schedule 1.0 "after the next use"
 has "$serial is taken by \"survivor\"" "$("$device")"
 d see >/dev/null
 d done
@@ -244,6 +245,6 @@ id=
 has "No devices are reserved" "$("$device")"
 
 adb -s "$serial" shell cmd uimode night "$first_night" >/dev/null
-if [ "$first_font" != null ]; then adb -s "$serial" shell settings put system font_scale "$first_font"; fi
+adb -s "$serial" shell settings put system font_scale "$first_font"
 
 step "passed"
