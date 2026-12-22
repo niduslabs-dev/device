@@ -31,7 +31,8 @@ Using one:
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
 - `tap <ref> --frames` reports how long the opened app took for each frame in the 1.8 s after the tap.
-  - A frame is late when it missed the deadline Android gave it. That can be longer than one refresh, so a frame of 20 ms at 60 Hz may be on time.
+  - A frame is late when it missed the deadline Android gave it. That can be longer than one refresh, so a frame of 20 ms at 60 Hz may be on time. Frames held up behind a slow one can be late too.
+  - The longest frame counts from when it was due, so it includes the wait for a busy app. Perfetto's frames start after that wait.
   - Frames already under way at the tap, and ones Android marks as not normal (such as a window's first), are listed apart and not counted.
   - A window that closes during the 1.8 s takes its frames with it.
   - A display over 60 Hz that animates all the time can draw more than the 120 frames Android keeps per window. The output then says the first ones are missing.

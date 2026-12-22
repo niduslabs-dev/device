@@ -37,11 +37,12 @@ type Frames struct {
 	Drawn     int     `json:"drawn"`
 	// Late is how many of the drawn frames missed the deadline that Android gave them. NoDeadline is
 	// how many had none, so whether those were late is not known.
-	Late       int     `json:"late"`
-	NoDeadline int     `json:"no_deadline,omitempty"`
-	LongestMS  float64 `json:"longest_ms,omitempty"`
-	LongestAt  float64 `json:"longest_at_ms,omitempty"`
-	FirstAt    float64 `json:"first_at_ms,omitempty"`
+	Late       int `json:"late"`
+	NoDeadline int `json:"no_deadline,omitempty"`
+	// LongestMS counts from when the frame was due, LongestAt, so it has the wait for a busy main thread.
+	LongestMS float64 `json:"longest_ms,omitempty"`
+	LongestAt float64 `json:"longest_at_ms,omitempty"`
+	FirstAt   float64 `json:"first_at_ms,omitempty"`
 	// LastAt is when the last frame finished.
 	LastAt float64 `json:"last_at_ms,omitempty"`
 	// Early is the frames already under way at the tap, and Marked the ones Android marks as not
@@ -83,8 +84,8 @@ func (f Frames) Lines() string {
 			late += fmt.Sprintf(" (display at %.0f Hz when read)", f.RefreshHz)
 		}
 		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %s\n", f.Drawn, f.App, window, late)
-		fmt.Fprintf(&out, "longest  %.1f ms, starting %.0f ms after the tap\n", f.LongestMS, f.LongestAt)
-		fmt.Fprintf(&out, "         first frame started at %.0f ms, last finished at %.0f ms. A freeze between frames is not counted as a slow frame.\n", f.FirstAt, f.LastAt)
+		fmt.Fprintf(&out, "longest  %.1f ms from when it was due, %.0f ms after the tap\n", f.LongestMS, f.LongestAt)
+		fmt.Fprintf(&out, "         first frame was due at %.0f ms, last finished at %.0f ms. A freeze between frames is not counted as a slow frame.\n", f.FirstAt, f.LastAt)
 	}
 	if f.NoDeadline > 0 {
 		fmt.Fprintf(&out, "         Android gave no usable deadline for %s, so whether they were late is unknown\n", plural(f.NoDeadline, "frame", "frames"))
