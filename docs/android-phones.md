@@ -51,6 +51,9 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
 5. **Scroll.** `dp $id scroll down`, then `dp $id scroll up`.
 6. **Type.** Tap Settings' search, `dp $id see`, then `dp $id type <field ref> wifi`. The field should read `wifi`.
 7. **Hold and swipe.** `dp $id hold <ref>` on something with a long-press menu. `dp $id swipe left` on a pager or the launcher.
+   - `dp $id swipe down` in an app that pulls to refresh should refresh and not open the notification shade.
+   - `dp $id swipe down <ref>` on a sheet's title should close the sheet.
+   - `dp $id stop` should close the app. With the phone locked it should say so and close nothing.
 8. **Screen off.** Press the power button. `dp $id see` and `dp $id back` should both say the screen is off. Nothing should happen on the phone.
 9. **Locked.** Wake it, stay on the lock screen. `dp $id see`, `dp $id back` and `dp $id open com.android.settings` should say it's locked. No app should open behind the lock. Unlock and `dp $id see` should work again in the same session.
 10. **Permission prompt.** In any app, trigger a camera or location prompt. `dp $id see` should start with a `system-dialog` line. Tap Deny by ref.
@@ -120,6 +123,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
 - Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
+- `stop` and `swipe up|down` on a phone, whether the swipe is long enough to refresh there included.
 - `tap --frames` on a phone. The meaning of the columns, deadlines and flags, the 120 frame list, the shared clock and the wait for a busy main thread come from the source of Android 13 and 16.
 - `tap --trace` on a phone. That the shell user may trace every source in the config, and that `--background-wait` works as in Android 13's source.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".

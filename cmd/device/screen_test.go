@@ -20,6 +20,7 @@ func TestScreenText(t *testing.T) {
 		{"full", protocol.Result{Elements: elements}, whole},
 		{"a note", protocol.Result{Elements: elements, Note: "The system dialog is gone."}, "The system dialog is gone.\n" + whole},
 		{"no change", protocol.Result{Elements: elements, Changes: &protocol.Changes{Unchanged: 3}}, "no change\n"},
+		{"a note with no change", protocol.Result{Elements: elements, Note: "A note.", Changes: &protocol.Changes{Unchanged: 3}}, "A note.\nno change\n"},
 		{"moved", protocol.Result{Elements: elements, Changes: &protocol.Changes{Unchanged: 3, Moved: true}}, "  moved, 3 unchanged\n"},
 		{"changed and new", protocol.Result{Elements: elements, Changes: &protocol.Changes{
 			Changed: []protocol.Change{{Ref: "e12", Label: "Notifications", Value: "on"}}, Added: []string{"e41"}, Unchanged: 1,

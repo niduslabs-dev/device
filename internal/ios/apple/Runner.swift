@@ -104,6 +104,8 @@ private struct Reply: Encodable {
     var id = 0
     var elements: [Element] = []
     var frame_unit = "point"
+    /// The height of the screen a snapshot was read from.
+    var height = 0
     var error: String?
     var not_sent = false
     /// Set by open when the app was not running.
@@ -300,6 +302,10 @@ private final class Session {
     private let lease: Lease
     private let backWait: TimeInterval = 1
     private let holdDuration: TimeInterval = 1
+    /// A swipe up or down with no points covers the middle half of the screen, clear of the edges
+    /// that open Notification Center, Control Center, Home or the app switcher.
+    private let verticalSwipeTop = 0.25
+    private let verticalSwipeBottom = 0.75
     /// An idle check that takes longer than this waited for something.
     private let idleThreshold: TimeInterval = 0.05
     private var app: XCUIApplication?
@@ -371,17 +377,17 @@ private final class Session {
         case "snapshot":
             // With no field focused there is no keyboard to keep hidden.
             if keyboard.hidden, app.keyboards.count == 0 { keyboard.show() }
-            var elements = try read(app)
+            var reply = try read(app)
             if command.idle == true {
                 // XCTest's wait after an event can end before the animation it causes has begun.
                 let start = Date()
                 waitUntilIdle(app)
                 if Date().timeIntervalSince(start) > idleThreshold {
                     try lease.check()
-                    elements = try read(app)
+                    reply = try read(app)
                 }
             }
-            return Reply(elements: elements)
+            return reply
         case "tap", "hold", "fill":
             guard let x = command.x, let y = command.y else {
                 return .notSent("\(command.op) requires x and y")
@@ -413,12 +419,18 @@ private final class Session {
             let frame = app.frame
             var from = app.coordinate(withNormalizedOffset: CGVector(dx: command.direction == "left" ? 0.85 : 0.15, dy: 0.5))
             var to = app.coordinate(withNormalizedOffset: CGVector(dx: command.direction == "left" ? 0.15 : 0.85, dy: 0.5))
+            let vertical = command.direction == "up" || command.direction == "down"
+            if vertical {
+                let up = command.direction == "up"
+                from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? verticalSwipeBottom : verticalSwipeTop))
+                to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? verticalSwipeTop : verticalSwipeBottom))
+            }
             if let x2 = command.x2, let y2 = command.y2, let x = command.x, let y = command.y {
                 from = origin.withOffset(CGVector(dx: CGFloat(x) - frame.minX, dy: CGFloat(y) - frame.minY))
                 to = origin.withOffset(CGVector(dx: CGFloat(x2) - frame.minX, dy: CGFloat(y2) - frame.minY))
             }
             try lease.check()
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: vertical ? .default : .fast, thenHoldForDuration: 0)
             return Reply()
         case "back":
             // A screen that is still animating in has no hittable Back button yet.
@@ -500,12 +512,12 @@ private final class Session {
         return value
     }
 
-    private func read(_ app: XCUIApplication) throws -> [Element] {
+    private func read(_ app: XCUIApplication) throws -> Reply {
         let snapshot = try app.snapshot()
         var elements: [Element] = []
         var order = 0
         appendChildren(of: snapshot, on: snapshot.frame, order: &order, to: &elements)
-        return elements
+        return Reply(elements: elements, height: Int(snapshot.frame.maxY))
     }
 
     /// Waits as XCTest does after an event, until the app is idle with no animations running.

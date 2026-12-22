@@ -88,8 +88,9 @@ func (r Request) measured() bool { return r.Frames || r.Trace != "" }
 // noKeyboard is what a backend says, as ErrNotSent, when hide-keyboard finds no keyboard up.
 const noKeyboard = "no keyboard is up"
 
-// Command is one operation for a backend: open, relaunch, tap, hold, fill, scroll, swipe, back, hide-keyboard,
+// Command is one operation for a backend: open, relaunch, stop, tap, hold, fill, scroll, swipe, back, hide-keyboard,
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe with no points goes across the middle of the screen.
+// Its direction is the finger's, so a swipe up moves the content like a scroll down.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
 	Op string `json:"op"`
@@ -165,6 +166,8 @@ type Result struct {
 	// App and Window name the app and the window a snapshot was read from, where the backend knows.
 	App    string `json:"-"`
 	Window string `json:"-"`
+	// Height is the height of the screen a snapshot was read from, where the backend knows it.
+	Height int `json:"-"`
 	// Launch is set by open and relaunch when they started the app, to how long its first screen
 	// must hold still before it counts as the app's UI.
 	Launch time.Duration `json:"-"`
@@ -237,8 +240,8 @@ func (r Request) Validate() error {
 			return errors.New("scroll takes up or down")
 		}
 	case "swipe":
-		if r.Direction != "left" && r.Direction != "right" {
-			return errors.New("swipe takes left or right")
+		if !slices.Contains([]string{"left", "right", "up", "down"}, r.Direction) {
+			return errors.New("swipe takes left, right, up or down")
 		}
 	case "shot":
 		if strings.TrimSpace(r.Path) == "" {
@@ -267,7 +270,7 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("install requires a path")
 		}
-	case "see", "back", "home", "hide-keyboard", "relaunch", "record-stop", "perf":
+	case "see", "back", "home", "hide-keyboard", "relaunch", "stop", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
@@ -398,6 +401,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		return e.record(ctx, request)
 	case "install":
 		return e.install(ctx, request.Path)
+	case "stop":
+		return e.stop(ctx, request.App)
 	case "logs":
 		logsCtx, cancel := context.WithTimeout(ctx, logsTimeout)
 		defer cancel()
@@ -439,7 +444,18 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if !ok {
 			return staleRef(request.Ref)
 		}
-		from, to, cover, clear := swipePath(e.screen.Elements, element, request.Direction, aimMargins[e.screen.FrameUnit])
+		var from, to point
+		var cover Element
+		var clear bool
+		if vertical(request.Direction) {
+			var room bool
+			from, to, cover, clear, room = verticalSwipePath(e.screen, element, request.Direction)
+			if clear && !room {
+				return failure("not_sent", "%s is too close to the edge of the screen to swipe %s from, so nothing was sent. Swipe from another ref, or without one.", element.Ref, request.Direction)
+			}
+		} else {
+			from, to, cover, clear = swipePath(e.screen.Elements, element, request.Direction, aimMargins[e.screen.FrameUnit])
+		}
 		if !clear {
 			return coveredFailure(e.screen.Elements, element, cover)
 		}
@@ -504,18 +520,10 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	case err == nil:
 	case errors.Is(err, ErrUnsupported) && request.measured():
 		return failure("unsupported", "tap --frames and --trace work on Android only. Nothing was sent.")
-	case errors.Is(err, ErrUnsupported):
-		return failure("unsupported", "%s is not supported yet on this platform. Nothing was sent.", request.Op)
-	case errors.Is(err, ErrBackendStopped):
-		e.forget()
-		return failure("backend_stopped", "%v", err)
 	case errors.Is(err, ErrNotSent) && request.Op == "hide-keyboard" && strings.HasSuffix(err.Error(), noKeyboard):
 		return Response{Result: Result{Text: "No keyboard is up, so nothing was sent."}}
-	case errors.Is(err, ErrNotSent):
-		return failure("not_sent", "%v", err)
 	default:
-		e.forget()
-		return failure("outcome_unknown", "%s may or may not have reached the device: %v\nRun see before trying again.", request.Op, err)
+		return e.actionFailure(request.Op, err)
 	}
 	e.forget()
 	if request.Op == "open" || request.Op == "relaunch" {
@@ -533,13 +541,18 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		wait = inertWait
 	}
 	scrolled := ""
-	if request.Op == "scroll" || request.Op == "swipe" {
+	switch {
+	case request.Op == "swipe" && request.Direction == "up":
+		scrolled = "down"
+	case request.Op == "swipe" && request.Direction == "down":
+		scrolled = "up"
+	case request.Op == "scroll" || request.Op == "swipe":
 		scrolled = request.Direction
 	}
 	response := e.settle(ctx, previous, scrolled, before, wait)
 	response.Frames, response.Trace = acted.Frames, acted.Trace
 	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
-		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op), "\n")
+		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op, request.Direction), "\n")
 	}
 	return response
 }
@@ -550,11 +563,41 @@ func openedWindow(before, after Result) bool {
 	return before.Window != "" && after.Window != "" && before.App == after.App && before.Window != after.Window
 }
 
-func openedNote(op string) string {
-	if op == "swipe" {
+func openedNote(op, direction string) string {
+	switch {
+	case op == "swipe" && vertical(direction):
+		return "This swipe opened a new screen or closed one. A view that doesn't scroll treats a swipe as a tap."
+	case op == "swipe":
 		return "This swipe opened a new screen. A list that doesn't scroll sideways treats a swipe as a tap."
 	}
 	return "This scroll opened a new screen. A view that doesn't scroll treats a scroll as a tap."
+}
+
+// actionFailure explains an action that a backend did not confirm.
+func (e *Executor) actionFailure(op string, err error) Response {
+	switch {
+	case errors.Is(err, ErrUnsupported):
+		return failure("unsupported", "%s is not supported yet on this platform. Nothing was sent.", op)
+	case errors.Is(err, ErrBackendStopped):
+		e.forget()
+		return failure("backend_stopped", "%v", err)
+	case errors.Is(err, ErrNotSent):
+		return failure("not_sent", "%v", err)
+	}
+	e.forget()
+	return failure("outcome_unknown", "%s may or may not have reached the device: %v\nRun see before trying again.", op, err)
+}
+
+// stop closes an app. The screen it leaves is not read: on iOS there is no app left to read.
+func (e *Executor) stop(ctx context.Context, app string) Response {
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	result, err := e.Backend.Call(ctx, Command{Op: "stop", App: app})
+	if err != nil {
+		return e.actionFailure("stop", err)
+	}
+	e.forget()
+	return Response{Result: Result{Text: result.Text}}
 }
 
 func staleRef(ref string) Response {

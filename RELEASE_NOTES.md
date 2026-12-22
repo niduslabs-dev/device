@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.10.0
+
+- New: `stop [app]` closes the opened app, or the one named, without starting it again. Its data stays. An app that isn't running is not an error: the output says so. On iOS, `open` an app before reading or tapping again.
+- New: `swipe up` and `swipe down`, with or without a ref, to pull to refresh or close a sheet. The direction is the finger's: `swipe down` pulls to refresh. `scroll` works as before.
+- Without a ref the swipe stays in the middle of the screen. A swipe on a ref is refused when the ref is too close to the edge to swipe from.
+- After `swipe down`, an unchanged screen is read for a second before the output says `no change`. New data can still arrive later: use `wait` for it.
+- Fixed: a note, such as a swipe having opened a new screen, was left out when only the changes were printed.
+- Tested with fakes only. Not yet run on a simulator, or on a phone.
+
 ## 0.9.1
 
 There is no 0.9.0 release.

@@ -117,6 +117,63 @@ func swipePath(screen []Element, target Element, direction string, margin int) (
 	return point{}, point{}, cover, false
 }
 
+const (
+	// verticalTravel is the part of the screen's height a swipe up or down covers where there is
+	// room, which is far enough to pull to refresh or drag a sheet closed, and verticalLeast the
+	// least it may cover.
+	verticalTravel = 0.5
+	verticalLeast  = 0.25
+	// verticalEdge is the part of the height at the top and bottom that a swipe up or down stays out
+	// of, because the system takes swipes from there.
+	verticalEdge = 0.08
+)
+
+func vertical(direction string) bool { return direction == "up" || direction == "down" }
+
+func screenHeight(screen Result) int {
+	if screen.Height > 0 {
+		return screen.Height
+	}
+	height := 0
+	for _, element := range screen.Elements {
+		height = max(height, element.Y+element.Height)
+	}
+	return height
+}
+
+// verticalSwipePath picks a swipe up or down that starts on a clear part of the target: at its
+// middle, or the next clear part with room to travel. clear is false when all of the target is covered,
+// with what covers its middle, and room is false when no clear part has enough room.
+func verticalSwipePath(screen Result, target Element, direction string) (from, to point, cover Element, clear, room bool) {
+	margin := aimMargins[screen.FrameUnit]
+	_, _, cover, clear = aim(screen.Elements, target, margin)
+	if !clear {
+		return point{}, point{}, cover, false, false
+	}
+	height := float64(screenHeight(screen))
+	top, bottom := int(height*verticalEdge), int(height*(1-verticalEdge))
+	for _, fy := range aimFractions {
+		for _, fx := range aimFractions {
+			start := point{target.X + int(float64(target.Width)*fx), target.Y + int(float64(target.Height)*fy)}
+			if start.y < top || start.y > bottom {
+				continue
+			}
+			middle := fx == aimFractions[0] && fy == aimFractions[0]
+			if _, covered := coverAt(screen.Elements, target, start.x, start.y); target.Order > 0 && (covered || !middle && !clearAround(screen.Elements, target, start.x, start.y, margin)) {
+				continue
+			}
+			end := max(start.y-int(height*verticalTravel), top)
+			if direction == "down" {
+				end = min(start.y+int(height*verticalTravel), bottom)
+			}
+			if max(end-start.y, start.y-end) >= int(height*verticalLeast) {
+				return start, point{start.x, end}, Element{}, true, true
+			}
+		}
+	}
+	return point{}, point{}, Element{}, true, false
+}
+
 // clearAround reports whether nothing covers the target at the point or margin away from it.
 func clearAround(screen []Element, target Element, x, y, margin int) bool {
 	for _, dx := range []int{-margin, 0, margin} {

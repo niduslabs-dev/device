@@ -94,6 +94,43 @@ step "screenshot"
 shot=$(d shot "$work/shot.png")
 [ "$(head -c 4 "$shot" | tail -c 3)" = PNG ] || fail "$shot is not a PNG"
 
+step "swipe up and down"
+d open com.android.settings >/dev/null
+adb -s "$serial" shell am force-stop com.android.settings
+adb -s "$serial" shell am start -W -a android.settings.SETTINGS >/dev/null
+d wait "Network & internet" --timeout 30 >/dev/null
+top=$(d see)
+row=$(ref '.label == "Network & internet"')
+out=$(d swipe up)
+echo "$out"
+[ "$(d see)" != "$top" ] || fail "swipe up did not move the list"
+# One swipe down covers less than a fling up, so it can take a few to get back.
+for _ in 1 2 3 4 5; do
+    d swipe down >/dev/null
+    if row=$(ref '.label == "Network & internet"'); then break; fi
+done
+[ -n "$row" ] || fail "swipe down did not bring the top of the list back"
+d swipe down "$row" >/dev/null
+in_front() { adb -s "$serial" shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; }
+has "com.android.settings" "$(in_front)"
+if grep -q "NotificationShade" <<< "$(in_front)"; then fail "a swipe down opened the notification shade"; fi
+
+step "stop"
+row=$(ref '.label == "Network & internet"')
+out=$(d stop)
+echo "$out"
+has "^Stopped com.android.settings$" "$out"
+if out=$(d tap "$row" 2>&1); then fail "a ref from before stop was tapped"; fi
+has "nothing was sent" "$out"
+for _ in 1 2 3 4 5; do
+    front=$(in_front)
+    grep -q "com.android.settings" <<< "$front" || break
+    sleep 1
+done
+if grep -q "com.android.settings" <<< "$front"; then fail "Settings is still in front: $front"; fi
+# Android may have started the app's process again in the background.
+has "^(Stopped com.android.settings|com.android.settings was not running)$" "$(d stop com.android.settings)"
+
 step "logs and perf"
 d open com.android.settings >/dev/null
 d logs --last 5m >/dev/null

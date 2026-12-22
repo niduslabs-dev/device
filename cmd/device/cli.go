@@ -32,12 +32,14 @@ device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
 device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
 device <id> scroll up|down
-device <id> swipe left|right [<ref>]
+device <id> swipe left|right|up|down [<ref>]
+                                 the way the finger moves: down pulls to refresh or closes a sheet
 device <id> install <path>       a .app on the simulator, an .apk on Android
 device <id> back
 device <id> home                 press Home; on iOS, open an app to tap again
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
+device <id> stop [app]           close the opened app, or the one named, and keep its data
 device <id> wait <label> [--timeout <seconds>]
 device <id> see                  print the whole screen again
 device <id> shot [path]
@@ -191,15 +193,15 @@ func parse(args []string) (command, error) {
 		case 2:
 			request.Direction, request.Ref = rest[0], rest[1]
 		default:
-			err = usageError("usage: device <id> swipe left|right [<ref>]")
+			err = usageError("usage: device <id> swipe left|right|up|down [<ref>]")
 		}
-	case "relaunch":
+	case "relaunch", "stop":
 		switch len(rest) {
 		case 0:
 		case 1:
 			request.App = rest[0]
 		default:
-			err = usageError("usage: device <id> relaunch [app]")
+			err = usageError("usage: device <id> " + parsed.verb + " [app]")
 		}
 	case "wait":
 		if err = want(1, "wait <label> [--timeout <seconds>]"); err == nil {
@@ -505,6 +507,9 @@ func screenText(result protocol.Result) string {
 		return whole.String()
 	}
 	if diff := changeLines(result); len(diff) <= whole.Len() {
+		if result.Note != "" {
+			return result.Note + "\n" + diff
+		}
 		return diff
 	}
 	return whole.String()

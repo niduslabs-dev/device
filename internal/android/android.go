@@ -24,9 +24,13 @@ import (
 )
 
 const (
-	actionTimeout        = 10 * time.Second
-	scrollDuration       = 400 * time.Millisecond
-	swipeDuration        = 250 * time.Millisecond
+	actionTimeout  = 10 * time.Second
+	scrollDuration = 400 * time.Millisecond
+	swipeDuration  = 250 * time.Millisecond
+	// A swipe up or down with no points covers the middle half of the screen, clear of the edges
+	// that open the notification shade, Home or the app switcher.
+	verticalSwipeTop     = 25
+	verticalSwipeBottom  = 75
 	maxUIXML             = 4 << 20
 	maxAndroidScreenshot = 32 << 20
 )
@@ -160,6 +164,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		return a.launched(running), err
 	case "relaunch":
 		return a.launched(false), a.relaunch(ctx, r.App)
+	case "stop":
+		return a.stop(ctx, r.App)
 	case "hold":
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: hold coordinates must be non-negative", protocol.ErrNotSent)
@@ -168,7 +174,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		return protocol.Result{}, err
 	case "swipe":
 		err := a.swipe(ctx, r)
-		return protocol.Result{Inert: err == nil}, err
+		// What a pull starts, such as a refresh, can take a moment to show.
+		return protocol.Result{Inert: err == nil && r.Direction != "down"}, err
 	case "tap":
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: tap coordinates must be non-negative", protocol.ErrNotSent)
@@ -232,20 +239,51 @@ func (a *androidBackend) launch(ctx context.Context, app string) error {
 	return err
 }
 
-func (a *androidBackend) relaunch(ctx context.Context, app string) error {
+// appFor is the app that relaunch or stop is about: the one named, or the opened one.
+func (a *androidBackend) appFor(ctx context.Context, op, app string) (string, error) {
 	if app == "" {
 		app = a.app
 	}
 	if app == "" {
-		return fmt.Errorf("%w: open an app first, or name one: relaunch <package>", protocol.ErrNotSent)
+		return "", fmt.Errorf("%w: open an app first, or name one: %s <package>", protocol.ErrNotSent, op)
 	}
 	if !androidPackageName.MatchString(app) {
-		return fmt.Errorf("%w: relaunch takes a package name, such as com.android.settings", protocol.ErrNotSent)
+		return "", fmt.Errorf("%w: %s takes a package name, such as com.android.settings", protocol.ErrNotSent, op)
 	}
 	if _, err := a.run(ctx, "shell", "pm", "path", app); err != nil {
-		return fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, app, a.serial)
+		return "", fmt.Errorf("%w: app %q is not installed on %s", protocol.ErrNotSent, app, a.serial)
 	}
-	if _, err := a.run(ctx, "shell", "am", "force-stop", app); err != nil {
+	return app, nil
+}
+
+func (a *androidBackend) forceStop(ctx context.Context, app string) error {
+	_, err := a.run(ctx, "shell", "am", "force-stop", app)
+	return err
+}
+
+// stop closes an app and keeps its data. The opened app stays the one that relaunch and logs use.
+func (a *androidBackend) stop(ctx context.Context, app string) (protocol.Result, error) {
+	app, err := a.appFor(ctx, "stop", app)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	running := a.running(ctx, app)
+	// Sent either way, because pidof doesn't find an app's processes with names of their own.
+	if err := a.forceStop(ctx, app); err != nil {
+		return protocol.Result{}, err
+	}
+	if !running {
+		return protocol.Result{Text: app + " was not running"}, nil
+	}
+	return protocol.Result{Text: "Stopped " + app}, nil
+}
+
+func (a *androidBackend) relaunch(ctx context.Context, app string) error {
+	app, err := a.appFor(ctx, "relaunch", app)
+	if err != nil {
+		return err
+	}
+	if err := a.forceStop(ctx, app); err != nil {
 		return err
 	}
 	if err := a.launch(ctx, app); err != nil {
@@ -257,17 +295,26 @@ func (a *androidBackend) relaunch(ctx context.Context, app string) error {
 
 func (a *androidBackend) swipe(ctx context.Context, r protocol.Command) error {
 	x1, y1, x2, y2 := r.X, r.Y, r.X2, r.Y2
+	duration := swipeDuration
+	vertical := r.Direction == "up" || r.Direction == "down"
+	if vertical {
+		duration = scrollDuration
+	}
 	if x1 == 0 && x2 == 0 {
 		width, height, err := a.size(ctx)
 		if err != nil {
 			return err
 		}
-		x1, x2, y1, y2 = width*85/100, width*15/100, height/2, height/2
-		if r.Direction == "right" {
-			x1, x2 = x2, x1
+		if vertical {
+			x1, x2, y1, y2 = width/2, width/2, height*verticalSwipeBottom/100, height*verticalSwipeTop/100
+		} else {
+			x1, x2, y1, y2 = width*85/100, width*15/100, height/2, height/2
+		}
+		if r.Direction == "right" || r.Direction == "down" {
+			x1, y1, x2, y2 = x2, y2, x1, y1
 		}
 	}
-	_, err := a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", x1, y1, x2, y2, swipeDuration.Milliseconds()))
+	_, err := a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", x1, y1, x2, y2, duration.Milliseconds()))
 	return err
 }
 

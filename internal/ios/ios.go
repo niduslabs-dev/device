@@ -50,6 +50,8 @@ type iosBackend struct {
 	app string
 	// home is set from a Home press until the next open, while the runner reads SpringBoard.
 	home bool
+	// appStopped is set once stop has closed the app the runner reads, until the next open or home.
+	appStopped bool
 	// screen is the last snapshot, which is what tap coordinates come from.
 	screen []protocol.Element
 }
@@ -58,6 +60,7 @@ type iosReply struct {
 	Cold bool `json:"cold"`
 	ID   int  `json:"id"`
 	protocol.Result
+	Height  int    `json:"height"`
 	Error   string `json:"error"`
 	NotSent bool   `json:"not_sent"`
 }
@@ -379,13 +382,22 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.home && (request.Op == "tap" || request.Op == "hold" || request.Op == "fill") && !showsSystemDialog(b.screen) {
 		return protocol.Result{}, fmt.Errorf("%w: this is the home screen. Use open <bundle id> to open an app.", protocol.ErrNotSent)
 	}
+	if request.Op == "stop" {
+		return b.stop(ctx, request.App)
+	}
+	if b.appStopped && request.Op != "open" && request.Op != "relaunch" && request.Op != "home" {
+		return protocol.Result{}, fmt.Errorf("%w: %s was stopped. Use open to start an app.", protocol.ErrNotSent, b.app)
+	}
 	// launching is set when the app is started by this call before the runner sees it.
 	launching := false
 	if request.Op == "relaunch" {
 		launching = true
-		if err := b.terminate(ctx, &request); err != nil {
+		bundle, _, err := b.terminate(ctx, request.Op, request.App)
+		if err != nil {
 			return protocol.Result{}, err
 		}
+		// The runner starts it again.
+		request.Op, request.App = "open", bundle
 	} else if scheme, isURL := protocol.Scheme(request.App); request.Op == "open" && isURL {
 		bundle, err := b.appForScheme(ctx, scheme)
 		if err != nil {
@@ -440,15 +452,17 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	}
 	switch request.Op {
 	case "open":
-		b.app, b.home = request.App, false
+		b.app, b.home, b.appStopped = request.App, false, false
 		if reply.Cold || launching {
 			reply.Launch = launchQuiet
 		}
 	case "home":
-		b.home = true
+		b.home, b.appStopped = true, false
 	case "swipe":
-		reply.Inert = true
+		// What a pull starts, such as a refresh, can take a moment to show.
+		reply.Inert = request.Direction != "down"
 	case "snapshot":
+		reply.Result.Height = reply.Height
 		reply.Elements = mergeSwitches(reply.Elements)
 		b.screen = reply.Elements
 	case "tap":
@@ -487,24 +501,41 @@ func isRunning(listed []byte, bundle string) bool {
 	return false
 }
 
-// terminate stops the app to relaunch and turns the request into the open that starts it again.
-func (b *iosBackend) terminate(ctx context.Context, request *protocol.Command) error {
-	bundle := request.App
+// stop closes an app and keeps its data. The opened app stays the one that relaunch and logs use.
+func (b *iosBackend) stop(ctx context.Context, app string) (protocol.Result, error) {
+	bundle, running, err := b.terminate(ctx, "stop", app)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	if bundle == b.app && !b.home {
+		b.appStopped, b.screen = true, nil
+	}
+	if !running {
+		return protocol.Result{Text: bundle + " was not running"}, nil
+	}
+	return protocol.Result{Text: "Stopped " + bundle}, nil
+}
+
+// terminate ends the app that relaunch or stop is about: the one named, or the opened one. It
+// reports whether the app was running.
+func (b *iosBackend) terminate(ctx context.Context, op, bundle string) (_ string, running bool, err error) {
 	if bundle == "" {
 		bundle = b.app
 	}
 	if bundle == "" {
-		return fmt.Errorf("%w: open an app first, or name one: relaunch <bundle id>", protocol.ErrNotSent)
+		return "", false, fmt.Errorf("%w: open an app first, or name one: %s <bundle id>", protocol.ErrNotSent, op)
 	}
 	if strings.HasPrefix(bundle, "-") || b.simctl(ctx, "get_app_container", b.device, bundle, "app").Run() != nil {
-		return fmt.Errorf("%w: app %q is not installed on simulator %s", protocol.ErrNotSent, bundle, b.device)
+		return "", false, fmt.Errorf("%w: app %q is not installed on simulator %s", protocol.ErrNotSent, bundle, b.device)
 	}
 	output, err := b.simctl(ctx, "terminate", b.device, bundle).CombinedOutput()
-	if err != nil && !bytes.Contains(output, []byte("found nothing to terminate")) {
-		return fmt.Errorf("stop the app: %w: %s", err, strings.TrimSpace(string(output)))
+	if err != nil {
+		if bytes.Contains(output, []byte("found nothing to terminate")) {
+			return bundle, false, nil
+		}
+		return "", false, fmt.Errorf("stop the app: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	request.Op, request.App = "open", bundle
-	return nil
+	return bundle, true, nil
 }
 
 // logs reads what the opened app logged, without the lines Apple's frameworks log in its process.
@@ -698,7 +729,7 @@ func (b *iosBackend) Park(ctx context.Context) error {
 		return b.stoppedError()
 	default:
 	}
-	b.app, b.screen = "", nil
+	b.app, b.screen, b.home, b.appStopped = "", nil, false, false
 	b.sequence++
 	if _, err := fmt.Fprintf(b.conn, "{\"id\":%d,\"op\":\"reset\"}\n", b.sequence); err != nil {
 		return fmt.Errorf("send to the iOS XCTest runner: %w", err)

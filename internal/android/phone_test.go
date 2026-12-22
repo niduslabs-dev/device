@@ -103,6 +103,8 @@ func TestPhoneLockedOrOffSendsNothing(t *testing.T) {
 			{Op: "open", App: "com.example.app"},
 			{Op: "open", App: "myapp://settings"},
 			{Op: "relaunch", App: "com.example.app"},
+			{Op: "stop", App: "com.example.app"},
+			{Op: "swipe", Direction: "down"},
 			{Op: "back"},
 			{Op: "home"},
 			{Op: "hide-keyboard"},
