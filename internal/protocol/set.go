@@ -45,7 +45,7 @@ func settingNote(name, value string) string {
 
 // set changes a setting of the whole device, which the backend puts back when the session ends.
 func (e *Executor) set(ctx context.Context, name, value string) Response {
-	before, readable := e.readBefore(ctx)
+	before, readErr := e.readBefore(ctx)
 	setCtx, cancel := context.WithTimeout(ctx, actionTimeout)
 	_, err := e.Backend.Call(setCtx, Command{Op: "set", Setting: name, Value: value})
 	cancel()
@@ -55,7 +55,7 @@ func (e *Executor) set(ctx context.Context, name, value string) Response {
 	previous := e.last()
 	e.forget()
 	note := settingNote(name, value)
-	if !readable {
+	if readErr != nil {
 		// On iOS there is nothing to read before an app is opened.
 		return Response{Result: Result{Text: note}}
 	}

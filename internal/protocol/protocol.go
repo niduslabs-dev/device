@@ -92,7 +92,7 @@ func (r Request) measured() bool { return r.Frames || r.Trace != "" }
 const noKeyboard = "no keyboard is up"
 
 // Command is one operation for a backend: open, relaunch, stop, tap, hold, fill, scroll, swipe, back, hide-keyboard, set,
-// snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe with no points goes across the middle of the screen.
+// snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe or scroll with no points goes across the middle of the screen.
 // Its direction is the finger's, so a swipe up moves the content like a scroll down.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
 type Command struct {
@@ -391,6 +391,8 @@ func failure(code, format string, args ...any) Response {
 
 func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames, Trace: request.Trace}
+	// gestureRef is the element a swipe starts on, if it has one.
+	var gestureRef Element
 	switch request.Op {
 	case "see":
 		previous := e.last()
@@ -456,22 +458,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if !ok {
 			return staleRef(request.Ref)
 		}
-		var from, to point
-		var cover Element
-		var clear bool
-		if vertical(request.Direction) {
-			var room bool
-			from, to, cover, clear, room = verticalSwipePath(e.screen, element, request.Direction)
-			if clear && !room {
-				return failure("not_sent", "%s is too close to the edge of the screen to swipe %s from, so nothing was sent. Swipe from another ref, or without one.", element.Ref, request.Direction)
-			}
-		} else {
-			from, to, cover, clear = swipePath(e.screen.Elements, element, request.Direction, aimMargins[e.screen.FrameUnit])
+		var refusal Response
+		if command, refusal, ok = e.swipeOnRef(command, element); !ok {
+			return refusal
 		}
-		if !clear {
-			return coveredFailure(e.screen.Elements, element, cover)
-		}
-		command.X, command.Y, command.X2, command.Y2 = from.x, from.y, to.x, to.y
+		gestureRef = element
 	case "tap", "type", "hold":
 		element, ok := e.resolve(request.Ref)
 		if !ok {
@@ -513,10 +504,20 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		previous = printed{}
 	}
 	before := e.screen
-	if request.Expect == "" && request.Op != "open" && request.Op != "relaunch" && len(before.Elements) > 0 {
+	if isGesture(request.Op) {
+		var current Result
+		var refusal Response
+		var ok bool
+		if command, current, refusal, ok = e.clearOfKeyboard(ctx, command, gestureRef); !ok {
+			return refusal
+		}
+		if len(before.Elements) > 0 {
+			before = current
+		}
+	} else if request.Expect == "" && request.Op != "open" && request.Op != "relaunch" && len(before.Elements) > 0 {
 		// The screen may have changed by itself since it was printed. Settling compares with what
 		// is there now, or a slow action's unchanged screen would pass for its result.
-		if current, ok := e.readBefore(ctx); ok {
+		if current, err := e.readBefore(ctx); err == nil {
 			if request.Ref != "" {
 				if refusal, refused := dialogChanged(before, current); refused {
 					return refusal
@@ -616,11 +617,10 @@ func staleRef(ref string) Response {
 	return failure("stale_ref", "%s is not on the last printed screen, so nothing was sent. Run see for current refs.", ref)
 }
 
-func (e *Executor) readBefore(ctx context.Context) (Result, bool) {
+func (e *Executor) readBefore(ctx context.Context) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
-	screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
-	return screen, err == nil
+	return e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
 }
 
 func showsDialog(screen Result) bool {
@@ -656,8 +656,8 @@ func (e *Executor) holdStill(ctx context.Context, screen Result) Result {
 // a touch at its old place can land on another of the dialog's buttons. It refuses unless the same
 // dialog is up with exactly one element of that role, label and id.
 func (e *Executor) inDialog(ctx context.Context, element Element) (Element, Response, bool) {
-	screen, ok := e.readBefore(ctx)
-	if !ok {
+	screen, err := e.readBefore(ctx)
+	if err != nil {
 		return Element{}, failure("not_sent", "the system dialog could not be read again, so nothing was sent. Run see."), false
 	}
 	screen = e.holdStill(ctx, screen)

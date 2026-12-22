@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.10.1
+
+- Fixed: with the software keyboard up, `scroll` and `swipe` could start on the keyboard and type into the field. They now stay above it, in every direction, with or without a ref.
+- When the keyboard leaves too little room, nothing is sent and the output says so. `hide-keyboard` closes it.
+- The screen is read just before each of these gestures to find the keyboard. If it can't be read, nothing is sent.
+- A floating or split keyboard counts from its highest part, across the whole width.
+- On iOS, a `scroll` with the keyboard up can glide on a little after the finger lifts.
+- Seen on an Android phone. The fix hasn't run on a phone or on the iPhone simulator yet, and floating and split keyboards are untested.
+
 ## 0.10.0
 
 - New: `stop [app]` closes the opened app, or the one named, without starting it again. Its data stays. An app that isn't running is not an error: the output says so. On iOS, `open` an app before reading or tapping again.

@@ -144,14 +144,15 @@ func screenHeight(screen Result) int {
 // verticalSwipePath picks a swipe up or down that starts on a clear part of the target: at its
 // middle, or the next clear part with room to travel. clear is false when all of the target is covered,
 // with what covers its middle, and room is false when no clear part has enough room.
-func verticalSwipePath(screen Result, target Element, direction string) (from, to point, cover Element, clear, room bool) {
+// The swipe stays above limit.
+func verticalSwipePath(screen Result, target Element, direction string, limit int) (from, to point, cover Element, clear, room bool) {
 	margin := aimMargins[screen.FrameUnit]
 	_, _, cover, clear = aim(screen.Elements, target, margin)
 	if !clear {
 		return point{}, point{}, cover, false, false
 	}
 	height := float64(screenHeight(screen))
-	top, bottom := int(height*verticalEdge), int(height*(1-verticalEdge))
+	top, bottom := int(height*verticalEdge), min(int(height*(1-verticalEdge)), limit)
 	for _, fy := range aimFractions {
 		for _, fx := range aimFractions {
 			start := point{target.X + int(float64(target.Width)*fx), target.Y + int(float64(target.Height)*fy)}
@@ -188,7 +189,7 @@ func clearAround(screen []Element, target Element, x, y, margin int) bool {
 
 func coveredFailure(screen []Element, target, cover Element) Response {
 	if cover.Role == keyboardRole {
-		return failure("not_sent", "%s is under the keyboard, so nothing was sent. Scroll it above the keyboard or close the keyboard first.", target.Ref)
+		return failure("not_sent", "%s is under the keyboard, so nothing was sent. Scroll it above the keyboard, or close the keyboard with hide-keyboard.", target.Ref)
 	}
 	return failure("not_sent", "%s is under %s, so nothing was sent. Scroll until it is clear, then use its new ref.", target.Ref, describeCover(screen, cover))
 }

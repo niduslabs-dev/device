@@ -173,3 +173,30 @@ func TestMeasuredTapIsRefusedBeforeTheRunner(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestAScrollWithPointsGoesToTheRunnerAsASwipe(t *testing.T) {
+	points := protocol.Command{X: 200, Y: 480, X2: 200, Y2: 130}
+	for _, test := range []struct{ op, direction, wantOp, wantDirection string }{
+		{"scroll", "down", "swipe", "up"},
+		{"scroll", "up", "swipe", "down"},
+		{"swipe", "down", "swipe", "down"},
+	} {
+		command := points
+		command.Op, command.Direction = test.op, test.direction
+		want := points
+		want.Op, want.Direction = test.wantOp, test.wantDirection
+		if got := forRunner(command); got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	}
+	plain := protocol.Command{Op: "scroll", Direction: "down"}
+	if got := forRunner(plain); got != plain {
+		t.Fatalf("a scroll without points became %+v", got)
+	}
+	backend, sent := fakeRunner(t)
+	points.Op, points.Direction = "scroll", "up"
+	result, err := backend.Call(context.Background(), points)
+	if op := <-sent; err != nil || !result.Inert || op != "swipe" {
+		t.Fatalf("sent %s, %+v, %v", op, result, err)
+	}
+}

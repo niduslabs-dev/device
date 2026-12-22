@@ -93,3 +93,14 @@ func TestVerticalSwipesStayInTheMiddleOfTheScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestAScrollWithPointsGoesThere(t *testing.T) {
+	a, calls := openFakeEmulator(t, "")
+	result, err := a.Call(context.Background(), protocol.Command{Op: "scroll", Direction: "down", X: 500, Y: 1200, X2: 500, Y2: 600})
+	if err != nil || !result.Inert {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if strings.Count(calls(), "helper swipe") != 1 || !strings.Contains(calls(), "helper swipe 500 1200 500 600 400\n") {
+		t.Fatalf("calls:\n%s", calls())
+	}
+}

@@ -31,7 +31,7 @@ device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
                                  --trace: save a Perfetto trace of the tap (Android)
 device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
-device <id> scroll up|down
+device <id> scroll up|down       scroll and swipe stay above the keyboard
 device <id> swipe left|right|up|down [<ref>]
                                  the way the finger moves: down pulls to refresh or closes a sheet
 device <id> install <path>       a .app on the simulator, an .apk on Android

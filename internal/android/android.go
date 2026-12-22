@@ -202,7 +202,7 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		_, err := a.helper.input(ctx, fmt.Sprintf("text %d %d %s", r.X, r.Y, text))
 		return protocol.Result{}, err
 	case "scroll":
-		err := a.scroll(ctx, r.Direction)
+		err := a.scroll(ctx, r)
 		return protocol.Result{Inert: err == nil}, err
 	case "back", "home":
 		_, err := a.helper.input(ctx, r.Op)
@@ -419,13 +419,17 @@ func (a *androidBackend) size(ctx context.Context) (width, height int, err error
 	return width, height, nil
 }
 
-func (a *androidBackend) scroll(ctx context.Context, direction string) error {
+func (a *androidBackend) scroll(ctx context.Context, r protocol.Command) error {
+	if r.X2 != 0 {
+		_, err := a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", r.X, r.Y, r.X2, r.Y2, scrollDuration.Milliseconds()))
+		return err
+	}
 	width, height, err := a.size(ctx)
 	if err != nil {
 		return err
 	}
 	from, to := height*7/10, height*3/10
-	if direction == "up" {
+	if r.Direction == "up" {
 		from, to = to, from
 	}
 	_, err = a.helper.input(ctx, fmt.Sprintf("swipe %d %d %d %d %d", width/2, from, width/2, to, scrollDuration.Milliseconds()))

@@ -433,7 +433,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	payload, err := json.Marshal(struct {
 		ID int `json:"id"`
 		protocol.Command
-	}{b.sequence, request})
+	}{b.sequence, forRunner(request)})
 	if err != nil {
 		return protocol.Result{}, err
 	}
@@ -476,6 +476,21 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = true
 	}
 	return reply.Result, nil
+}
+
+// forRunner is the command as the XCTest runner takes it. Its scroll picks its own points, so a scroll
+// that has points goes as a swipe, whose direction is the finger's.
+func forRunner(command protocol.Command) protocol.Command {
+	if command.Op != "scroll" || command.X2 == 0 {
+		return command
+	}
+	command.Op = "swipe"
+	if command.Direction == "down" {
+		command.Direction = "up"
+	} else {
+		command.Direction = "down"
+	}
+	return command
 }
 
 func showsSystemDialog(screen []protocol.Element) bool {
