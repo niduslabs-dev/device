@@ -54,6 +54,11 @@ func window(name, columns string, frames ...frame) string {
 				value = f.deadline
 			case "GpuCompleted":
 				value = f.drawn
+			case "HandleInputStart":
+				value = f.began
+			case "FrameStartTime":
+				// Android 12 to 15 have the frame interval under this name.
+				value = 16_666_667
 			}
 			fmt.Fprintf(&out, "%d,", value)
 		}
@@ -117,6 +122,42 @@ func TestFramesAreLateByAndroidsDeadline(t *testing.T) {
 	without := strings.Replace(columns13, "FrameDeadline,", "", 1)
 	if got := measure(t, twice(window("app/Main", without, drawn(10, 40, 0)))); got.Drawn != 1 || got.LongestMS != 40 || got.Late != 0 || got.NoDeadline != 1 {
 		t.Errorf("no deadline column: %+v", got)
+	}
+}
+
+func TestLongestFrameSaysHowLongItWaited(t *testing.T) {
+	began := func(f frame, after int64) frame {
+		f.began = f.intended + after
+		return f
+	}
+	long := drawn(20, 85, 0)
+	for _, test := range []struct {
+		name  string
+		began int64
+		want  float64
+	}{
+		{name: "busy", began: long.intended + 34*ms, want: 34},
+		{name: "the whole frame", began: long.completed, want: 85},
+		{name: "zero", began: 0},
+		{name: "before it was due", began: long.intended - 1},
+		{name: "when it was due", began: long.intended},
+		{name: "after it finished", began: long.completed + 1},
+		{name: "overflowed", began: -9223372036854775000},
+	} {
+		long.began = test.began
+		// The shorter frames waited too, on either side of the longest, and must not be the ones told.
+		frames := []frame{began(drawn(4, 12, 0), 11*ms), long, began(drawn(120, 24, 0), 20*ms), began(drawn(-5, 90, 0), 80*ms), began(drawn(200, 110, 1), 90*ms)}
+		for _, columns := range []string{columns13, columns16} {
+			got := measure(t, twice(window("app/Main", columns, frames...)))
+			want := protocol.Frames{WindowMS: 1800, Drawn: 3, Late: 1, LongestMS: 85, LongestAt: 20, LongestWaitMS: test.want, FirstAt: 4, LastAt: 144, Early: 1, EarlyLongest: 90, Marked: 1, MarkedLongest: 110}
+			if got != want {
+				t.Errorf("%s:\ngot  %+v\nwant %+v", test.name, got, want)
+			}
+		}
+	}
+	without := strings.Replace(columns13, "HandleInputStart,", "", 1)
+	if got := measure(t, twice(window("app/Main", without, began(drawn(20, 85, 0), 34*ms)))); got.Drawn != 1 || got.LongestMS != 85 || got.Late != 1 || got.LongestWaitMS != 0 {
+		t.Errorf("no column: %+v", got)
 	}
 }
 

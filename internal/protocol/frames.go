@@ -42,7 +42,10 @@ type Frames struct {
 	// LongestMS counts from when the frame was due, LongestAt, so it has the wait for a busy main thread.
 	LongestMS float64 `json:"longest_ms,omitempty"`
 	LongestAt float64 `json:"longest_at_ms,omitempty"`
-	FirstAt   float64 `json:"first_at_ms,omitempty"`
+	// LongestWaitMS is the part of LongestMS before the app started on the frame. It is left out if
+	// it isn't known.
+	LongestWaitMS float64 `json:"longest_wait_ms,omitempty"`
+	FirstAt       float64 `json:"first_at_ms,omitempty"`
 	// LastAt is when the last frame finished.
 	LastAt float64 `json:"last_at_ms,omitempty"`
 	// Early is the frames already under way at the tap, and Marked the ones Android marks as not
@@ -57,6 +60,9 @@ type Frames struct {
 }
 
 const millisPerSecond = 1000.0
+
+// leastWaitMS is the shortest wait that is printed. An idle app also takes a moment to start a frame.
+const leastWaitMS = 2.0
 
 func plural(count int, one, many string) string {
 	if count == 1 {
@@ -84,7 +90,11 @@ func (f Frames) Lines() string {
 			late += fmt.Sprintf(" (display at %.0f Hz when read)", f.RefreshHz)
 		}
 		fmt.Fprintf(&out, "frames   %d drawn by %s in the %s, %s\n", f.Drawn, f.App, window, late)
-		fmt.Fprintf(&out, "longest  %.1f ms from when it was due, %.0f ms after the tap\n", f.LongestMS, f.LongestAt)
+		fmt.Fprintf(&out, "longest  %.1f ms from when it was due, %.0f ms after the tap", f.LongestMS, f.LongestAt)
+		if f.LongestWaitMS >= leastWaitMS {
+			fmt.Fprintf(&out, ". The app was busy for %.1f ms of it before starting.", f.LongestWaitMS)
+		}
+		out.WriteString("\n")
 		fmt.Fprintf(&out, "         first frame was due at %.0f ms, last finished at %.0f ms. A freeze between frames is not counted as a slow frame.\n", f.FirstAt, f.LastAt)
 	}
 	if f.NoDeadline > 0 {

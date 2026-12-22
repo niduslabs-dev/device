@@ -105,3 +105,22 @@ longest  85.3 ms from when it was due, 12 ms after the tap
 		t.Fatalf("no frames reads as no freeze:\n%s", got)
 	}
 }
+
+func TestLongestFrameLineSaysTheWait(t *testing.T) {
+	const line = "longest  83.3 ms from when it was due, 212 ms after the tap"
+	for wait, want := range map[float64]string{
+		34:                line + ". The app was busy for 34.0 ms of it before starting.\n",
+		leastWaitMS:       line + ". The app was busy for 2.0 ms of it before starting.\n",
+		leastWaitMS - 0.1: line + "\n",
+		0:                 line + "\n",
+	} {
+		frames := Frames{App: "a.b", WindowMS: 1800, Drawn: 2, LongestMS: 83.3, LongestAt: 212, LongestWaitMS: wait}
+		if got := frames.Lines(); !strings.Contains(got, want) || strings.Contains(got, "busy") != (wait >= leastWaitMS) {
+			t.Errorf("wait %v:\n%s", wait, got)
+		}
+		body, _ := json.Marshal(frames)
+		if strings.Contains(string(body), "longest_wait_ms") != (wait > 0) {
+			t.Errorf("wait %v: %s", wait, body)
+		}
+	}
+}

@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.12.0
+
+- `tap --frames` says how much of the longest frame was the app being busy before it started on that frame: `The app was busy for 34.0 ms of it before starting.`
+- A wait under 2 ms is not printed. `--json` has any known wait as `longest_wait_ms`. When Android doesn't give a usable time, both leave it out.
+- Which frames count, the late count and the other numbers are the same as before.
+- The wait has not run on a real device yet, phone or emulator. Where it comes from was read in the source of Android 13 and 16, and it is tested with made-up frame lists.
+
 ## 0.11.0
 
 - New: `device use ios|android --as <name> --keep 30m`. The session may then go that long without a `device` call before the device is freed. It is for an agent that drives the device with its own touch tool in between. Without it the limit stays 10 minutes.

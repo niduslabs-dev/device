@@ -123,7 +123,10 @@ func (a *androidBackend) framesAfter(ctx context.Context, touched string) (proto
 }
 
 // frame is one line of a frame list. Times are nanoseconds of uptime.
-type frame struct{ flags, intended, synced, completed, deadline, drawn int64 }
+//
+// began is when the app's main thread started on the frame, from HandleInputStart. Don't read
+// FrameStartTime for it: Android 12 to 15 print that name above the frame interval (FrameInfo.cpp).
+type frame struct{ flags, intended, synced, completed, deadline, drawn, began int64 }
 
 // noDeadline is what Android writes when it doesn't know a frame's deadline.
 const noDeadline = math.MaxInt64
@@ -143,6 +146,14 @@ func (f frame) late() (late, known bool) {
 func (f frame) finished() bool { return f.completed >= f.synced && f.completed > f.intended }
 
 func (f frame) took() int64 { return f.completed - f.intended }
+
+// waited is how much of took passed before the app started on the frame. It is zero if not known.
+func (f frame) waited() int64 {
+	if f.began <= f.intended || f.began > f.completed {
+		return 0
+	}
+	return f.began - f.intended
+}
 
 // frameWindowList is the frame list of one window of the app, such as an activity or a dialog.
 type frameWindowList struct {
@@ -219,6 +230,7 @@ func measureFrames(output string, touch int64) (protocol.Frames, error) {
 			}
 			if took > result.LongestMS {
 				result.LongestMS, result.LongestAt = took, after(f.intended)
+				result.LongestWaitMS = float64(f.waited()) / millisecond
 			}
 		}
 	}
@@ -254,8 +266,8 @@ func parseFrameLists(output string) ([]frameWindowList, error) {
 				}
 				columns = append(columns, column)
 			}
-			// Without these a frame still has its time, but not whether it was late.
-			columns = append(columns, slices.Index(names, "FrameDeadline"), slices.Index(names, "GpuCompleted"))
+			// Without these a frame still has its time, but not whether it was late or how long it waited.
+			columns = append(columns, slices.Index(names, "FrameDeadline"), slices.Index(names, "GpuCompleted"), slices.Index(names, "HandleInputStart"))
 		default:
 			if f, ok := parseFrame(strings.Split(line, ","), columns); ok {
 				window := &windows[len(windows)-1]
@@ -267,7 +279,7 @@ func parseFrameLists(output string) ([]frameWindowList, error) {
 }
 
 func parseFrame(fields []string, columns []int) (frame, bool) {
-	var values [6]int64
+	var values [7]int64
 	for index, column := range columns {
 		if column < 0 {
 			continue
@@ -281,5 +293,5 @@ func parseFrame(fields []string, columns []int) (frame, bool) {
 		}
 		values[index] = value
 	}
-	return frame{flags: values[0], intended: values[1], synced: values[2], completed: values[3], deadline: values[4], drawn: values[5]}, true
+	return frame{flags: values[0], intended: values[1], synced: values[2], completed: values[3], deadline: values[4], drawn: values[5], began: values[6]}, true
 }

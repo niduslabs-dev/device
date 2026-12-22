@@ -33,6 +33,7 @@ Using one:
 - `tap <ref> --frames` reports how long the opened app took for each frame in the 1.8 s after the tap.
   - A frame is late when it missed the deadline Android gave it. That can be longer than one refresh, so a frame of 20 ms at 60 Hz may be on time. Frames held up behind a slow one can be late too.
   - The longest frame counts from when it was due, so it includes the wait for a busy app. Perfetto's frames start after that wait.
+  - When that wait was 2 ms or more, the line says how long it was. `--json` has any known wait as `longest_wait_ms`. If Android doesn't give a usable time, it is left out.
   - Frames already under way at the tap, and ones Android marks as not normal (such as a window's first), are listed apart and not counted.
   - A window that closes during the 1.8 s takes its frames with it.
   - A display over 60 Hz that animates all the time can draw more than the 120 frames Android keeps per window. The output then says the first ones are missing.
@@ -66,7 +67,7 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
 16. **A dev build, if handy.** `adb -s <serial> reverse tcp:8081 tcp:8081`, open the app, `dp $id react`.
 17. **Frame times.** Open an app and animate something, then:
     - `dp $id tap <ref> --frames` on a row that opens a new screen: it should count frames and name the display's real rate (Developer options > Show refresh rate).
-    - Tap something known to freeze for about 100 ms: the longest frame should be about that long, and counted as late.
+    - Tap something known to freeze for about 100 ms: the longest frame should be about that long, and counted as late. If the freeze held the frame up, the line should also say how long the app was busy before starting.
     - Scroll-like animations that look smooth should have few or no late frames, and none with an unknown deadline.
     - Tap a control on a still screen, wait 5 s, tap it again: the first frame should start within about 50 ms of the tap. Android 13's source says a frame after a skipped one can be missing from the list after a stats reset. We don't reset, so none should be missing.
     - `dp $id perf` before and after: its count should keep growing.
@@ -130,7 +131,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
 - `stop` and `swipe up|down` on a phone, whether the swipe is long enough to refresh there included.
 - `set` on a phone. That a dark theme schedule keeps its times is not checked anywhere, and a manufacturer may keep its own dark theme or font setting.
-- `tap --frames` on a phone. The meaning of the columns, deadlines and flags, the 120 frame list, the shared clock and the wait for a busy main thread come from the source of Android 13 and 16.
+- `tap --frames` on a phone. The meaning of the columns, deadlines and flags, the 120 frame list, the shared clock, the wait for a busy main thread and the wait before the longest frame come from the source of Android 13 and 16.
 - `tap --trace` on a phone. That the shell user may trace every source in the config, and that `--background-wait` works as in Android 13's source.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".
 - Always-on display counts as screen off.
