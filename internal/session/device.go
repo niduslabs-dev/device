@@ -43,16 +43,12 @@ type found struct {
 }
 
 // resolveTarget turns ios or android into the one running device of that kind.
-func resolveTarget(target string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), discoverTimeout)
+func resolveTarget(ctx context.Context, target string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
 	defer cancel()
 	switch target {
 	case "ios":
-		output, err := exec.CommandContext(ctx, "xcrun", "simctl", "list", "devices", "booted", "--json").Output()
-		if err != nil {
-			return "", fmt.Errorf("list booted simulators: %w", err)
-		}
-		devices, err := parseSimulators(output)
+		devices, err := listSimulators(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -78,6 +74,36 @@ func resolveTarget(target string) (string, error) {
 		}
 	}
 	return device, nil
+}
+
+// checkPresent explains a device that can't be used now. An error that is not an *Error means the
+// devices could not be listed.
+func checkPresent(ctx context.Context, device string) error {
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	defer cancel()
+	if serial, ok := strings.CutPrefix(device, "android:"); ok {
+		devices, err := listAndroid(ctx)
+		if err != nil {
+			return err
+		}
+		return checkAndroid(devices, serial)
+	}
+	devices, err := listSimulators(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(devices, func(d found) bool { return strings.EqualFold(d.device, device) }) {
+		return &Error{Code: "no_device", Message: fmt.Sprintf("%s is not a booted iOS simulator. Boot it first.", device)}
+	}
+	return nil
+}
+
+func listSimulators(ctx context.Context) ([]found, error) {
+	output, err := exec.CommandContext(ctx, "xcrun", "simctl", "list", "devices", "booted", "--json").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list booted simulators: %w", err)
+	}
+	return parseSimulators(output)
 }
 
 func parseSimulators(data []byte) ([]found, error) {
@@ -289,7 +315,7 @@ func samePhoneOnce(devices []adbDevice, serialNumber func(serial string) string)
 	return listed
 }
 
-// checkAndroid explains a named phone that isn't ready, before a session is started for it.
+// checkAndroid explains a named device that isn't ready, before a session is started for it.
 func checkAndroid(devices []adbDevice, serial string) error {
 	for _, device := range devices {
 		if device.serial == serial {
@@ -298,6 +324,9 @@ func checkAndroid(devices []adbDevice, serial string) error {
 			}
 			return nil
 		}
+	}
+	if strings.HasPrefix(serial, "emulator-") {
+		return &Error{Code: "no_device", Message: fmt.Sprintf("adb doesn't see %s. Start the emulator first.", serial)}
 	}
 	return &Error{Code: "no_device", Message: fmt.Sprintf("adb doesn't see %s. Plug the phone in with a data cable and turn on USB debugging.", serial)}
 }

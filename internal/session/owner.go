@@ -22,6 +22,9 @@ type Status struct {
 	// Keep is how long the session may go without a call, such as 30m, if it asked for more than
 	// the default.
 	Keep string `json:"keep,omitempty"`
+	// Waiting names who waits for the device with --wait, first in line first. The command fills it
+	// in; a runner doesn't know the queue.
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 const (
@@ -36,13 +39,26 @@ const (
 	opUnreserved  = "unreserved"
 )
 
-// Describe says in one line who holds the device.
-func (s Status) Describe(now time.Time) string {
-	owner := "another session"
+func (s Status) holder() string {
 	if s.Owner != "" {
-		owner = fmt.Sprintf("%q", s.Owner)
+		return fmt.Sprintf("%q", s.Owner)
 	}
-	line := fmt.Sprintf("%s is taken by %s", s.Device, owner)
+	return "another session"
+}
+
+// Describe says in one line who holds the device and who waits for it.
+func (s Status) Describe(now time.Time) string {
+	if len(s.Waiting) == 0 {
+		return s.describeHolder(now)
+	}
+	if !s.Reserved {
+		return fmt.Sprintf("%s is free, next in line: %s", s.Device, quoted(s.Waiting))
+	}
+	return s.describeHolder(now) + ". Waiting: " + quoted(s.Waiting)
+}
+
+func (s Status) describeHolder(now time.Time) string {
+	line := fmt.Sprintf("%s is taken by %s", s.Device, s.holder())
 	if !s.Since.IsZero() {
 		line += " for " + span(now.Sub(s.Since))
 	}
@@ -81,6 +97,15 @@ func writeOwner(path string, view Status) error {
 		return err
 	}
 	return writeFileAtomically(path, data)
+}
+
+func readOwner(lockpath string) (Status, error) {
+	var view Status
+	data, err := os.ReadFile(ownerPath(lockpath))
+	if err != nil {
+		return view, err
+	}
+	return view, json.Unmarshal(data, &view)
 }
 
 // closeReservation closes the backend and removes the owner record. A failed close keeps the record.

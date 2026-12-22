@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.13.0
+
+- New: `device use ios|android --as <name> --wait 10m` waits for a taken device and reserves it when it is your turn. It takes up to 1 hour and works with `--keep` and `--json`.
+- First come, first served. While someone waits, a `use` without `--wait` is refused with exit status 3, even when the device is free for a moment.
+- While waiting, stderr says who holds the device and your place in line, again only when that changes. stdout has only the id.
+- `device` lists who is waiting, in order. `--json` has it as `waiting`. A device that is free but waited for is listed too, with `"reserved": false`.
+- When the time runs out, the exit status is 3 and the `--json` code is `wait_timeout`. The limit is on the waiting: a start that has begun is finished.
+- Ctrl-C and SIGTERM end the wait with exit status 130 and 143, and nothing stays reserved. If the session was just starting, the device can stay reserved for a moment before it frees itself. The message says so.
+- A waiter that is killed drops out by itself. If the device goes away, the wait stops and says so.
+- If the id can't be printed, `use` now ends the session instead of leaving the device reserved.
+- Older versions of `device` don't know the queue and can jump it.
+- This has not run on a real simulator, emulator or phone yet. It is tested with real processes and a stand-in for the device.
+
 ## 0.12.0
 
 - `tap --frames` says how much of the longest frame was the app being busy before it started on that frame: `The app was busy for 34.0 ms of it before starting.`

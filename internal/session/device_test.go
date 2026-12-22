@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,7 +75,7 @@ func TestResolveAndroidWiFi(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			asked := fakeADB(t, lynx, test.lines...)
-			device, err := resolveTarget("android")
+			device, err := resolveTarget(context.Background(), "android")
 			if test.code == "" {
 				if err != nil || device != test.device {
 					t.Fatalf("got %q, %v", device, err)
@@ -136,7 +137,7 @@ func TestResolveAndroid(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			fakeDevices(t, test.lines...)
-			device, err := resolveTarget(test.target)
+			device, err := resolveTarget(context.Background(), test.target)
 			if test.code == "" {
 				if err != nil || device != test.device {
 					t.Fatalf("got %q, %v", device, err)
@@ -157,7 +158,7 @@ func TestResolveAndroid(t *testing.T) {
 
 func TestNamedEmulatorDoesNotListDevices(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if device, err := resolveTarget("android:emulator-5554"); err != nil || device != "android:emulator-5554" {
+	if device, err := resolveTarget(context.Background(), "android:emulator-5554"); err != nil || device != "android:emulator-5554" {
 		t.Fatalf("got %q, %v", device, err)
 	}
 }

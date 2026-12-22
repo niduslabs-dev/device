@@ -24,9 +24,10 @@ import (
 const defaultMetroPort = 8081
 
 const usage = `device                           who has what
-device use ios|android --as <name> [--keep <duration>]
+device use ios|android --as <name> [--keep <duration>] [--wait <duration>]
                                  reserve a device, prints a short id. It is freed after 10m with
-                                 no calls; --keep 30m waits longer, up to 1h
+                                 no calls; --keep 30m makes that longer, up to 1h.
+                                 If it is taken, --wait 10m queues for it, up to 1h
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
 device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
                                  --frames: how long the app's frames took after the tap (Android)
@@ -71,6 +72,7 @@ type command struct {
 	target  string
 	owner   string
 	keep    time.Duration
+	wait    time.Duration
 	request protocol.Request
 }
 
@@ -81,9 +83,9 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout, last, port, trace, keep string
+	var expect, owner, timeout, last, port, trace, keep, wait string
 	var frames bool
-	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep bool
+	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep, hasWait bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -95,7 +97,7 @@ func parse(args []string) (command, error) {
 			parsed.json = true
 		case argument == "--frames":
 			frames = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -119,6 +121,8 @@ func parse(args []string) (command, error) {
 				trace, hasTrace = value, true
 			case "--keep":
 				keep, hasKeep = value, true
+			case "--wait":
+				wait, hasWait = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -135,7 +139,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep {
+		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep || hasWait {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -144,7 +148,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "update" {
-		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep || hasWait {
 			return parsed, usageError("usage: device update [version]")
 		}
 		parsed.verb = "update"
@@ -155,7 +159,7 @@ func parse(args []string) (command, error) {
 	}
 	if words[0] == "use" {
 		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort || frames || hasTrace {
-			return parsed, usageError("usage: device use ios|android --as <name> [--keep <duration>]")
+			return parsed, usageError("usage: device use ios|android --as <name> [--keep <duration>] [--wait <duration>]")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
 		if hasKeep {
@@ -164,9 +168,15 @@ func parse(args []string) (command, error) {
 				return parsed, err
 			}
 		}
+		if hasWait {
+			var err error
+			if parsed.wait, err = session.ParseWait(wait); err != nil {
+				return parsed, err
+			}
+		}
 		return parsed, nil
 	}
-	if len(words) < 2 || hasOwner || hasKeep {
+	if len(words) < 2 || hasOwner || hasKeep || hasWait {
 		return parsed, usageError(usage)
 	}
 	parsed.id, parsed.verb = words[0], words[1]
@@ -326,6 +336,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stderr, message)
 	}
+	if coded != nil && coded.Exit != 0 {
+		return coded.Exit
+	}
 	if code == "busy" {
 		return exitBusy
 	}
@@ -370,23 +383,7 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		if err := checkHost(runtime.GOOS, parsed.target); err != nil {
 			return err
 		}
-		id, device, err := session.Use(parsed.target, parsed.owner, parsed.keep)
-		if err != nil {
-			return err
-		}
-		problem := session.Problem(id)
-		if parsed.json {
-			reserved := map[string]string{"id": id, "device": device}
-			if problem != "" {
-				reserved["problem"] = problem
-			}
-			return writeJSON(stdout, reserved)
-		}
-		if problem != "" {
-			fmt.Fprintln(stderr, problem)
-		}
-		fmt.Fprintln(stdout, id)
-		return nil
+		return reserve(parsed, stdout, stderr)
 	case "done":
 		device, err := session.Done(parsed.id)
 		if err != nil {
@@ -432,6 +429,38 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		return errReported
 	}
 	return nil
+}
+
+func reserve(parsed command, stdout, stderr io.Writer) error {
+	ctx := context.Background()
+	var id, device string
+	var err error
+	if parsed.wait == 0 {
+		id, device, err = session.Use(parsed.target, parsed.owner, parsed.keep)
+	} else {
+		ctx = session.StopSignals()
+		id, device, err = session.UseWhenFree(ctx, parsed.target, parsed.owner, parsed.keep, parsed.wait, func(line string) {
+			fmt.Fprintln(stderr, line)
+		})
+	}
+	if err != nil {
+		return err
+	}
+	return session.Deliver(ctx, id, func() error {
+		problem := session.Problem(id)
+		if parsed.json {
+			reserved := map[string]string{"id": id, "device": device}
+			if problem != "" {
+				reserved["problem"] = problem
+			}
+			return writeJSON(stdout, reserved)
+		}
+		if problem != "" {
+			fmt.Fprintln(stderr, problem)
+		}
+		_, err := fmt.Fprintln(stdout, id)
+		return err
+	})
 }
 
 // checkHost refuses a target that this operating system can't drive.

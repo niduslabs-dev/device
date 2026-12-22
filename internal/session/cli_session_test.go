@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,12 +23,18 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv(fixtureWaiter) != "" {
+		os.Exit(waitAsProcess())
+	}
 	os.Exit(m.Run())
 }
 
 // openProbeBackend's screen reports what a child process of the runner can see. A device that is
 // an iOS simulator gets a backend that can be kept warm.
 func openProbeBackend(device string, _ *os.File) (protocol.Backend, error) {
+	if slow, err := time.ParseDuration(os.Getenv(fixtureSlowStart)); err == nil {
+		time.Sleep(slow)
+	}
 	if strings.HasPrefix(device, "ios:") {
 		dir, err := stateDir()
 		if err != nil {
@@ -59,14 +64,6 @@ func useFixture(t *testing.T, idle string) string {
 	t.Setenv("NIDUS_DEVICE_TEST_IDLE", idle)
 	t.Setenv(fixtureRunner, "1")
 	return dir
-}
-
-func codeOf(err error) string {
-	var coded *Error
-	if errors.As(err, &coded) {
-		return coded.Code
-	}
-	return ""
 }
 
 func TestSessionLifecycle(t *testing.T) {

@@ -6,6 +6,7 @@ device=$1
 serial=emulator-5554
 work=$(mktemp -d)
 id=
+waiter=
 
 # The setting that shows the software keyboard next to a hardware one, while the check changes it.
 hard_keyboard=
@@ -20,6 +21,7 @@ restore_hard_keyboard() {
 
 finish() {
     restore_hard_keyboard || true
+    [ -z "$waiter" ] || kill "$waiter" 2>/dev/null || true
     [ -z "$id" ] || timeout 60 "$device" "$id" done >/dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -294,6 +296,23 @@ id=$(timeout 90 "$device" use android --as survivor)
 echo "reserved again after $((SECONDS - killed))s"
 settings_are custom_schedule 1.0 "after the next use"
 has "$serial is taken by \"survivor\"" "$("$device")"
+d see >/dev/null
+
+step "a second session waits for its turn"
+timeout 120 "$device" use android --as waiter --wait 90s >"$work/waiter" 2>"$work/waiting" &
+waiter=$!
+for _ in $(seq 20); do
+    grep -q 'Waiting: "waiter"' <<< "$("$device")" && break
+    sleep 0.5
+done
+has "taken by \"survivor\".*Waiting: \"waiter\"" "$("$device")"
+d done
+id=
+wait "$waiter" || fail "the waiter did not get the device: $(cat "$work/waiting")"
+waiter=
+id=$(cat "$work/waiter")
+cat "$work/waiting"
+has "$serial is taken by \"waiter\"" "$("$device")"
 d see >/dev/null
 d done
 id=

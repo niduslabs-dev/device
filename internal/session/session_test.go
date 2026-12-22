@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -168,7 +169,7 @@ func TestStatusAfterRunnerIsKilled(t *testing.T) {
 	owner.Wait()
 
 	held := Status{Device: device, Owner: "test", Op: "unavailable", Reserved: true}
-	if status, err := statusWithoutSocket(device, lockpath); err != nil || status != held {
+	if status, err := statusWithoutSocket(device, lockpath); err != nil || !reflect.DeepEqual(status, held) {
 		t.Fatalf("with a child holding the lock: %+v, %v", status, err)
 	}
 	if err := child.Kill(); err != nil {
@@ -178,7 +179,7 @@ func TestStatusAfterRunnerIsKilled(t *testing.T) {
 	free := Status{Device: device, Op: "unreserved"}
 	for {
 		status, err := statusWithoutSocket(device, lockpath)
-		if err == nil && status == free {
+		if err == nil && reflect.DeepEqual(status, free) {
 			break
 		}
 		if ctx.Err() != nil {

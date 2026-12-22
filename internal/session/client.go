@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +35,8 @@ const (
 type Error struct {
 	Code    string
 	Message string
+	// Exit is the command's exit status, or 0 for the usual one.
+	Exit int
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -40,21 +44,35 @@ func (e *Error) Error() string { return e.Message }
 // Use reserves a device in a detached runner process and returns the session id once it is ready.
 // keep is how long the session may go without a call, or 0 for the default.
 func Use(target, owner string, keep time.Duration) (id, device string, err error) {
-	if strings.TrimSpace(owner) == "" {
-		return "", "", &Error{Code: "usage", Message: "Say who is using the device: device use ios|android --as <name>"}
+	if err := checkUse(owner, keep); err != nil {
+		return "", "", err
 	}
-	if keep != 0 {
-		if err := checkKeep(keep); err != nil {
-			return "", "", err
-		}
-	}
-	if device, err = resolveTarget(target); err != nil {
+	if device, err = resolveTarget(context.Background(), target); err != nil {
 		return "", "", err
 	}
 	return useResolved(device, owner, keep)
 }
 
+func checkUse(owner string, keep time.Duration) error {
+	if strings.TrimSpace(owner) == "" {
+		return &Error{Code: "usage", Message: "Say who is using the device: device use ios|android --as <name>"}
+	}
+	if keep != 0 {
+		return checkKeep(keep)
+	}
+	return nil
+}
+
 func useResolved(device, owner string, keep time.Duration) (id, _ string, err error) {
+	if err := errQueued(device); err != nil {
+		return "", "", err
+	}
+	return start(context.Background(), device, owner, keep)
+}
+
+// start runs a session's runner and waits until it is ready. If ctx ends first, the reservation is
+// given up.
+func start(ctx context.Context, device, owner string, keep time.Duration) (id, _ string, err error) {
 	dir, err := stateDir()
 	if err != nil {
 		return "", "", err
@@ -100,8 +118,13 @@ func useResolved(device, owner string, keep time.Duration) (id, _ string, err er
 	}
 
 	readEnd.SetReadDeadline(time.Now().Add(useTimeout))
+	defer context.AfterFunc(ctx, func() { readEnd.SetReadDeadline(time.Now()) })()
 	var message readiness
-	if err := json.NewDecoder(readEnd).Decode(&message); err != nil {
+	err = json.NewDecoder(readEnd).Decode(&message)
+	if ctx.Err() != nil {
+		return "", "", stoppedError(ctx, abandon(command, readEnd, id))
+	}
+	if err != nil {
 		command.Process.Signal(syscall.SIGTERM)
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			return "", "", &Error{Code: "use_failed", Message: fmt.Sprintf("%s was not ready after %s. Log: %s", device, span(useTimeout), logPath)}
@@ -113,6 +136,30 @@ func useResolved(device, owner string, keep time.Duration) (id, _ string, err er
 		return "", "", &Error{Code: message.Code, Message: message.Error}
 	}
 	return id, device, command.Process.Release()
+}
+
+// abandon gives up a session whose runner may be anywhere in its start. The runner is not killed,
+// because a warm one it is taking over would stay reserved. Without a reader for its report it ends
+// the session itself. If it reported just before, the session's record is there and done ends it.
+// It returns what to say about the device.
+func abandon(command *exec.Cmd, readEnd *os.File, id string) string {
+	readEnd.Close()
+	if current, err := readRecord(id); err == nil && current.Ended == "" {
+		if freed, outcome := giveUp(id); freed {
+			return outcome
+		}
+	}
+	exited := make(chan struct{})
+	go func() {
+		command.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+		return nothingReserved
+	case <-time.After(abandonWait):
+		return stillStarting
+	}
 }
 
 // Call runs one request in a session. A failed action comes back in the response; the error is
@@ -165,6 +212,11 @@ func Done(id string) (device string, err error) {
 	if err != nil {
 		return "", err
 	}
+	_, lockpath, err := paths(session.Device)
+	if err != nil {
+		return "", err
+	}
+	before, beforeErr := readOwner(lockpath)
 	status, _, err := send(sock, "POST", "/release?warm=1", session.Token, nil, doneTimeout+parkTimeout)
 	if unreachable(err) || status == http.StatusUnauthorized {
 		return "", endedError(id)
@@ -176,16 +228,15 @@ func Done(id string) (device string, err error) {
 	if status == http.StatusOK {
 		return session.Device, nil
 	}
-	_, lockpath, err := paths(session.Device)
-	if err != nil {
-		return "", err
-	}
 	for deadline := time.Now().Add(doneTimeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		held, err := lockHeld(lockpath)
 		if err != nil {
 			return "", err
 		}
-		if !held {
+		// The next in line can take the lock between two looks. Its owner record has another start.
+		after, ownerErr := readOwner(lockpath)
+		taken := beforeErr == nil && ownerErr == nil && !after.Since.Equal(before.Since)
+		if !held || taken {
 			if problem := Problem(id); problem != "" {
 				return "", &Error{Code: "not_restored", Message: "Released " + session.Device + ", but " + problem}
 			}
@@ -224,7 +275,7 @@ func endedError(id string) error {
 	return errEnded(id, record{Ended: endedStopped})
 }
 
-// List returns the devices that are reserved now.
+// List returns the devices that are reserved now or waited for.
 func List() ([]Status, error) {
 	dir, err := stateDir()
 	if err != nil {
@@ -233,6 +284,14 @@ func List() ([]Status, error) {
 	records, err := filepath.Glob(filepath.Join(dir, "*.lock.owner"))
 	if err != nil {
 		return nil, err
+	}
+	tickets, err := liveTickets(filepath.Join(dir, "*.lock"))
+	if err != nil {
+		return nil, err
+	}
+	queues := map[string][]ticket{}
+	for _, waiting := range tickets {
+		queues[waiting.Device] = append(queues[waiting.Device], waiting)
 	}
 	var reserved []Status
 	for _, path := range records {
@@ -247,8 +306,12 @@ func List() ([]Status, error) {
 			return nil, err
 		}
 		if view.Reserved {
-			reserved = append(reserved, view)
+			reserved = append(reserved, withQueue(view, queues[view.Device]))
+			delete(queues, view.Device)
 		}
+	}
+	for _, device := range slices.Sorted(maps.Keys(queues)) {
+		reserved = append(reserved, withQueue(Status{Device: device, Op: opUnreserved}, queues[device]))
 	}
 	return reserved, nil
 }
