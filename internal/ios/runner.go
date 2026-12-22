@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -234,15 +235,56 @@ func withFallbackSearchPaths(xctestrun []byte) ([]byte, bool) {
 	return bytes.Join([][]byte{xctestrun[:start], block, xctestrun[end:]}, nil), true
 }
 
-// useFallbackSearchPaths rewrites the xctestrun file at path when it has the expected shape.
-func useFallbackSearchPaths(path string) (bool, error) {
+// quietSettings keep XCTest from recording the simulator's screen, which it does by default from
+// the start of a session to the end of its runner. A runner that doesn't end cleanly leaves that
+// video in the simulator. SystemAttachmentLifetime is the one that stops it. Without that key
+// XCTest records, and PreferredScreenCaptureFormat only swaps the video for as many screenshots.
+var quietSettings = []struct {
+	key, value string
+	// written matches the setting as Xcode writes it, whatever its value.
+	written *regexp.Regexp
+}{
+	{"SystemAttachmentLifetime", "<string>keepNever</string>", settingOf("SystemAttachmentLifetime", "string")},
+	{"UserAttachmentLifetime", "<string>keepNever</string>", settingOf("UserAttachmentLifetime", "string")},
+	{"DiagnosticCollectionPolicy", "<integer>0</integer>", settingOf("DiagnosticCollectionPolicy", "integer")},
+}
+
+func settingOf(key, kind string) *regexp.Regexp {
+	return regexp.MustCompile(`(<key>` + key + `</key>\s*)<` + kind + `>[^<]*</` + kind + `>`)
+}
+
+// withQuietSettings sets quietSettings in an xctestrun file. It returns the keys Xcode didn't
+// write as expected: a missing one is added, and one of another shape is left alone. A file without
+// exactly one test target is returned unchanged, with every key.
+func withQuietSettings(xctestrun []byte) (quiet []byte, unexpected []string) {
+	oneTarget := len(testingEnvironment.FindAllIndex(xctestrun, 2)) == 1
+	for _, setting := range quietSettings {
+		name := []byte("<key>" + setting.key + "</key>")
+		switch count := bytes.Count(xctestrun, name); {
+		case oneTarget && count == 1 && setting.written.Match(xctestrun):
+			xctestrun = setting.written.ReplaceAll(xctestrun, []byte("${1}"+setting.value))
+			continue
+		case oneTarget && count == 0:
+			// The test target's own settings are beside its testing environment.
+			at := testingEnvironment.FindIndex(xctestrun)[0]
+			xctestrun = slices.Concat(xctestrun[:at], name, []byte(setting.value), xctestrun[at:])
+		}
+		unexpected = append(unexpected, setting.key)
+	}
+	return xctestrun, unexpected
+}
+
+// prepareXctestrun rewrites the xctestrun file at path before a runner starts from it: always with
+// quietSettings, and with fallback search paths if asked. It reports whether the search paths
+// changed, and the quiet settings Xcode didn't write as expected.
+func prepareXctestrun(path string, fallbackPaths bool) (rewritten bool, unexpected []string, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	rewritten, ok := withFallbackSearchPaths(data)
-	if !ok {
-		return false, nil
+	data, unexpected = withQuietSettings(data)
+	if fallbackPaths {
+		data, rewritten = withFallbackSearchPaths(data)
 	}
-	return true, os.WriteFile(path, rewritten, 0600)
+	return rewritten, unexpected, os.WriteFile(path, data, 0600)
 }

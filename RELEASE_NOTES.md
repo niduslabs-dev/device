@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.17.0
+
+- Fixed: on the iPhone simulator, every session recorded the simulator's screen to a video file on this Mac, without saying so: about 28 MB a minute in one session, and about 50 while scrolling without pause. Now nothing is recorded unless you ask with `device record`. Android was not affected.
+- Why: Xcode's test tool, which device uses to drive the simulator, records the screen by default. It has done so for every version of device since the first, 0.1.0 (16 December 2026).
+- What is in the videos: whatever was on the simulator's screen, including anything typed where it could be seen.
+- When they stayed: after a clean end the video was deleted once the runner stopped, about 2 minutes after `done`. We saw it stay after a session that used `relaunch`, and after one whose simulator was shut down. There may be other cases. On one Mac 11 GB had built up.
+- This update does not delete old videos, because Xcode keeps the ones from your own UI tests in the same folder. To find the folders, with their sizes, run this in zsh or bash:
+
+```sh
+for f in ~/Library/Developer/CoreSimulator/Devices/*/data/Containers/Data/InternalDaemon/*/.com.apple.mobile_container_manager.metadata.plist; do
+  if [ "$(plutil -extract MCMMetadataIdentifier raw "$f")" = com.apple.testmanagerd ]; then du -sh "${f%/*}/tmp/Attachments" 2>/dev/null; fi
+done
+```
+
+- To clear one: quit Xcode and end your device sessions, shut that simulator down (`xcrun simctl shutdown <id>`, the id is in the path after `Devices/`), then move that `Attachments` folder to the Trash and empty it. It holds only test videos, pictures and other test attachments, and is made again when needed.
+- If a later Xcode changes these settings, the session still works and its log (`xcodebuild.log`) says that the screen may be recorded.
+- Tested on the iPhone simulator with Xcode 27.3, in Settings: no file was added during a session, after `done`, after three relaunches, or after the runner was killed. Speed before and after was not measured.
+
 ## 0.16.0
 
 - Fixed: on the iPhone simulator, the text given to `type`, passwords included, was written to log files on this Mac. Now it is not. Android was not affected.

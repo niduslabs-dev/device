@@ -103,7 +103,7 @@ func (b *iosBackend) start() error {
 }
 
 // startRunner tries the embedded runner if there is one, then one built on this Mac, both with
-// fallback search paths, and last the built one exactly as Xcode wrote it. It stops at the first
+// fallback search paths, and last the built one with the search paths Xcode wrote. It stops at the first
 // that starts, and at a failed one that may still be running.
 func startRunner(
 	embedded func(directory string) error,
@@ -153,10 +153,9 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 	if err != nil || len(runs) != 1 {
 		return rewritten, errors.New("iOS runner products have no single xctestrun file")
 	}
-	if fallbackPaths {
-		if rewritten, err = useFallbackSearchPaths(runs[0]); err != nil {
-			return false, err
-		}
+	rewritten, unexpected, err := prepareXctestrun(runs[0], fallbackPaths)
+	if err != nil {
+		return false, err
 	}
 	heartbeat := filepath.Join(dir, "heartbeat")
 	if err := os.WriteFile(heartbeat, nil, 0600); err != nil {
@@ -171,6 +170,9 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 	log, err := os.Create(filepath.Join(dir, "xcodebuild.log"))
 	if err != nil {
 		return rewritten, err
+	}
+	if len(unexpected) > 0 {
+		fmt.Fprintf(log, "device: this Xcode writes other test settings (%s), so XCTest may record the simulator's screen\n", strings.Join(unexpected, ", "))
 	}
 	command := exec.Command("xcodebuild", "test-without-building",
 		"-xctestrun", runs[0],

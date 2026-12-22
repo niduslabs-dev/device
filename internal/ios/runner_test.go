@@ -23,6 +23,17 @@ func TestPackPrebuiltRunner(t *testing.T) {
 	if err := buildRunner(products); err != nil {
 		t.Fatal(err)
 	}
+	runs, err := filepath.Glob(filepath.Join(products, "*.xctestrun"))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("xctestrun files %v, %v", runs, err)
+	}
+	written, err := os.ReadFile(runs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, unexpected := withQuietSettings(written); len(unexpected) > 0 {
+		t.Fatalf("this Xcode doesn't write %v as expected, so sessions may record the screen", unexpected)
+	}
 	old, err := filepath.Glob("prebuilt/runner-*.tar.gz")
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +137,93 @@ func TestFallbackSearchPathsLeaveUnexpectedFilesAlone(t *testing.T) {
 				t.Fatalf("rewritten %v:\n%s", ok, got)
 			}
 		})
+	}
+}
+
+const quietFixture = `<dict>
+	<key>DiagnosticCollectionPolicy</key>
+	<integer>1</integer>
+	<key>PreferredScreenCaptureFormat</key>
+	<string>screenRecording</string>
+	<key>SystemAttachmentLifetime</key>
+	<string>deleteOnSuccess</string>
+	<key>TestingEnvironmentVariables</key>
+	<dict>
+		<key>A</key>
+		<string>B</string>
+	</dict>
+	<key>UserAttachmentLifetime</key>
+	<string>deleteOnSuccess</string>
+</dict>`
+
+const quietFixtureWant = `<dict>
+	<key>DiagnosticCollectionPolicy</key>
+	<integer>0</integer>
+	<key>PreferredScreenCaptureFormat</key>
+	<string>screenRecording</string>
+	<key>SystemAttachmentLifetime</key>
+	<string>keepNever</string>
+	<key>TestingEnvironmentVariables</key>
+	<dict>
+		<key>A</key>
+		<string>B</string>
+	</dict>
+	<key>UserAttachmentLifetime</key>
+	<string>keepNever</string>
+</dict>`
+
+func TestQuietSettings(t *testing.T) {
+	every := []string{"SystemAttachmentLifetime", "UserAttachmentLifetime", "DiagnosticCollectionPolicy"}
+	const system = "<key>SystemAttachmentLifetime</key>\n\t<string>deleteOnSuccess</string>"
+	const environment = "<key>TestingEnvironmentVariables</key>"
+	replace := func(text, old, new string) string {
+		if !strings.Contains(text, old) {
+			t.Fatalf("the fixture has no %q", old)
+		}
+		return strings.Replace(text, old, new, 1)
+	}
+	wantWithout := replace(quietFixtureWant, "<key>SystemAttachmentLifetime</key>\n\t<string>keepNever</string>", "")
+	for _, test := range []struct {
+		name, input, want string
+		unexpected        []string
+	}{
+		{"as Xcode writes it", quietFixture, quietFixtureWant, nil},
+		{"already set", quietFixtureWant, quietFixtureWant, nil},
+		{
+			"key missing", replace(quietFixture, system, ""),
+			replace(wantWithout, environment, "<key>SystemAttachmentLifetime</key><string>keepNever</string>"+environment),
+			every[:1],
+		},
+		{
+			"another type", replace(quietFixture, system, "<key>SystemAttachmentLifetime</key>\n\t<array/>"),
+			replace(quietFixtureWant, "<string>keepNever</string>", "<array/>"),
+			every[:1],
+		},
+		{"two test targets", quietFixture + quietFixture, quietFixture + quietFixture, every},
+		{"no test target", "<dict/>", "<dict/>", every},
+		{"binary plist", "bplist00", "bplist00", every},
+		{"empty", "", "", every},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, unexpected := withQuietSettings([]byte(test.input))
+			if string(got) != test.want || !slices.Equal(unexpected, test.unexpected) {
+				t.Fatalf("unexpected %v:\n%s", unexpected, got)
+			}
+		})
+	}
+}
+
+func TestPrepareXctestrunWithoutFallbackPathsIsStillQuiet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runner.xctestrun")
+	if err := os.WriteFile(path, []byte(quietFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, unexpected, err := prepareXctestrun(path, false)
+	if err != nil || rewritten || len(unexpected) > 0 {
+		t.Fatalf("rewritten %v, unexpected %v, %v", rewritten, unexpected, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != quietFixtureWant {
+		t.Fatalf("%v:\n%s", err, got)
 	}
 }
 
