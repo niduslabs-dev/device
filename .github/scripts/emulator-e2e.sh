@@ -126,12 +126,13 @@ d type "$field" "ho" >/dev/null
 sleep 2
 # A gesture on the results can close the keyboard, and a check without it proves nothing.
 bring_keyboard_up() {
-    if ! keyboard_up; then
+    for _ in 1 2 3 4 5 6; do
+        if keyboard_up; then return; fi
         field=$(ref "$field_filter") || fail "the search field is gone $1: $(d see)"
         d tap "$field" >/dev/null
         sleep 2
-    fi
-    keyboard_up || fail "the software keyboard is not up $1"
+    done
+    keyboard_up || fail "the software keyboard is not up $1: $(d see)"
 }
 for gesture in "scroll down" "scroll up" "swipe up" "swipe down"; do
     bring_keyboard_up "before $gesture"
