@@ -1,6 +1,8 @@
 # Release notes
 
-## 0.9.0
+## 0.9.1
+
+There is no 0.9.0 release.
 
 - New on Android: `tap <ref> --frames` shows how long the opened app took to draw after the tap. It prints the frames drawn, the longest one and when it came, and how many were late: they missed the deadline Android gave them, which is how Android counts janky frames.
 - Nothing is read from the screen for 1.8 seconds after the tap, so reading doesn't slow the app down. With `--expect`, the label is checked after that.
@@ -16,7 +18,7 @@
 
 ## 0.8.0
 
-- Android phones from Android 13. It was 14. Phones are still experimental. Android 13 is tested on an emulator only, where `record` fails. 0.9.0 fixes that.
+- Android phones from Android 13. It was 14. Phones are still experimental. Android 13 is tested on an emulator only, where `record` fails. 0.9.1 fixes that.
 - `record` works on phones that block Android's own screen recorder, through [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer. Install it yourself: `brew install scrcpy`. Not yet tested on a phone.
 - When scrcpy is needed but missing or too old, `record start` says so.
 
