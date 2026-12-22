@@ -92,7 +92,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 ## Releasing
 
 - **Ship each requested feature on its own** (Jatin, 2026-12-22): once CI and the Emulator workflow pass on the commit, push, tag the next version without asking again, run `device update` on this Mac, and ask the session that requested it to test the released version. The notes say what hasn't run on real hardware.
-- Push a tag `vX.Y.Z` on a commit that CI passed on. `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. Run the workflow by hand with `dry_run` to build without secrets or publishing.
+- Push a tag `vX.Y.Z` only on code that CI and the Emulator workflow passed on. Jatin's sessions do it with `scripts run release-when-green -- <repo dir> <version> --start emulator.yml`, never with a script of their own: a hand-written one once released a commit whose check had failed. `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. Run the workflow by hand with `dry_run` to build without secrets or publishing.
 - Installed copies update from `device_<version>_<os>_<arch>.tar.gz` (`darwin` or `linux`, `arm64` or `amd64`, `device` at its root) and `checksums.txt`. Don't rename them, and keep `device --version` printing exactly `device X.Y.Z`: `update` checks it.
 - An update leaves running sessions on their old runner. Keep `/status`, `/release` and the session record readable across versions, and add to `/call` only with `omitempty` fields or new operations, which an old runner refuses with a 400 before acting (the client turns that into `session_outdated`).
 

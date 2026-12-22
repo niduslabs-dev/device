@@ -1,15 +1,5 @@
 # Release notes
 
-## 0.11.0
-
-- New: `set appearance light|dark` and `set text-size small|normal|large|accessibility`. They change the whole device, for checking an app in dark mode or with large text.
-- `done` puts back what was there, including an automatic or scheduled dark theme. So does a session that expires. If a session is killed, the next `use` does it.
-- If something can't be put back, `done` or `use` says so, and the next `use` tries again.
-- `normal` is the default size. `large` is the largest ordinary size on iOS and 1.3 on Android. `accessibility` is about twice the normal size on both.
-- The output says what was set, because colours don't show in a list of elements. Use `shot` to see them.
-- On a phone, `set` is refused while it is locked or its screen is off. Putting settings back is not.
-- Tested with fakes only. Not yet run on a simulator, or on a phone.
-
 ## 0.10.0
 
 - New: `stop [app]` closes the opened app, or the one named, without starting it again. Its data stays. An app that isn't running is not an error: the output says so. On iOS, `open` an app before reading or tapping again.
@@ -17,7 +7,13 @@
 - Without a ref the swipe stays in the middle of the screen. A swipe on a ref is refused when the ref is too close to the edge to swipe from.
 - After `swipe down`, an unchanged screen is read for a second before the output says `no change`. New data can still arrive later: use `wait` for it.
 - Fixed: a note, such as a swipe having opened a new screen, was left out when only the changes were printed.
-- Tested with fakes only. Not yet run on a simulator, or on a phone.
+- New: `set appearance light|dark` and `set text-size small|normal|large|accessibility`. They change the whole device, for checking an app in dark mode or with large text.
+- `done` puts back what was there, including an automatic or scheduled dark theme. So does a session that expires. If a session is killed, the next `use` does it.
+- If something can't be put back, `done` or `use` says so, and the next `use` tries again.
+- `normal` is the default size. `large` is the largest ordinary size on iOS and 1.3 on Android. `accessibility` is about twice the normal size on both.
+- The output says what was set, because colours don't show in a list of elements. Use `shot` to see them.
+- On a phone, `set` is refused while it is locked or its screen is off. Putting settings back is not.
+- Tested on the iPhone simulator and on Android 13 and 16 emulators. Not yet tested on a phone.
 
 ## 0.9.1
 
