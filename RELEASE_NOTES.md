@@ -7,7 +7,7 @@
 - The screen is read just before each of these gestures to find the keyboard. If it can't be read, nothing is sent.
 - A floating or split keyboard counts from its highest part, across the whole width.
 - On iOS, a `scroll` with the keyboard up can glide on a little after the finger lifts.
-- Seen on an Android phone. The fix hasn't run on a phone or on the iPhone simulator yet, and floating and split keyboards are untested.
+- The bug was seen on an Android 13 phone and not reproduced on iOS. The fix is tested on Android 13 and 16 emulators and the iPhone simulator, not yet on a phone. Floating and split keyboards are untested.
 
 ## 0.10.0
 
