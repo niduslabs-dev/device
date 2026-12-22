@@ -6,6 +6,7 @@
 - On iOS, `type` now checks that the field you named has the keyboard's focus before it changes or types anything. If something covers the field, it says so and types nothing.
 - Fixed: on iOS, replacing a field's text sometimes stopped with "only partly cleared". It now tries again, up to 3 times.
 - On iOS, when the runner on the simulator stops in the middle of an action, the call says so at once and names the log. Before, it waited 10 seconds and reported a timeout, and so did every call after it. End the session with `done` and reserve again.
+- Tested on the iPhone simulator, in Safari and Settings, with a password typed and then shown on the page: it was not in the trail. Web views inside other apps are not tested. Android is unchanged.
 
 ## 0.14.0
 
@@ -18,7 +19,7 @@
 - Never saved: session ids, the text given to `type`, what is in a password field, keyboard keys, a link's query, fragment and login, and what `logs` and `react` print.
 - Good to know: text typed into an ordinary field can show on a saved screen, because the screen shows it. A secret in a link's path is saved. An app that shows a password by swapping in a new field can get past the filter.
 - Tested on Android 13 and 16 emulators, with a real password screen, and on the iPhone simulator, without typing into a password field there. Not yet tried on a phone.
-- Known problem, older than this release: on iOS, `type` into a field on a web page in Safari times out, and the session has to be ended with `done`.
+- Known problem, older than this release: on iOS, `type` into a field on a web page in Safari times out, and the session has to be ended with `done`. 0.15.0 fixes it.
 
 ## 0.13.0
 
