@@ -87,7 +87,7 @@ func (r *runner) park(authorization string) bool {
 		return false
 	}
 	if r.ended != nil {
-		r.ended(endedDone)
+		r.ended(endedDone, "")
 	}
 	r.token, r.ended = "", nil
 	parked := Status{Device: r.view.Device, Op: opWarm}
@@ -171,6 +171,8 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	}
 	r.executor = r.newExecutor()
 	r.view, r.token = ready, request.Token
-	r.ended = func(how string) { writeRecord(request.ID, record{Device: device, Ended: how}) }
+	r.ended = func(how, problem string) {
+		writeRecord(request.ID, record{Device: device, Ended: how, Problem: problem})
+	}
 	writeJSON(w, http.StatusOK, struct{}{})
 }

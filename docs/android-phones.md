@@ -26,7 +26,7 @@ Over Wi-Fi instead of a cable (same network as the Mac):
 Using one:
 
 - It's your real phone: a session can open any app and tap anything in it. There is no allowlist.
-- While the screen is off or locked, reads and actions say so and nothing is sent. Turn on "Stay awake" in Developer options for longer sessions.
+- While the screen is off or locked, reads and actions say so and nothing is sent. Only a setting changed with `set` is still put back. Turn on "Stay awake" in Developer options for longer sessions.
 - If the cable comes out or Wi-Fi drops, an action that was under way is `outcome_unknown`. Reconnect, run `done` and reserve again.
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
@@ -73,6 +73,10 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
     - The file should open at https://ui.perfetto.dev and show the tap and the app's threads.
     - `adb shell ls /data/misc/perfetto-traces` should have no `nidus-device-trace-*`, and `adb shell pidof perfetto` should print nothing.
     - Run it again and pull the cable right after the tap. `dp $id done`, replug, `use` again, and repeat the two checks.
+
+19. **Appearance and text size.** Turn on a dark theme schedule with your own times, and note the font size.
+    - `dp $id set appearance dark`, then `light`, then `dp $id set text-size accessibility`. Each should show on the phone.
+    - Lock the phone. `dp $id set appearance dark` should say it's locked. `dp $id done` should still put back the schedule, its times and the font size.
 
 ## Checked on a phone
 
@@ -124,6 +128,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 - Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
 - `stop` and `swipe up|down` on a phone, whether the swipe is long enough to refresh there included.
+- `set` on a phone. That a dark theme schedule keeps its times is not checked anywhere, and a manufacturer may keep its own dark theme or font setting.
 - `tap --frames` on a phone. The meaning of the columns, deadlines and flags, the 120 frame list, the shared clock and the wait for a busy main thread come from the source of Android 13 and 16.
 - `tap --trace` on a phone. That the shell user may trace every source in the config, and that `--background-wait` works as in Android 13's source.
 - The lock check on manufacturer builds. If the hidden call fails, everything is refused with "whether the phone is locked could not be checked".

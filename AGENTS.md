@@ -23,6 +23,15 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build. After `home` the runner reads SpringBoard (the home screen) until the next `open`. Meanwhile `ios.go` refuses `tap`, `hold` and `type` with nothing sent (unless a system dialog is up): a tapped icon would open an app the runner does not follow.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`. `internal/android/scrcpy.go` is the fallback for a phone that doesn't let adb's shell execute `screenrecord` (exit status 126 or 127); any other `screenrecord` failure keeps its own error. scrcpy is the person's own install: never bundle, download or install it.
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
+- `internal/settings/`: `device <id> set`. The `Keeper` saves a setting's original value beside the device's lock (`<lock>.settings`), changes it and puts it back. Each backend's `settings.go` maps the values and reads and writes them:
+
+  | `set` | iOS (`simctl ui`) | Android |
+  |---|---|---|
+  | `appearance light`, `dark` | `light`, `dark` | `cmd uimode night no`, `yes` |
+  | `text-size small` | `small` | `font_scale` 0.85 |
+  | `text-size normal` | `large`, the default | 1.0 |
+  | `text-size large` | `extra-extra-extra-large` | 1.3 |
+  | `text-size accessibility` | `accessibility-large` | 2.0 |
 - `internal/update/`: `device update` and the once-a-day new-version line. `internal/version/`: the version, set by the release build.
 - `internal/android/`: `phone.go` holds what differs on a physical phone (any serial not starting with `emulator-`; experimental, see `docs/android-phones.md`). `android.go` runs adb commands, `helper.go` runs the helper embedded from `helper/helper.dex`, which reads the screen, reports accessibility events and sends taps, swipes, text, Back and Home.
 - `internal/android/frames.go`: `tap --frames`. It reads `dumpsys gfxinfo <app> framestats` after a quiet window; the report is `internal/protocol/frames.go`. `trace.go` adds `--trace`, a perfetto trace around the same tap, run behind `internal/recorder` with the wrapper in `record.go`.
@@ -69,9 +78,12 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `recorder.Start` takes any output line that contains the start sign as a start. Use a sign that no error message contains.
 - A tap or type on a ref is hit-tested against the last printed screen before anything is sent. Backends fill in `Order` and `End` (paint order, over the whole tree, not just the elements they return), `Blocks` (takes a touch) and a `keyboard` element while the software keyboard is up. Screens are compared without those fields.
 - An action without `--expect` reads the screen once more before it is sent, and settling compares with that read. Comparing with the last printed screen returns the pre-action screen when the screen changed by itself in between (`settle_test.go`).
-- On a phone, nothing is read or sent while the screen is off or locked. `Helper.java` checks before its own reads and input; an operation that mutates through adb (`open`, `relaunch`, `stop`) asks the helper first, and a new one must too. There are no allowlists or foreground-app guards, by decision.
+- On a phone, nothing is read or sent while the screen is off or locked, except to put settings back. `Helper.java` checks before its own reads and input; an operation that mutates through adb (`open`, `relaunch`, `stop`) asks the helper first, and a new one must too. There are no allowlists or foreground-app guards, by decision.
 - A swipe's direction is the finger's and a scroll's is the content's, so `swipe up` matches refs like `scroll down`. A swipe up or down never starts in `verticalEdge` at the top or bottom of the screen, where the system takes it, and one on a ref without room for `verticalLeast` is refused (`verticalSwipePath` in `cover.go`). A swipe down isn't inert, so an unchanged screen gets a second to show what the pull started.
 - After `stop` on iOS, `ios.go` refuses everything the runner would do to the stopped app, reads too, until `open`, `relaunch` or `home`. The runner never starts an app outside `open`.
+- A device setting is changed only after its original value is on disk and synced, and the file goes only once the device reports that value again. The original is kept in the device's own words (`auto`, a schedule, an unset font scale). It is put back in `Close`, `Park` and `New`, so `done`, idle expiry, a parked session and the `use` after a killed runner all cover it. The first original wins: a later `set` never replaces it. Emulators take turns on a port, so their file also has the AVD's name.
+- A failed restore keeps the file for the next `use`, and never stops a device from being released or reserved: `done` fails with `not_restored`, and `use` prints the problem on stderr.
+- On a phone `set` asks the helper first, but putting settings back doesn't: a session that expired has usually left the screen off.
 - Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
 - `tree.js` only reads: no getters called, nothing assigned in the app, no debugger domain enabled. Everything it returns goes through `redact.go` before it leaves `internal/react`.

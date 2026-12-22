@@ -13,6 +13,13 @@ finish() {
 }
 trap finish EXIT
 
+night_mode() { adb -s "$serial" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p'; }
+font_scale() { adb -s "$serial" shell settings get system font_scale | tr -d '\r'; }
+# settings_are <night mode> <font scale> <when>
+settings_are() {
+    [ "$(night_mode)" = "$1" ] && [ "$(font_scale)" = "$2" ] || fail "$3: night mode $(night_mode) and font scale $(font_scale), want $1 and $2"
+}
+
 step() { printf '\n==> %s  (%ss)\n' "$1" "$SECONDS"; }
 fail() { printf '::error::%s\n' "$1"; exit 1; }
 d() { timeout 90 "$device" "$id" "$@"; }
@@ -179,16 +186,42 @@ video=$(d record stop "$work/video.mp4" 2>"$work/note")
 if grep -q "by itself" "$work/note"; then fail "the recording ended early: $(cat "$work/note")"; fi
 [ -s "$video" ] || fail "no video at $video"
 
+step "appearance and text size"
+first_night=$(night_mode)
+first_font=$(font_scale)
+adb -s "$serial" shell cmd uimode night auto >/dev/null
+adb -s "$serial" shell settings put system font_scale 1.15
+settings_are auto 1.15 "before set"
+d open com.android.settings >/dev/null
+out=$(d set appearance dark)
+echo "$out"
+has "^Appearance is dark" "$out"
+settings_are yes 1.15 "after set appearance dark"
+out=$(d set appearance light)
+has "^Appearance is light" "$out"
+settings_are no 1.15 "after set appearance light"
+out=$(d set text-size accessibility)
+echo "$out"
+has "^Text size is accessibility" "$out"
+settings_are no 2.0 "after set text-size"
+
 step "done"
 d done
+settings_are auto 1.15 "after done"
 ended=$id
 id=
 has "No devices are reserved" "$("$device")"
 if out=$("$device" "$ended" see 2>&1); then fail "a call worked after done"; fi
 
 step "a killed runner frees the device"
+adb -s "$serial" shell cmd uimode night custom_schedule >/dev/null
+adb -s "$serial" shell settings delete system font_scale >/dev/null
+settings_are custom_schedule null "before set"
 id=$(timeout 90 "$device" use android --as doomed)
 d see >/dev/null
+d set appearance dark >/dev/null
+d set text-size large >/dev/null
+settings_are yes 1.3 "before the kill"
 pids=()
 for proc in /proc/[0-9]*; do
     args=()
@@ -203,10 +236,14 @@ killed=$SECONDS
 id=
 id=$(timeout 90 "$device" use android --as survivor)
 echo "reserved again after $((SECONDS - killed))s"
+settings_are custom_schedule null "after the next use"
 has "$serial is taken by \"survivor\"" "$("$device")"
 d see >/dev/null
 d done
 id=
 has "No devices are reserved" "$("$device")"
+
+adb -s "$serial" shell cmd uimode night "$first_night" >/dev/null
+if [ "$first_font" != null ]; then adb -s "$serial" shell settings put system font_scale "$first_font"; fi
 
 step "passed"

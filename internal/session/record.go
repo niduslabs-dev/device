@@ -35,6 +35,9 @@ type record struct {
 	Device string `json:"device"`
 	Token  string `json:"token,omitempty"`
 	Ended  string `json:"ended,omitempty"`
+	// Problem is what the person has to know about how the session started or ended, such as a
+	// setting that could not be put back.
+	Problem string `json:"problem,omitempty"`
 	// Version is the version of the runner, which stays the same when device is updated mid-session.
 	Version string `json:"version,omitempty"`
 }
@@ -140,7 +143,15 @@ func errUnknown(id string) error {
 	return &Error{Code: "unknown_session", Message: fmt.Sprintf("There is no session %q. Reserve a device with: device use ios|android --as <name>", id)}
 }
 
-func errEnded(id, how string, idle time.Duration) error {
+func errEnded(id string, ended record, idle time.Duration) error {
+	err := endedMessage(id, ended.Ended, idle)
+	if ended.Problem != "" {
+		err.Message += "\n" + ended.Problem
+	}
+	return err
+}
+
+func endedMessage(id, how string, idle time.Duration) *Error {
 	switch how {
 	case endedExpired:
 		return &Error{Code: "session_expired", Message: fmt.Sprintf("Session %s expired after %s idle. Nothing was sent. Reserve again with: device use ios|android --as <name>", id, span(idle))}

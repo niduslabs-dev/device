@@ -14,6 +14,7 @@ import (
 	"niduslabs.dev/device/internal/android"
 	"niduslabs.dev/device/internal/ios"
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/settings"
 	"niduslabs.dev/device/internal/version"
 )
 
@@ -124,7 +125,16 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 		os.Remove(ownerRecord)
 		return err
 	}
-	defer func() { err = errors.Join(err, closeReservation(b, ownerRecord)) }()
+	var r *runner
+	defer func() {
+		closeErr := closeReservation(b, ownerRecord)
+		var unrestored *settings.RestoreError
+		if errors.As(closeErr, &unrestored) && r != nil {
+			// Written while the lock is still held, so done finds it once the device is free.
+			r.recordProblem(unrestored.Error())
+		}
+		err = errors.Join(err, closeErr)
+	}()
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -145,17 +155,23 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
-	if err := writeRecord(config.ID, record{Device: device, Token: config.Token, Version: version.Version}); err != nil {
+	problem := ""
+	if restorer, ok := b.(interface{ RestoreProblem() error }); ok && restorer.RestoreProblem() != nil {
+		problem = restorer.RestoreProblem().Error()
+	}
+	if err := writeRecord(config.ID, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem}); err != nil {
 		return err
 	}
 	id := config.ID
-	mark := func(how string) { writeRecord(id, record{Device: device, Ended: how}) }
+	mark := func(how, problem string) {
+		writeRecord(id, record{Device: device, Ended: how, Problem: problem})
+	}
 	if err := report(readiness{}); err != nil {
 		// Nobody is waiting for the id, so nobody could use or end this session.
-		mark(endedStopped)
+		mark(endedStopped, "")
 		return nil
 	}
-	r := &runner{
+	r = &runner{
 		executor: protocol.Executor{Backend: b}, token: config.Token, view: view,
 		idle: idleTimeout(), release: make(chan struct{}), ended: mark,
 	}

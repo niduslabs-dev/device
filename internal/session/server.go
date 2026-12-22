@@ -29,8 +29,10 @@ type runner struct {
 	token    string
 	idle     time.Duration
 	release  chan struct{}
-	// ended is called once, with how the session ended, when the session ends.
-	ended       func(how string)
+	// ended records how the session ended, and endedHow is that once it has. After the cleanup it is
+	// called again if there was a problem to record.
+	ended       func(how, problem string)
+	endedHow    string
 	ownerRecord string
 	// parker is the backend when it can be kept warm, for warm after done, by the build in binary.
 	parker   protocol.Parker
@@ -147,9 +149,19 @@ func (r *runner) beginReleaseLocked(how string) {
 	}
 	r.view.Op, r.view.Reserved = opReleasing, true
 	if r.ended != nil {
-		r.ended(how)
+		r.ended(how, "")
+		r.endedHow = how
 	}
 	close(r.release)
+}
+
+// recordProblem adds what went wrong in the cleanup to the record of the session that ended.
+func (r *runner) recordProblem(problem string) {
+	r.viewMu.Lock()
+	defer r.viewMu.Unlock()
+	if r.ended != nil && r.endedHow != "" {
+		r.ended(r.endedHow, problem)
+	}
 }
 
 func (r *runner) status(w http.ResponseWriter, _ *http.Request) {

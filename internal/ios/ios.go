@@ -54,6 +54,8 @@ type iosBackend struct {
 	appStopped bool
 	// screen is the last snapshot, which is what tap coordinates come from.
 	screen []protocol.Element
+	// restoreProblem is why settings an earlier session changed could not be put back at the start.
+	restoreProblem error
 }
 
 type iosReply struct {
@@ -79,6 +81,7 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 	if err := os.Mkdir(session.reservation, 0700); err != nil {
 		return nil, err
 	}
+	session.restoreProblem = session.restoreSettings(context.Background())
 	if err := session.start(); err != nil {
 		if errors.Is(err, errAttemptAlive) {
 			return nil, err
@@ -364,6 +367,8 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return b.stopRecording()
 	case "perf":
 		return b.perf(ctx)
+	case "set":
+		return protocol.Result{}, b.set(ctx, request.Setting, request.Value)
 	case "install":
 		return b.install(ctx, request.Path)
 	case "react":
@@ -721,6 +726,9 @@ func (b *iosBackend) Park(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := b.restoreSettings(ctx); err != nil {
+		return err
+	}
 	if b.aborted {
 		return errors.New("the iOS runner timed out on an earlier action")
 	}
@@ -750,7 +758,7 @@ func (b *iosBackend) Close() error {
 	if b.recording != nil {
 		_, recordErr = b.stopRecording()
 	}
-	return errors.Join(recordErr, b.close())
+	return errors.Join(recordErr, b.restoreSettings(context.Background()), b.close())
 }
 
 func (b *iosBackend) close() error {

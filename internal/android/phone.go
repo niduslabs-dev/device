@@ -77,7 +77,7 @@ func (a *androidBackend) explainDisconnect(err error) error {
 func (a *androidBackend) callPhone(ctx context.Context, r protocol.Command) (protocol.Result, error) {
 	// These reach the phone through adb, so the helper is asked first whether the phone is usable.
 	// The helper checks its own input and reads.
-	if r.Op == "open" || r.Op == "relaunch" || r.Op == "stop" || r.Op == "install" {
+	if r.Op == "open" || r.Op == "relaunch" || r.Op == "stop" || r.Op == "set" || r.Op == "install" {
 		if _, err := a.helper.input(ctx, "check"); err != nil {
 			if !errors.Is(err, protocol.ErrNotSent) && !errors.Is(err, protocol.ErrBackendStopped) {
 				err = fmt.Errorf("%w: %w", protocol.ErrNotSent, err)

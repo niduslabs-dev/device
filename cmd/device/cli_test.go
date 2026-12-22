@@ -31,6 +31,7 @@ func TestParse(t *testing.T) {
 		{args: "abcd2345 scroll down --json", verb: "scroll", request: protocol.Request{Op: "scroll", Direction: "down"}},
 		{args: "abcd2345 swipe down", verb: "swipe", request: protocol.Request{Op: "swipe", Direction: "down"}},
 		{args: "abcd2345 swipe up e3", verb: "swipe", request: protocol.Request{Op: "swipe", Direction: "up", Ref: "e3"}},
+		{args: "abcd2345 set text-size large", verb: "set", request: protocol.Request{Op: "set", Setting: "text-size", Value: "large"}},
 		{args: "abcd2345 stop", verb: "stop", request: protocol.Request{Op: "stop"}},
 		{args: "abcd2345 stop com.example.app", verb: "stop", request: protocol.Request{Op: "stop", App: "com.example.app"}},
 		{args: "abcd2345 shot", verb: "shot", request: protocol.Request{Op: "shot"}},
@@ -42,7 +43,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%q: %+v, %v", test.args, parsed, err)
 		}
 	}
-	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 stop a b", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 hold e1 --frames", "--frames", "abcd2345 tap e1 --trace", "abcd2345 see --trace t", "use ios --as QA --trace t", "use ios --as QA --frames", "abcd2345 type e1 --hunter2"} {
+	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 stop a b", "abcd2345 set appearance", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 hold e1 --frames", "--frames", "abcd2345 tap e1 --trace", "abcd2345 see --trace t", "use ios --as QA --trace t", "use ios --as QA --frames", "abcd2345 type e1 --hunter2"} {
 		_, err := parse(strings.Fields(args))
 		if err == nil {
 			t.Errorf("%q was accepted", args)

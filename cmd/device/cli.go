@@ -40,6 +40,9 @@ device <id> home                 press Home; on iOS, open an app to tap again
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
 device <id> stop [app]           close the opened app, or the one named, and keep its data
+device <id> set appearance light|dark
+device <id> set text-size small|normal|large|accessibility
+                                 for the whole device; done puts back what it was
 device <id> wait <label> [--timeout <seconds>]
 device <id> see                  print the whole screen again
 device <id> shot [path]
@@ -203,6 +206,10 @@ func parse(args []string) (command, error) {
 		default:
 			err = usageError("usage: device <id> " + parsed.verb + " [app]")
 		}
+	case "set":
+		if err = want(2, "set appearance light|dark, or set text-size small|normal|large|accessibility"); err == nil {
+			request.Setting, request.Value = rest[0], rest[1]
+		}
 	case "wait":
 		if err = want(1, "wait <label> [--timeout <seconds>]"); err == nil {
 			request.Label, request.Timeout = rest[0], protocol.DefaultWait
@@ -356,8 +363,16 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		problem := session.Problem(id)
 		if parsed.json {
-			return writeJSON(stdout, map[string]string{"id": id, "device": device})
+			reserved := map[string]string{"id": id, "device": device}
+			if problem != "" {
+				reserved["problem"] = problem
+			}
+			return writeJSON(stdout, reserved)
+		}
+		if problem != "" {
+			fmt.Fprintln(stderr, problem)
 		}
 		fmt.Fprintln(stdout, id)
 		return nil

@@ -38,6 +38,9 @@ func openProbeBackend(device string, _ *os.File) (protocol.Backend, error) {
 		os.WriteFile(filepath.Join(dir, "runner-pid"), []byte(strconv.Itoa(os.Getpid())), 0600)
 		return openProbeParker(dir), nil
 	}
+	if os.Getenv(fixtureUnrestored) != "" {
+		return unrestoredBackend{fakeBackend{call: func(context.Context, protocol.Command) (protocol.Result, error) { return fakeSnapshot("Open"), nil }}}, nil
+	}
 	return fakeBackend{call: func(ctx context.Context, _ protocol.Command) (protocol.Result, error) {
 		output, err := exec.CommandContext(ctx, "/bin/sh", "-c", `env; if { true >&3; } 2>/dev/null; then echo inherited-fd-3; fi`).Output()
 		return fakeSnapshot(string(output)), err

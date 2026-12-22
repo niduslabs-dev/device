@@ -209,9 +209,14 @@ done`
 }
 
 func TestAndroidHelperStartFailure(t *testing.T) {
+	lock, err := os.Create(filepath.Join(t.TempDir(), "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
 	fakeADB(t, `echo "UiAutomationService already registered" >&2
 exit 1`)
-	_, err := New("emulator-5554", nil)
+	_, err = New("emulator-5554", lock)
 	if err == nil || !strings.Contains(err.Error(), "already registered") {
 		t.Fatalf("expected the helper's startup error, got %v", err)
 	}

@@ -147,7 +147,7 @@ func Call(id string, request protocol.Request) (protocol.Response, error) {
 	// The runner refuses calls once release has begun, which is also how a call meets an expiry.
 	if status == http.StatusConflict {
 		if current, err := readRecord(id); err == nil && current.Ended != "" {
-			return protocol.Response{}, errEnded(id, current.Ended, idleTimeout())
+			return protocol.Response{}, errEnded(id, current, idleTimeout())
 		}
 	}
 	return response, nil
@@ -180,10 +180,22 @@ func Done(id string) (device string, err error) {
 			return "", err
 		}
 		if !held {
+			if problem := Problem(id); problem != "" {
+				return "", &Error{Code: "not_restored", Message: "Released " + session.Device + ", but " + problem}
+			}
 			return session.Device, nil
 		}
 	}
 	return "", &Error{Code: "cleanup_slow", Message: fmt.Sprintf("Session %s is ending, but %s is still cleaning up after %s. Run device to see when it is free.", id, session.Device, span(doneTimeout))}
+}
+
+// Problem is what the person has to know about how a session started or ended, or empty.
+func Problem(id string) string {
+	current, err := readRecord(id)
+	if err != nil {
+		return ""
+	}
+	return current.Problem
 }
 
 func open(id string) (record, string, error) {
@@ -192,7 +204,7 @@ func open(id string) (record, string, error) {
 		return record{}, "", err
 	}
 	if session.Ended != "" {
-		return record{}, "", errEnded(id, session.Ended, idleTimeout())
+		return record{}, "", errEnded(id, session, idleTimeout())
 	}
 	sock, _, err := paths(session.Device)
 	return session, sock, err
@@ -201,9 +213,9 @@ func open(id string) (record, string, error) {
 // endedError explains a session whose runner no longer answers to it.
 func endedError(id string) error {
 	if current, err := readRecord(id); err == nil && current.Ended != "" {
-		return errEnded(id, current.Ended, idleTimeout())
+		return errEnded(id, current, idleTimeout())
 	}
-	return errEnded(id, endedStopped, 0)
+	return errEnded(id, record{Ended: endedStopped}, 0)
 }
 
 // List returns the devices that are reserved now.

@@ -80,6 +80,9 @@ type Request struct {
 	Frames bool `json:"frames,omitempty"`
 	// Trace is where a tap saves a trace of itself on this computer.
 	Trace string `json:"trace,omitempty"`
+	// Setting is the device setting to change, and Value what to change it to.
+	Setting string `json:"setting,omitempty"`
+	Value   string `json:"value,omitempty"`
 }
 
 // measured reports whether the backend is to leave the app alone for a while after the tap.
@@ -88,7 +91,7 @@ func (r Request) measured() bool { return r.Frames || r.Trace != "" }
 // noKeyboard is what a backend says, as ErrNotSent, when hide-keyboard finds no keyboard up.
 const noKeyboard = "no keyboard is up"
 
-// Command is one operation for a backend: open, relaunch, stop, tap, hold, fill, scroll, swipe, back, hide-keyboard,
+// Command is one operation for a backend: open, relaunch, stop, tap, hold, fill, scroll, swipe, back, hide-keyboard, set,
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe with no points goes across the middle of the screen.
 // Its direction is the finger's, so a swipe up moves the content like a scroll down.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
@@ -118,6 +121,9 @@ type Command struct {
 	// Trace asks a tap to record a trace around itself and save it at this path. A trace that is
 	// not saved is in the result's Trace.
 	Trace string `json:"-"`
+	// Setting is a device setting for set to change, and Value one of its SettingValues.
+	Setting string `json:"-"`
+	Value   string `json:"-"`
 }
 
 type Element struct {
@@ -270,6 +276,10 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Path) == "" {
 			return errors.New("install requires a path")
 		}
+	case "set":
+		if err := validateSetting(r.Setting, r.Value); err != nil {
+			return err
+		}
 	case "see", "back", "home", "hide-keyboard", "relaunch", "stop", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
@@ -401,6 +411,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		return e.record(ctx, request)
 	case "install":
 		return e.install(ctx, request.Path)
+	case "set":
+		return e.set(ctx, request.Setting, request.Value)
 	case "stop":
 		return e.stop(ctx, request.App)
 	case "logs":
@@ -549,7 +561,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	case request.Op == "scroll" || request.Op == "swipe":
 		scrolled = request.Direction
 	}
-	response := e.settle(ctx, previous, scrolled, before, wait)
+	response := e.settle(ctx, previous, scrolled, before, settleQuiet, wait)
 	response.Frames, response.Trace = acted.Frames, acted.Trace
 	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
 		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op, request.Direction), "\n")
@@ -833,9 +845,9 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	return failure("screen_unread", "The action was sent, but the new screen could not be read: %v\nRun see.", readErr)
 }
 
-// settle reads the screen until it has read the same for settleQuiet. A screen that still matches
+// settle reads the screen until it has read the same for quiet. A screen that still matches
 // the one from before the action counts only after unchanged, because the action may not have shown yet.
-func (e *Executor) settle(ctx context.Context, previous printed, scrolled string, before Result, unchanged time.Duration) Response {
+func (e *Executor) settle(ctx context.Context, previous printed, scrolled string, before Result, quiet, unchanged time.Duration) Response {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	start := time.Now()
@@ -853,7 +865,7 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 				break
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
-			if readStart.Sub(sameSince) >= settleQuiet && (changed || time.Since(start) >= unchanged) {
+			if readStart.Sub(sameSince) >= quiet && (changed || time.Since(start) >= unchanged) {
 				return Response{Result: e.publish(e.holdStill(ctx, screen), previous, scrolled)}
 			}
 		case ctx.Err() == nil:
@@ -863,8 +875,8 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 			break
 		}
 		limit := changeWait
-		if read && time.Since(sameSince) < settleQuiet {
-			limit = settleQuiet - time.Since(sameSince)
+		if read && time.Since(sameSince) < quiet {
+			limit = quiet - time.Since(sameSince)
 		}
 		e.pause(ctx, limit)
 	}

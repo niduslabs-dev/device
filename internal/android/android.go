@@ -49,6 +49,8 @@ type androidBackend struct {
 	recordEnds time.Time
 	// app is the package of the app opened in this session, when it is known.
 	app string
+	// restoreProblem is why settings an earlier session changed could not be put back at the start.
+	restoreProblem error
 }
 
 // launchQuiet is how long the first screen of an app that was just started must hold still.
@@ -79,6 +81,7 @@ func New(device string, lock *os.File) (protocol.Backend, error) {
 			return nil, err
 		}
 	}
+	a.restoreProblem = a.restoreSettings()
 	helper, err := a.startHelper(ctx)
 	if err != nil {
 		return nil, err
@@ -96,7 +99,7 @@ func (a *androidBackend) Close() error {
 			recordErr = nil
 		}
 	}
-	return errors.Join(recordErr, a.stopHelper(a.helper))
+	return errors.Join(recordErr, a.restoreSettings(), a.stopHelper(a.helper))
 }
 
 func (a *androidBackend) run(ctx context.Context, args ...string) ([]byte, error) {
@@ -164,6 +167,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		return a.launched(running), err
 	case "relaunch":
 		return a.launched(false), a.relaunch(ctx, r.App)
+	case "set":
+		return protocol.Result{}, a.set(ctx, r.Setting, r.Value)
 	case "stop":
 		return a.stop(ctx, r.App)
 	case "hold":
