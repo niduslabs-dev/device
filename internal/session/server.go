@@ -27,8 +27,9 @@ type runner struct {
 	view     Status
 	executor protocol.Executor
 	token    string
-	idle     time.Duration
-	release  chan struct{}
+	// idle is how long the current session may go without a call. viewMu guards it.
+	idle    time.Duration
+	release chan struct{}
 	// ended records how the session ended, and endedHow is that once it has. After the cleanup it is
 	// called again if there was a problem to record.
 	ended       func(how, problem string)
@@ -89,10 +90,13 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 }
 
 func (r *runner) expireWhenIdle() {
-	if r.idle <= 0 {
+	r.viewMu.Lock()
+	idle := r.idle
+	r.viewMu.Unlock()
+	if idle <= 0 {
 		return
 	}
-	ticker := time.NewTicker(min(idleCheckLimit, r.idle/10))
+	ticker := time.NewTicker(min(idleCheckLimit, idle/10))
 	defer ticker.Stop()
 	for {
 		select {

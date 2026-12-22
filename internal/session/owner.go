@@ -19,6 +19,9 @@ type Status struct {
 	Reserved bool      `json:"reserved"`
 	Since    time.Time `json:"since,omitzero"`
 	Acted    time.Time `json:"acted,omitzero"`
+	// Keep is how long the session may go without a call, such as 30m, if it asked for more than
+	// the default.
+	Keep string `json:"keep,omitempty"`
 }
 
 const (
@@ -44,14 +47,17 @@ func (s Status) Describe(now time.Time) string {
 		line += " for " + span(now.Sub(s.Since))
 	}
 	switch {
-	case s.Op == opStarting:
-		return line + ", starting now"
 	case s.Op == opReleasing || s.Op == opParking || s.Op == opUnavailable:
 		return line + ", cleaning up"
+	case s.Op == opStarting:
+		line += ", starting now"
 	case s.Busy:
-		return line + ", acting now"
+		line += ", acting now"
 	case !s.Acted.IsZero():
-		return line + ", last acted " + span(now.Sub(s.Acted)) + " ago"
+		line += ", last acted " + span(now.Sub(s.Acted)) + " ago"
+	}
+	if s.Keep != "" {
+		line += ", kept for up to " + s.Keep + " with no calls"
 	}
 	return line
 }

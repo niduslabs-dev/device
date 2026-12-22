@@ -38,17 +38,23 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 // Use reserves a device in a detached runner process and returns the session id once it is ready.
-func Use(target, owner string) (id, device string, err error) {
+// keep is how long the session may go without a call, or 0 for the default.
+func Use(target, owner string, keep time.Duration) (id, device string, err error) {
 	if strings.TrimSpace(owner) == "" {
 		return "", "", &Error{Code: "usage", Message: "Say who is using the device: device use ios|android --as <name>"}
+	}
+	if keep != 0 {
+		if err := checkKeep(keep); err != nil {
+			return "", "", err
+		}
 	}
 	if device, err = resolveTarget(target); err != nil {
 		return "", "", err
 	}
-	return useResolved(device, owner)
+	return useResolved(device, owner, keep)
 }
 
-func useResolved(device, owner string) (id, _ string, err error) {
+func useResolved(device, owner string, keep time.Duration) (id, _ string, err error) {
 	dir, err := stateDir()
 	if err != nil {
 		return "", "", err
@@ -57,7 +63,7 @@ func useResolved(device, owner string) (id, _ string, err error) {
 	if id, err = newID(); err != nil {
 		return "", "", err
 	}
-	config, err := json.Marshal(launch{Device: device, Owner: owner, ID: id, Token: rand.Text()})
+	config, err := json.Marshal(launch{Device: device, Owner: owner, ID: id, Token: rand.Text(), Keep: keep})
 	if err != nil {
 		return "", "", err
 	}
@@ -147,7 +153,7 @@ func Call(id string, request protocol.Request) (protocol.Response, error) {
 	// The runner refuses calls once release has begun, which is also how a call meets an expiry.
 	if status == http.StatusConflict {
 		if current, err := readRecord(id); err == nil && current.Ended != "" {
-			return protocol.Response{}, errEnded(id, current, idleTimeout())
+			return protocol.Response{}, errEnded(id, current)
 		}
 	}
 	return response, nil
@@ -204,7 +210,7 @@ func open(id string) (record, string, error) {
 		return record{}, "", err
 	}
 	if session.Ended != "" {
-		return record{}, "", errEnded(id, session, idleTimeout())
+		return record{}, "", errEnded(id, session)
 	}
 	sock, _, err := paths(session.Device)
 	return session, sock, err
@@ -213,9 +219,9 @@ func open(id string) (record, string, error) {
 // endedError explains a session whose runner no longer answers to it.
 func endedError(id string) error {
 	if current, err := readRecord(id); err == nil && current.Ended != "" {
-		return errEnded(id, current, idleTimeout())
+		return errEnded(id, current)
 	}
-	return errEnded(id, record{Ended: endedStopped}, 0)
+	return errEnded(id, record{Ended: endedStopped})
 }
 
 // List returns the devices that are reserved now.

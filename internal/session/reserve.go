@@ -22,7 +22,6 @@ const (
 	// RunnerArgument is the hidden first argument that makes the binary a session's runner.
 	RunnerArgument = "__run"
 	reportFD       = 3
-	defaultIdle    = 10 * time.Minute
 )
 
 // launch is what `use` hands its runner over stdin. The token travels only here.
@@ -31,19 +30,14 @@ type launch struct {
 	Owner  string `json:"owner"`
 	ID     string `json:"id"`
 	Token  string `json:"token"`
+	// Keep is how long the session may go without a call, or 0 for the default.
+	Keep time.Duration `json:"keep,omitempty"`
 }
 
 // readiness is the runner's one message back to `use`. An empty error means ready.
 type readiness struct {
 	Code  string `json:"code,omitempty"`
 	Error string `json:"error,omitempty"`
-}
-
-func idleTimeout() time.Duration {
-	if d, err := time.ParseDuration(os.Getenv("NIDUS_DEVICE_TEST_IDLE")); err == nil && d > 0 {
-		return d
-	}
-	return defaultIdle
 }
 
 func newBackend(device string, lock *os.File) (protocol.Backend, error) {
@@ -114,7 +108,7 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	defer lock.Close()
 
 	ownerRecord := ownerPath(lockpath)
-	view := Status{Device: device, Owner: config.Owner, Op: opStarting, Reserved: true, Since: time.Now().Round(0)}
+	view := Status{Device: device, Owner: config.Owner, Op: opStarting, Reserved: true, Since: time.Now().Round(0), Keep: keepText(config.Keep)}
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
@@ -155,16 +149,16 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
+	id, idle := config.ID, idleLimit(config.Keep)
 	problem := ""
 	if restorer, ok := b.(interface{ RestoreProblem() error }); ok && restorer.RestoreProblem() != nil {
 		problem = restorer.RestoreProblem().Error()
 	}
-	if err := writeRecord(config.ID, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem}); err != nil {
+	if err := writeRecord(id, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem, Idle: idle}); err != nil {
 		return err
 	}
-	id := config.ID
 	mark := func(how, problem string) {
-		writeRecord(id, record{Device: device, Ended: how, Problem: problem})
+		writeRecord(id, record{Device: device, Ended: how, Problem: problem, Idle: idle})
 	}
 	if err := report(readiness{}); err != nil {
 		// Nobody is waiting for the id, so nobody could use or end this session.
@@ -173,7 +167,7 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	}
 	r = &runner{
 		executor: protocol.Executor{Backend: b}, token: config.Token, view: view,
-		idle: idleTimeout(), release: make(chan struct{}), ended: mark,
+		idle: idle, release: make(chan struct{}), ended: mark,
 	}
 	if parker, ok := b.(protocol.Parker); ok {
 		r.parker, r.warm, r.binary = parker, warmTime(), binaryKey()

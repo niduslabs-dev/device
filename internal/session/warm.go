@@ -48,12 +48,15 @@ type adoption struct {
 	Owner  string `json:"owner"`
 	Token  string `json:"token"`
 	Binary string `json:"binary"`
+	// Keep is left out by default. A runner that doesn't know it is another build, so it refuses the
+	// handover and the session starts cold.
+	Keep time.Duration `json:"keep,omitempty"`
 }
 
 // adopt asks the runner behind sock to become the session in config. It reports false when there
 // is no warm runner, another session got it first, or it could not be reused.
 func adopt(config launch, sock string) bool {
-	body, err := json.Marshal(adoption{ID: config.ID, Owner: config.Owner, Token: config.Token, Binary: binaryKey()})
+	body, err := json.Marshal(adoption{ID: config.ID, Owner: config.Owner, Token: config.Token, Binary: binaryKey(), Keep: config.Keep})
 	if err != nil {
 		return false
 	}
@@ -142,7 +145,7 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	defer r.opMu.Unlock()
 	now := time.Now().Round(0)
 	// From here other callers see the device as taken.
-	r.view = Status{Device: r.view.Device, Owner: request.Owner, Op: opStarting, Reserved: true, Since: now}
+	r.view = Status{Device: r.view.Device, Owner: request.Owner, Op: opStarting, Reserved: true, Since: now, Keep: keepText(request.Keep)}
 	r.viewMu.Unlock()
 
 	reusable := request.Binary != "" && request.Binary == r.binary
@@ -162,17 +165,17 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	ready := r.view
 	ready.Op, ready.Since = opReady, time.Now().Round(0)
 	ready.Acted = ready.Since
-	device := ready.Device
+	device, idle := ready.Device, idleLimit(request.Keep)
 	if writeOwner(r.ownerRecord, ready) != nil ||
-		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version}) != nil {
+		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version, Idle: idle}) != nil {
 		r.beginReleaseLocked(endedStopped)
 		writeJSON(w, http.StatusInternalServerError, refused)
 		return
 	}
 	r.executor = r.newExecutor()
-	r.view, r.token = ready, request.Token
+	r.view, r.token, r.idle = ready, request.Token, idle
 	r.ended = func(how, problem string) {
-		writeRecord(request.ID, record{Device: device, Ended: how, Problem: problem})
+		writeRecord(request.ID, record{Device: device, Ended: how, Problem: problem, Idle: idle})
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
 }

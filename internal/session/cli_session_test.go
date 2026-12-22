@@ -71,7 +71,7 @@ func codeOf(err error) string {
 
 func TestSessionLifecycle(t *testing.T) {
 	dir := useFixture(t, "1m")
-	id, _, err := Use("android:emulator-5554", "first")
+	id, _, err := Use("android:emulator-5554", "first", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestSessionLifecycle(t *testing.T) {
 		}
 	}
 
-	_, _, err = Use("android:emulator-5554", "second")
+	_, _, err = Use("android:emulator-5554", "second", 0)
 	if codeOf(err) != "busy" || !strings.Contains(err.Error(), `taken by "first"`) || !strings.Contains(err.Error(), "last acted") {
 		t.Fatalf("second caller: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestSessionLifecycle(t *testing.T) {
 
 func TestSessionExpires(t *testing.T) {
 	useFixture(t, "400ms")
-	id, device, err := Use("android:emulator-5554", "idle")
+	id, device, err := Use("android:emulator-5554", "idle", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

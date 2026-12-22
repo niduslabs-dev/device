@@ -95,7 +95,7 @@ func useAndPark(t *testing.T, owner string) string {
 	return id
 }
 
-func useDevice(owner string) (string, string, error) { return useResolved(warmDevice, owner) }
+func useDevice(owner string) (string, string, error) { return useResolved(warmDevice, owner, 0) }
 
 func TestAWarmRunnerIsFreeAndIsTakenOver(t *testing.T) {
 	dir := warmFixture(t, "1m")

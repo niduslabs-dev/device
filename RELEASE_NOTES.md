@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.11.0
+
+- New: `device use ios|android --as <name> --keep 30m`. The session may then go that long without a `device` call before the device is freed. It is for an agent that drives the device with its own touch tool in between. Without it the limit stays 10 minutes.
+- `--keep` takes more than 10 minutes and up to 1 hour. It is not a total: every call starts it again. `done` frees the device at once, as before.
+- `device` shows it, so others know how long a silent session may hold the device.
+- The message for an expired session names that session's own limit.
+- Tested with a stand-in for the device only. Not yet run on the iPhone simulator, an emulator or a phone.
+
 ## 0.10.1
 
 - Fixed: with the software keyboard up, `scroll` and `swipe` could start on the keyboard and type into the field. They now stay above it, in every direction, with or without a ref.

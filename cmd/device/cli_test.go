@@ -43,12 +43,29 @@ func TestParse(t *testing.T) {
 			t.Errorf("%q: %+v, %v", test.args, parsed, err)
 		}
 	}
-	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 stop a b", "abcd2345 set appearance", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 hold e1 --frames", "--frames", "abcd2345 tap e1 --trace", "abcd2345 see --trace t", "use ios --as QA --trace t", "use ios --as QA --frames", "abcd2345 type e1 --hunter2"} {
+	for _, args := range []string{"use ios", "abcd2345", "abcd2345 tap", "abcd2345 back --expect X", "abcd2345 home now", "abcd2345 stop a b", "abcd2345 set appearance", "abcd2345 serve", "update 0.1.0 0.2.0", "update --json", "abcd2345 tap e1 --expect", "abcd2345 hold e1 --frames", "--frames", "abcd2345 tap e1 --trace", "abcd2345 see --trace t", "use ios --as QA --trace t", "use ios --as QA --frames", "use ios --keep 30m", "use ios --as QA --keep", "--keep 30m", "update --keep 30m", "abcd2345 see --keep 30m", "abcd2345 type e1 --hunter2"} {
 		_, err := parse(strings.Fields(args))
 		if err == nil {
 			t.Errorf("%q was accepted", args)
 		} else if strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%q: the error repeats typed text", args)
+		}
+	}
+}
+
+func TestParseKeep(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"30m": 30 * time.Minute, "10m1s": 10*time.Minute + time.Second, "1h": time.Hour, "60m": time.Hour, "0.5h": 30 * time.Minute,
+	} {
+		parsed, err := parse([]string{"use", "ios", "--as", "QA", "--keep", value})
+		if err != nil || parsed.verb != "use" || parsed.keep != want {
+			t.Errorf("%s: %+v, %v", value, parsed, err)
+		}
+	}
+	for _, value := range []string{"10m", "5m", "0", "-30m", "1h1s", "2h", "30", "half an hour"} {
+		_, err := parse([]string{"use", "ios", "--as", "QA", "--keep=" + value})
+		if err == nil || !strings.Contains(err.Error(), "over 10m and up to 1h") {
+			t.Errorf("%s: %v", value, err)
 		}
 	}
 }

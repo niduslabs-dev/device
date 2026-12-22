@@ -40,6 +40,8 @@ type record struct {
 	Problem string `json:"problem,omitempty"`
 	// Version is the version of the runner, which stays the same when device is updated mid-session.
 	Version string `json:"version,omitempty"`
+	// Idle is how long the session could go without a call. Runners before 0.11.0 leave it out.
+	Idle time.Duration `json:"idle,omitempty"`
 }
 
 // IsID reports whether s has the shape of a session id.
@@ -143,7 +145,11 @@ func errUnknown(id string) error {
 	return &Error{Code: "unknown_session", Message: fmt.Sprintf("There is no session %q. Reserve a device with: device use ios|android --as <name>", id)}
 }
 
-func errEnded(id string, ended record, idle time.Duration) error {
+func errEnded(id string, ended record) error {
+	idle := ended.Idle
+	if idle <= 0 {
+		idle = idleTimeout()
+	}
 	err := endedMessage(id, ended.Ended, idle)
 	if ended.Problem != "" {
 		err.Message += "\n" + ended.Problem
@@ -154,7 +160,7 @@ func errEnded(id string, ended record, idle time.Duration) error {
 func endedMessage(id, how string, idle time.Duration) *Error {
 	switch how {
 	case endedExpired:
-		return &Error{Code: "session_expired", Message: fmt.Sprintf("Session %s expired after %s idle. Nothing was sent. Reserve again with: device use ios|android --as <name>", id, span(idle))}
+		return &Error{Code: "session_expired", Message: fmt.Sprintf("Session %s expired after %s with no calls. Nothing was sent. Reserve again with: device use ios|android --as <name>", id, limitText(idle))}
 	case endedDone:
 		return &Error{Code: "session_done", Message: fmt.Sprintf("Session %s was ended with done. Nothing was sent.", id)}
 	default:

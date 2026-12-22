@@ -24,7 +24,9 @@ import (
 const defaultMetroPort = 8081
 
 const usage = `device                           who has what
-device use ios|android --as <name>   reserve a device, prints a short id
+device use ios|android --as <name> [--keep <duration>]
+                                 reserve a device, prints a short id. It is freed after 10m with
+                                 no calls; --keep 30m waits longer, up to 1h
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
 device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
                                  --frames: how long the app's frames took after the tap (Android)
@@ -68,6 +70,7 @@ type command struct {
 	json    bool
 	target  string
 	owner   string
+	keep    time.Duration
 	request protocol.Request
 }
 
@@ -78,9 +81,9 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout, last, port, trace string
+	var expect, owner, timeout, last, port, trace, keep string
 	var frames bool
-	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace bool
+	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -92,7 +95,7 @@ func parse(args []string) (command, error) {
 			parsed.json = true
 		case argument == "--frames":
 			frames = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -114,6 +117,8 @@ func parse(args []string) (command, error) {
 				port, hasPort = value, true
 			case "--trace":
 				trace, hasTrace = value, true
+			case "--keep":
+				keep, hasKeep = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -130,7 +135,7 @@ func parse(args []string) (command, error) {
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
-		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace {
+		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep {
 			return parsed, usageError(usage)
 		}
 		return parsed, nil
@@ -139,7 +144,7 @@ func parse(args []string) (command, error) {
 		return command{verb: "help"}, nil
 	}
 	if words[0] == "update" {
-		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace {
+		if len(words) > 2 || parsed.json || hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep {
 			return parsed, usageError("usage: device update [version]")
 		}
 		parsed.verb = "update"
@@ -150,12 +155,18 @@ func parse(args []string) (command, error) {
 	}
 	if words[0] == "use" {
 		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort || frames || hasTrace {
-			return parsed, usageError("usage: device use ios|android --as <name>")
+			return parsed, usageError("usage: device use ios|android --as <name> [--keep <duration>]")
 		}
 		parsed.verb, parsed.target, parsed.owner = "use", words[1], owner
+		if hasKeep {
+			var err error
+			if parsed.keep, err = session.ParseKeep(keep); err != nil {
+				return parsed, err
+			}
+		}
 		return parsed, nil
 	}
-	if len(words) < 2 || hasOwner {
+	if len(words) < 2 || hasOwner || hasKeep {
 		return parsed, usageError(usage)
 	}
 	parsed.id, parsed.verb = words[0], words[1]
@@ -359,7 +370,7 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		if err := checkHost(runtime.GOOS, parsed.target); err != nil {
 			return err
 		}
-		id, device, err := session.Use(parsed.target, parsed.owner)
+		id, device, err := session.Use(parsed.target, parsed.owner, parsed.keep)
 		if err != nil {
 			return err
 		}

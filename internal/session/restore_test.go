@@ -36,7 +36,7 @@ func (b unrestoredBackend) Close() error { return b.RestoreProblem() }
 func TestDoneSaysWhatWasNotPutBack(t *testing.T) {
 	useFixture(t, "1m")
 	t.Setenv(fixtureUnrestored, "1")
-	id, device, err := Use("android:emulator-5554", "test")
+	id, device, err := Use("android:emulator-5554", "test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestDoneSaysWhatWasNotPutBack(t *testing.T) {
 func TestAnExpiredSessionSaysWhatWasNotPutBack(t *testing.T) {
 	useFixture(t, "400ms")
 	t.Setenv(fixtureUnrestored, "1")
-	id, device, err := Use("android:emulator-5554", "test")
+	id, device, err := Use("android:emulator-5554", "test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

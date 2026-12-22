@@ -16,6 +16,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `reserve.go`: the runner process. Takes the lock, starts the backend, reports ready, cleans up.
   - `server.go`: the runner's Unix socket. Token check, one call at a time, idle expiry, release.
   - `record.go`: what an id maps to, and how an ended session is remembered.
+  - `keep.go`: how long a session may go without a call.
   - `lock.go`: state directory, socket and lock paths, the file lock.
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
@@ -59,6 +60,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - The lock belongs to an open file description: a `flock` on macOS, and an OFD `fcntl` lock on Linux, where a flock can't be queried without taking it (`lock_darwin.go`, `lock_linux.go`). Child processes that touch the device get the file in `ExtraFiles`, so the lock outlives a killed runner for as long as they run. Never pass it to a process that can start a daemon (`adb start-server` and `scrcpy`, which runs it, get no lock).
 - `xcodebuild`, `xcrun` and `simctl` get the lock and start no daemon that keeps it (checked on Xcode 27.3 by sampling `lsof` on the lock file through a reservation, a release and a killed runner). Recheck the same way before giving the lock to a new command.
 - After `done` an iOS session's runner process parks (`internal/session/warm.go`): it keeps the lock and the backend, drops its token and answers status as unreserved. A later `use` takes it over with `/adopt`, so the lock never changes hands and `viewMu` decides between two callers. A runner is handed over only to the same executable and only after `Park` answered; otherwise it releases in full and the caller starts cold. A call's token is checked in the same critical section that admits it, or a call from the ended session could run in the next one. State added to a parkable backend or to the XCTest runner's `Session` must be cleared by `Park` and `reset`.
+- The idle limit belongs to the session, not the runner. `use --keep` sends it to a new runner over stdin and to a warm one in `/adopt`, which sets it on every handover, so it can't carry over. The session's record keeps it for the expiry message. An older warm runner doesn't know the field, but it is another build, so it refuses the handover and the session starts cold.
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail.
 - An iOS start that fails must have exited and been uninstalled before the fallback runner starts.
 - iOS system alerts are SpringBoard's and are not in the app's tree: the runner checks for one on every command and reads it instead of the app. Android's are the active window, marked by the owning package in `Helper.java`. On both, a tap is refused if a system dialog appeared or went away since the last read.
