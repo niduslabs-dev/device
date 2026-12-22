@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,7 +53,9 @@ type Writer struct {
 	done    chan struct{}
 	steps   int
 	missed  atomic.Int64
-	problem atomic.Value
+	// log gets the first reason that something wasn't saved.
+	log    io.Writer
+	logged bool
 
 	// The rest belongs to the goroutine.
 	file    *os.File
@@ -66,17 +70,18 @@ type Writer struct {
 	write func(*os.File, []byte) (int, error)
 }
 
-// Start begins a session's trail. Of session only the device, owner and version are used.
-func Start(dir string, session Session, target Target) *Writer {
-	w := newWriter(dir, session, target)
+// Start begins a session's trail. Of session only the device, owner and version are used. If saving
+// fails, the reason goes to log once.
+func Start(dir string, session Session, target Target, log io.Writer) *Writer {
+	w := newWriter(dir, session, target, log)
 	go w.run()
 	return w
 }
 
-func newWriter(dir string, session Session, target Target) *Writer {
+func newWriter(dir string, session Session, target Target, log io.Writer) *Writer {
 	session.Kind, session.Format, session.Started = kindSession, formatVersion, time.Now().Round(0)
 	return &Writer{
-		dir: dir, session: session, target: target, calls: make(chan Call, queued), ending: make(chan End, 1),
+		dir: dir, session: session, target: target, log: log, calls: make(chan Call, queued), ending: make(chan End, 1),
 		done: make(chan struct{}), filter: newFilter(), screens: map[[sha256.Size]byte]int{}, limit: MaxSession,
 		write: func(file *os.File, data []byte) (int, error) { return file.Write(data) },
 	}
@@ -111,20 +116,14 @@ func (w *Writer) Close(how string) {
 	}
 }
 
-// Missed is how many steps weren't saved, and why the last write failed if one did.
-func (w *Writer) Missed() (steps int, problem string) {
-	if w == nil {
-		return 0, ""
-	}
-	problem, _ = w.problem.Load().(string)
-	return int(w.missed.Load()), problem
-}
-
 func (w *Writer) run() {
 	defer close(w.done)
 	w.opened()
 	for call := range w.calls {
 		w.save(call)
+	}
+	if w.missed.Load() > 0 {
+		w.failed(errors.New("the disk was too slow"))
 	}
 	end := <-w.ending
 	if w.opened() {
@@ -136,7 +135,10 @@ func (w *Writer) run() {
 }
 
 func (w *Writer) failed(err error) {
-	w.problem.Store(err.Error())
+	if !w.logged {
+		w.logged = true
+		fmt.Fprintf(w.log, "the trail is not complete: %v\n", err)
+	}
 }
 
 // opened reports whether there is a file to write to. A file that couldn't be made is tried again

@@ -447,20 +447,27 @@ func reserve(parsed command, stdout, stderr io.Writer) error {
 		return err
 	}
 	return session.Deliver(ctx, id, func() error {
-		problem := session.Problem(id)
-		if parsed.json {
-			reserved := map[string]string{"id": id, "device": device}
-			if problem != "" {
-				reserved["problem"] = problem
-			}
-			return writeJSON(stdout, reserved)
-		}
-		if problem != "" {
-			fmt.Fprintln(stderr, problem)
-		}
-		_, err := fmt.Fprintln(stdout, id)
-		return err
+		return printReserved(id, device, parsed.json, stdout, stderr)
 	})
+}
+
+func printReserved(id, device string, asJSON bool, stdout, stderr io.Writer) error {
+	if notice := session.TrailNotice(id); notice != "" {
+		fmt.Fprintln(stderr, notice)
+	}
+	problem := session.Problem(id)
+	if asJSON {
+		reserved := map[string]string{"id": id, "device": device}
+		if problem != "" {
+			reserved["problem"] = problem
+		}
+		return writeJSON(stdout, reserved)
+	}
+	if problem != "" {
+		fmt.Fprintln(stderr, problem)
+	}
+	_, err := fmt.Fprintln(stdout, id)
+	return err
 }
 
 // checkHost refuses a target that this operating system can't drive.

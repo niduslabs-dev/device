@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/trail"
 	"niduslabs.dev/device/internal/version"
 )
 
@@ -78,10 +79,11 @@ func start(ctx context.Context, device, owner string, keep time.Duration) (id, _
 		return "", "", err
 	}
 	pruneRecords(time.Now())
+	trail.Clean(trail.Dir(dir), time.Now())
 	if id, err = newID(); err != nil {
 		return "", "", err
 	}
-	config, err := json.Marshal(launch{Device: device, Owner: owner, ID: id, Token: rand.Text(), Keep: keep})
+	config, err := json.Marshal(launch{Device: device, Owner: owner, ID: id, Token: rand.Text(), Keep: keep, Trail: trailTarget(ctx, trail.Dir(dir), device)})
 	if err != nil {
 		return "", "", err
 	}

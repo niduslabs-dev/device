@@ -15,6 +15,7 @@ import (
 	"niduslabs.dev/device/internal/ios"
 	"niduslabs.dev/device/internal/protocol"
 	"niduslabs.dev/device/internal/settings"
+	"niduslabs.dev/device/internal/trail"
 	"niduslabs.dev/device/internal/version"
 )
 
@@ -32,6 +33,8 @@ type launch struct {
 	Token  string `json:"token"`
 	// Keep is how long the session may go without a call, or 0 for the default.
 	Keep time.Duration `json:"keep,omitempty"`
+	// Trail is the device as the trail's settings know it.
+	Trail trail.Target `json:"trail,omitzero"`
 }
 
 // readiness is the runner's one message back to `use`. An empty error means ready.
@@ -150,11 +153,12 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 		return err
 	}
 	id, idle := config.ID, idleLimit(config.Keep)
+	saved := trailEnabled(config.Trail)
 	problem := ""
 	if restorer, ok := b.(interface{ RestoreProblem() error }); ok && restorer.RestoreProblem() != nil {
 		problem = restorer.RestoreProblem().Error()
 	}
-	if err := writeRecord(id, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem, Idle: idle}); err != nil {
+	if err := writeRecord(id, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem, Idle: idle, Trail: config.Trail.Phone && saved}); err != nil {
 		return err
 	}
 	mark := func(how, problem string) {
@@ -166,8 +170,11 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 		return nil
 	}
 	r = &runner{
-		executor: protocol.Executor{Backend: b}, token: config.Token, view: view,
+		executor: protocol.Executor{Backend: b, Observe: saved}, token: config.Token, view: view,
 		idle: idle, release: make(chan struct{}), ended: mark,
+	}
+	if saved {
+		r.trail = startTrail(device, config.Owner, config.Trail)
 	}
 	if parker, ok := b.(protocol.Parker); ok {
 		r.parker, r.warm, r.binary = parker, warmTime(), binaryKey()

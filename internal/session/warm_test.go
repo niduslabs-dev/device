@@ -35,6 +35,9 @@ func openProbeParker(dir string) protocol.Backend {
 	os.Remove(filepath.Join(dir, "stop-backend"))
 	p := &probeParker{dir: dir, stopped: make(chan struct{})}
 	p.call = func(context.Context, protocol.Command) (protocol.Result, error) { return fakeSnapshot("Open"), nil }
+	if os.Getenv(fixtureTrail) != "" {
+		p.call = newTrailApp().call
+	}
 	file, _ := os.OpenFile(filepath.Join(dir, "starts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	file.WriteString("x")
 	file.Close()

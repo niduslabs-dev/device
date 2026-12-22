@@ -2,10 +2,12 @@ package trail
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,7 +50,7 @@ func waitFor(t *testing.T, what string, met func() bool) {
 
 func TestWriteAndRead(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Name)
-	w := Start(dir, emulator, Target{})
+	w := Start(dir, emulator, Target{}, io.Discard)
 	w.Add(tap("one"))
 	w.Add(tap("one"))
 	w.Close("done")
@@ -74,7 +76,7 @@ func TestTwoSessionsAtOnce(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			w := Start(dir, emulator, Target{})
+			w := Start(dir, emulator, Target{}, io.Discard)
 			for range 20 {
 				w.Add(tap("x"))
 			}
@@ -95,9 +97,9 @@ func TestTwoSessionsAtOnce(t *testing.T) {
 
 func TestNumbersAreNotReused(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Name)
-	Start(dir, emulator, Target{}).Close("done")
+	Start(dir, emulator, Target{}, io.Discard).Close("done")
 	clean(dir, time.Now().Add(Life+time.Hour), MaxTotal)
-	Start(dir, emulator, Target{}).Close("done")
+	Start(dir, emulator, Target{}, io.Discard).Close("done")
 	if record := only(t, dir); record.Number != 2 {
 		t.Fatalf("got number %d", record.Number)
 	}
@@ -106,7 +108,7 @@ func TestNumbersAreNotReused(t *testing.T) {
 // TestKilledRunner kills a process that is writing, and reads what it left.
 func TestKilledRunner(t *testing.T) {
 	if dir := os.Getenv("TRAIL_TEST_KILLED"); dir != "" {
-		w := Start(dir, emulator, Target{})
+		w := Start(dir, emulator, Target{}, io.Discard)
 		for {
 			w.Add(tap("x"))
 			time.Sleep(time.Millisecond)
@@ -146,7 +148,8 @@ func TestFullDisk(t *testing.T) {
 	for name, partly := range map[string]bool{"nothing written": false, "partly written": true} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), Name)
-			w := newWriter(dir, emulator, Target{})
+			var log strings.Builder
+			w := newWriter(dir, emulator, Target{}, &log)
 			writes := 0
 			w.write = func(file *os.File, data []byte) (int, error) {
 				// The first line and step 1 fit, step 2 doesn't, step 3 does again.
@@ -172,8 +175,8 @@ func TestFullDisk(t *testing.T) {
 			if len(after.Elements) != 1 || after.Elements[0].Value != "three" {
 				t.Fatalf("step 3 refers to the wrong screen: %+v", after)
 			}
-			if missed, problem := w.Missed(); missed != 1 || !strings.Contains(problem, "no space") {
-				t.Fatalf("got %d, %q", missed, problem)
+			if strings.Count(log.String(), "\n") != 1 || !strings.Contains(log.String(), "no space") {
+				t.Fatalf("logged %q", log.String())
 			}
 		})
 	}
@@ -188,11 +191,13 @@ func TestUnwritableFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(state, 0700)
-	w := Start(Dir(state), emulator, Target{})
-	w.Add(tap("x"))
+	var log strings.Builder
+	w := Start(Dir(state), emulator, Target{}, &log)
+	w.Add(tap(marker))
+	w.Add(tap(marker))
 	w.Close("done")
-	if missed, problem := w.Missed(); missed != 1 || problem == "" {
-		t.Fatalf("got %d, %q", missed, problem)
+	if strings.Count(log.String(), "\n") != 1 || strings.Contains(log.String(), marker) {
+		t.Fatalf("logged %q", log.String())
 	}
 	if list, err := Sessions(Dir(state)); err != nil || list != nil {
 		t.Fatalf("got %v, %v", list, err)
@@ -200,7 +205,7 @@ func TestUnwritableFolder(t *testing.T) {
 }
 
 func TestSlowDiskNeverHoldsUpACall(t *testing.T) {
-	w := newWriter(filepath.Join(t.TempDir(), Name), emulator, Target{})
+	w := newWriter(filepath.Join(t.TempDir(), Name), emulator, Target{}, io.Discard)
 	release := make(chan struct{})
 	w.write = func(file *os.File, data []byte) (int, error) {
 		<-release
@@ -214,7 +219,7 @@ func TestSlowDiskNeverHoldsUpACall(t *testing.T) {
 	if took := time.Since(start); took > 100*time.Millisecond {
 		t.Fatalf("%d calls took %s", queued*2, took)
 	}
-	if missed, _ := w.Missed(); missed == 0 {
+	if w.missed.Load() == 0 {
 		t.Fatal("no step was dropped")
 	}
 	start = time.Now()
@@ -228,7 +233,7 @@ func TestSlowDiskNeverHoldsUpACall(t *testing.T) {
 
 func TestSessionLimit(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Name)
-	w := newWriter(dir, emulator, Target{})
+	w := newWriter(dir, emulator, Target{}, io.Discard)
 	w.limit = 4000
 	go w.run()
 	for range 50 {
@@ -274,7 +279,7 @@ func TestSwitches(t *testing.T) {
 	}
 	check("unreadable settings", false, false, false, false)
 
-	w := Start(dir, emulator, Target{})
+	w := Start(dir, emulator, Target{}, io.Discard)
 	w.Add(tap("x"))
 	w.Close("done")
 	if list, _ := Sessions(dir); len(list) != 0 {
@@ -284,7 +289,7 @@ func TestSwitches(t *testing.T) {
 
 func TestOffStopsARunningSession(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Name)
-	w := Start(dir, emulator, Target{})
+	w := Start(dir, emulator, Target{}, io.Discard)
 	w.Add(tap("one"))
 	waitFor(t, "the first step", func() bool {
 		list, _ := Sessions(dir)
@@ -317,7 +322,7 @@ func TestClean(t *testing.T) {
 		}
 	}
 	for number := 1; number <= 5; number++ {
-		w := Start(dir, emulator, Target{})
+		w := Start(dir, emulator, Target{}, io.Discard)
 		if number == 2 {
 			defer w.Close("done")
 			waitFor(t, "the file", func() bool { _, err := Open(dir, 2); return err == nil })
@@ -355,10 +360,40 @@ func TestNoSuchSession(t *testing.T) {
 }
 
 func BenchmarkAdd(b *testing.B) {
-	w := Start(filepath.Join(b.TempDir(), Name), emulator, Target{})
+	w := Start(filepath.Join(b.TempDir(), Name), emulator, Target{}, io.Discard)
 	call := tap("x")
 	for b.Loop() {
 		w.Add(call)
 	}
 	w.Close("done")
+}
+
+// BenchmarkSave is the writer's work in the background for an action with two new screens of 120 elements.
+func BenchmarkSave(b *testing.B) {
+	w := newWriter(filepath.Join(b.TempDir(), Name), emulator, Target{}, io.Discard)
+	w.limit = 1 << 40
+	step := 0
+	screen := func(ref string) *protocol.View {
+		var elements []protocol.Element
+		for row := range 120 {
+			element := field("", "row "+strconv.Itoa(row), strconv.Itoa(step), 20*row)
+			if ref != "" {
+				element.Ref = ref + strconv.Itoa(row)
+			}
+			elements = append(elements, element)
+		}
+		return viewOf(elements...)
+	}
+	for b.Loop() {
+		b.StopTimer()
+		step++
+		call := tap("")
+		call.number, call.Observed.Printed, call.Observed.Before, call.Observed.After = step, screen("e"), screen(""), screen("f")
+		b.StartTimer()
+		w.save(call)
+	}
+	if w.missed.Load() > 0 || w.stopped {
+		b.Fatal("steps were not saved")
+	}
+	w.file.Close()
 }

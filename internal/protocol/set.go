@@ -47,7 +47,7 @@ func settingNote(name, value string) string {
 func (e *Executor) set(ctx context.Context, name, value string) Response {
 	before, readErr := e.readBefore(ctx)
 	setCtx, cancel := context.WithTimeout(ctx, actionTimeout)
-	_, err := e.Backend.Call(setCtx, Command{Op: "set", Setting: name, Value: value})
+	_, err := e.act(setCtx, Command{Op: "set", Setting: name, Value: value})
 	cancel()
 	if err != nil {
 		return e.actionFailure("set", err)

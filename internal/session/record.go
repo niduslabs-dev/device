@@ -42,6 +42,8 @@ type record struct {
 	Version string `json:"version,omitempty"`
 	// Idle is how long the session could go without a call. Runners before 0.11.0 leave it out.
 	Idle time.Duration `json:"idle,omitempty"`
+	// Trail is set while a phone's session is saved, which the person is told.
+	Trail bool `json:"trail,omitempty"`
 }
 
 // IsID reports whether s has the shape of a session id.

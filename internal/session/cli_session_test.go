@@ -43,6 +43,9 @@ func openProbeBackend(device string, _ *os.File) (protocol.Backend, error) {
 		os.WriteFile(filepath.Join(dir, "runner-pid"), []byte(strconv.Itoa(os.Getpid())), 0600)
 		return openProbeParker(dir), nil
 	}
+	if os.Getenv(fixtureTrail) != "" {
+		return newTrailApp(), nil
+	}
 	if os.Getenv(fixtureUnrestored) != "" {
 		return unrestoredBackend{fakeBackend{call: func(context.Context, protocol.Command) (protocol.Result, error) { return fakeSnapshot("Open"), nil }}}, nil
 	}

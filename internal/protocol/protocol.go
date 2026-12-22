@@ -326,6 +326,11 @@ type Executor struct {
 	screen    Result
 	published []Element
 	lastRef   int
+	// Observe makes Execute keep what Observed returns.
+	Observe  bool
+	observed Observed
+	// view is the last published screen as it was printed. inDialog can replace screen by a newer one.
+	view *View
 	// loadLimit replaces loadTimeout in tests.
 	loadLimit time.Duration
 }
@@ -352,6 +357,8 @@ func (e *Executor) publish(screen Result, previous printed, scrolled string) Res
 		elements[index].Ref = fmt.Sprintf("e%d", e.lastRef)
 	}
 	e.screen, e.published = screen, elements
+	e.view = viewOf(screen, elements)
+	e.observed.After = e.view
 	shown := make([]Element, len(elements))
 	for index, element := range elements {
 		shown[index] = element.visible()
@@ -375,7 +382,7 @@ func full(result Result) Result {
 	return result
 }
 
-func (e *Executor) forget() { e.screen, e.published = Result{}, nil }
+func (e *Executor) forget() { e.screen, e.published, e.view = Result{}, nil, nil }
 
 func (e *Executor) last() printed { return printed{screen: e.screen, elements: e.published} }
 
@@ -393,6 +400,7 @@ func failure(code, format string, args ...any) Response {
 }
 
 func (e *Executor) Execute(ctx context.Context, request Request) Response {
+	e.observed = Observed{Printed: e.view}
 	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames, Trace: request.Trace}
 	// gestureRef is the element a swipe starts on, if it has one.
 	var gestureRef Element
@@ -530,7 +538,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		}
 	}
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
-	acted, err := e.Backend.Call(actionCtx, command)
+	acted, err := e.act(actionCtx, command)
 	cancel()
 	switch {
 	case err == nil:
@@ -608,7 +616,7 @@ func (e *Executor) actionFailure(op string, err error) Response {
 func (e *Executor) stop(ctx context.Context, app string) Response {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
-	result, err := e.Backend.Call(ctx, Command{Op: "stop", App: app})
+	result, err := e.act(ctx, Command{Op: "stop", App: app})
 	if err != nil {
 		return e.actionFailure("stop", err)
 	}
@@ -623,7 +631,11 @@ func staleRef(ref string) Response {
 func (e *Executor) readBefore(ctx context.Context) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
-	return e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
+	screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
+	if err == nil {
+		e.observeBefore(screen)
+	}
+	return screen, err
 }
 
 func showsDialog(screen Result) bool {
@@ -664,6 +676,7 @@ func (e *Executor) inDialog(ctx context.Context, element Element) (Element, Resp
 		return Element{}, failure("not_sent", "the system dialog could not be read again, so nothing was sent. Run see."), false
 	}
 	screen = e.holdStill(ctx, screen)
+	e.observeBefore(screen)
 	elements := compact(screen.Elements)
 	var found []Element
 	for _, now := range elements {

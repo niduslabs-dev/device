@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +146,34 @@ func TestRecordStopPrintsOnlyThePathOnStdout(t *testing.T) {
 	printResponse(protocol.Response{Result: protocol.Result{Path: "/v.mp4", Note: "It ended early."}}, &stdout, &stderr)
 	if stdout.String() != "/v.mp4\n" || stderr.String() != "It ended early.\n" {
 		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+func TestUseSaysThatAPhoneIsSaved(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("NIDUS_DEVICE_STATE_DIR", state)
+	if err := os.MkdirAll(filepath.Join(state, "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		record string
+		asJSON bool
+		stdout string
+		lines  int
+	}{
+		{`{"device":"android:ABC"}`, false, "abcd2345\n", 0},
+		{`{"device":"android:ABC","trail":true}`, false, "abcd2345\n", 1},
+		{`{"device":"android:ABC","trail":true}`, true, `{"device":"android:ABC","id":"abcd2345"}` + "\n", 1},
+	} {
+		if err := os.WriteFile(filepath.Join(state, "sessions", "abcd2345.json"), []byte(test.record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr strings.Builder
+		if err := printReserved("abcd2345", "android:ABC", test.asJSON, &stdout, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		if stdout.String() != test.stdout || strings.Count(stderr.String(), "\n") != test.lines {
+			t.Fatalf("%s: stdout %q, stderr %q", test.record, &stdout, &stderr)
+		}
 	}
 }

@@ -13,7 +13,7 @@ const installTimeout = OpenTimeout + 20*time.Second
 func (e *Executor) install(ctx context.Context, path string) Response {
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	result, err := e.Backend.Call(ctx, Command{Op: "install", Path: path})
+	result, err := e.act(ctx, Command{Op: "install", Path: path})
 	switch {
 	case err == nil:
 		// Replacing an app stops it, so the printed screen may be gone.

@@ -1,5 +1,10 @@
 package protocol
 
+import (
+	"context"
+	"errors"
+)
+
 // View is one screen for the trail: Raw as the backend read it, and Shown the elements that are
 // printed, with their refs if it was printed.
 type View struct {
@@ -19,6 +24,32 @@ type Observed struct {
 	// picks them itself.
 	Sent         bool
 	X, Y, X2, Y2 int
+}
+
+func viewOf(screen Result, shown []Element) *View {
+	return &View{App: screen.App, Window: screen.Window, Unit: screen.FrameUnit, Raw: screen.Elements, Shown: shown}
+}
+
+// Observed returns what the last Execute saw and touched. It is empty unless Observe is set.
+func (e *Executor) Observed() Observed {
+	if !e.Observe {
+		return Observed{}
+	}
+	return e.observed
+}
+
+func (e *Executor) observeBefore(screen Result) {
+	if e.Observe {
+		e.observed.Before = viewOf(screen, compact(screen.Elements))
+	}
+}
+
+// act hands an action to the backend. An action that may have reached the device counts as sent.
+func (e *Executor) act(ctx context.Context, command Command) (Result, error) {
+	e.observed.X, e.observed.Y, e.observed.X2, e.observed.Y2 = command.X, command.Y, command.X2, command.Y2
+	result, err := e.Backend.Call(ctx, command)
+	e.observed.Sent = !errors.Is(err, ErrNotSent) && !errors.Is(err, ErrUnsupported)
+	return result, err
 }
 
 // Private reports whether an element is a password field or could be one.

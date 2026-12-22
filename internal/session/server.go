@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/trail"
 )
 
 const (
@@ -26,7 +27,9 @@ type runner struct {
 	viewMu   sync.Mutex
 	view     Status
 	executor protocol.Executor
-	token    string
+	// trail saves the current session's steps, or is nil. opMu guards it.
+	trail *trail.Writer
+	token string
 	// idle is how long the current session may go without a call. viewMu guards it.
 	idle    time.Duration
 	release chan struct{}
@@ -41,8 +44,6 @@ type runner struct {
 	binary   string
 	parkedAt time.Time
 }
-
-func (r *runner) newExecutor() protocol.Executor { return protocol.Executor{Backend: r.parker} }
 
 func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string) error {
 	mux := http.NewServeMux()
@@ -85,6 +86,10 @@ func (r *runner) serve(ctx context.Context, ln net.Listener, ownerRecord string)
 	}
 	// Wait for the active operation, which can outlive a forced connection close.
 	r.opMu.Lock()
+	r.viewMu.Lock()
+	how := r.endedHow
+	r.viewMu.Unlock()
+	r.trail.Close(how)
 	r.opMu.Unlock()
 	return errors.Join(serveErr, recordErr, shutdownErr)
 }
@@ -213,7 +218,9 @@ func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 	}
 	defer r.finishOperation()
 	// A caller that goes away does not interrupt an action halfway.
+	started := time.Now()
 	response := r.executor.Execute(context.WithoutCancel(q.Context()), req)
+	r.trail.Add(trail.Call{Request: req, Response: response, Observed: r.executor.Observed(), Started: started.Round(0), Took: time.Since(started)})
 	status := http.StatusOK
 	if response.Failure != nil {
 		status = http.StatusUnprocessableEntity

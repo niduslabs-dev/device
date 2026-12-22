@@ -9,6 +9,8 @@ import (
 	"os"
 	"time"
 
+	"niduslabs.dev/device/internal/protocol"
+	"niduslabs.dev/device/internal/trail"
 	"niduslabs.dev/device/internal/version"
 )
 
@@ -51,12 +53,14 @@ type adoption struct {
 	// Keep is left out by default. A runner that doesn't know it is another build, so it refuses the
 	// handover and the session starts cold.
 	Keep time.Duration `json:"keep,omitempty"`
+	// Trail is the device as the trail's settings know it.
+	Trail trail.Target `json:"trail,omitzero"`
 }
 
 // adopt asks the runner behind sock to become the session in config. It reports false when there
 // is no warm runner, another session got it first, or it could not be reused.
 func adopt(config launch, sock string) bool {
-	body, err := json.Marshal(adoption{ID: config.ID, Owner: config.Owner, Token: config.Token, Binary: binaryKey(), Keep: config.Keep})
+	body, err := json.Marshal(adoption{ID: config.ID, Owner: config.Owner, Token: config.Token, Binary: binaryKey(), Keep: config.Keep, Trail: config.Trail})
 	if err != nil {
 		return false
 	}
@@ -81,8 +85,16 @@ func (r *runner) park(authorization string) bool {
 
 	ctx, cancel := context.WithTimeout(context.Background(), parkTimeout)
 	defer cancel()
-	err := r.parker.Park(ctx)
+	if !r.parked(r.parker.Park(ctx)) {
+		return false
+	}
+	r.trail.Close(endedDone)
+	r.trail = nil
+	return true
+}
 
+// parked makes the device free after a Park that returned err. If it can't, the runner is released.
+func (r *runner) parked(err error) bool {
 	r.viewMu.Lock()
 	defer r.viewMu.Unlock()
 	if err != nil || r.view.Op != opParking {
@@ -166,13 +178,17 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	ready.Op, ready.Since = opReady, time.Now().Round(0)
 	ready.Acted = ready.Since
 	device, idle := ready.Device, idleLimit(request.Keep)
+	saved := trailEnabled(request.Trail)
 	if writeOwner(r.ownerRecord, ready) != nil ||
-		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version, Idle: idle}) != nil {
+		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version, Idle: idle, Trail: request.Trail.Phone && saved}) != nil {
 		r.beginReleaseLocked(endedStopped)
 		writeJSON(w, http.StatusInternalServerError, refused)
 		return
 	}
-	r.executor = r.newExecutor()
+	if saved {
+		r.trail = startTrail(device, request.Owner, request.Trail)
+	}
+	r.executor = protocol.Executor{Backend: r.parker, Observe: r.trail != nil}
 	r.view, r.token, r.idle = ready, request.Token, idle
 	r.ended = func(how, problem string) {
 		writeRecord(request.ID, record{Device: device, Ended: how, Problem: problem, Idle: idle})
