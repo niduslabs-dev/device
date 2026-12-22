@@ -19,10 +19,14 @@ restore_hard_keyboard() {
     hard_keyboard=
 }
 
+# Whether the trail was on or off, while the check needs it on or changes it.
+trail_was=
+
 finish() {
     restore_hard_keyboard || true
     [ -z "$waiter" ] || kill "$waiter" 2>/dev/null || true
     [ -z "$id" ] || timeout 60 "$device" "$id" done >/dev/null 2>&1 || true
+    [ -z "$trail_was" ] || "$device" trail "$trail_was" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap finish EXIT
@@ -49,6 +53,8 @@ if out=$("$device" use ios --as ci 2>&1); then fail "use ios succeeded on Linux"
 has "need a Mac" "$out"
 
 step "use"
+trail_was=$("$device" trail --json | jq -er 'if .on then "on" else "off" end')
+"$device" trail on
 id=$(timeout 90 "$device" use android --as ci)
 status=$("$device")
 has "$serial is taken by \"ci\"" "$status"
@@ -244,6 +250,28 @@ video=$(d record stop "$work/video.mp4" 2>"$work/note")
 if grep -q "by itself" "$work/note"; then fail "the recording ended early: $(cat "$work/note")"; fi
 [ -s "$video" ] || fail "no video at $video"
 
+step "a password field"
+# The screen to choose a new lock password. Nothing is set unless its Next button is tapped.
+secret=trailSecret42
+typed=
+for _ in $(seq 10); do
+    adb -s "$serial" shell am force-stop com.android.settings
+    adb -s "$serial" shell am start -W -a android.app.action.SET_NEW_PASSWORD >/dev/null
+    sleep 2
+    # With a fingerprint sensor the row also names the fingerprint.
+    if row=$(ref '.label | test("^(Fingerprint \\+ )?Password\\b")') && d tap "$row" >/dev/null; then
+        sleep 2
+        if field=$(ref "$field_filter") && d type "$field" "$secret" >/dev/null; then
+            typed=1
+            break
+        fi
+    fi
+done
+[ -n "$typed" ] || fail "could not type in a password field: $(d see)"
+d see
+adb -s "$serial" shell am force-stop com.android.settings
+has "verified successfully" "$(adb -s "$serial" shell locksettings verify 2>&1)"
+
 step "appearance and text size"
 first_night=$(night_mode)
 first_font=$(font_scale)
@@ -317,6 +345,42 @@ d see >/dev/null
 d done
 id=
 has "No devices are reserved" "$("$device")"
+
+step "the trail of the first session"
+"$device" trail
+number=$("$device" trail --json | jq -er '[.sessions[] | select(.owner == "ci")][0].number')
+has "^$number  android:$serial  \"ci\" .* steps  done" "$("$device" trail)"
+"$device" trail "$number" >"$work/trail"
+"$device" trail "$number" --json >"$work/trail.json"
+head -n 40 "$work/trail"
+grep -qE "tap e[0-9]+ --expect 'Airplane mode'  .*\"Network & internet\" at [0-9]+,[0-9]+" "$work/trail" || fail "the tap on Network & internet is not in the trail"
+jq -e '[.saved[] | select(.op == "type" and .characters == ("battery" | length))] | length > 0' "$work/trail.json" >/dev/null || fail "the trail has no step that typed 7 characters"
+# When typing was tried again, the field's own text on the screen before it is the word.
+jq -e '[.saved[] | select(.op == "type") | del(.element)] | tostring | contains("battery") | not' "$work/trail.json" >/dev/null || fail "a type step has the typed word"
+jq -e '[.saved[] | select(.op == "type")][-1] | .element.left_out == true and (.element | has("value") | not) and (has("characters") | not)' "$work/trail.json" >/dev/null || fail "the password field was not left out: $(jq -c '[.saved[] | select(.op == "type")][-1]' "$work/trail.json")"
+if grep -qF "$secret" "$work/trail" "$work/trail.json"; then fail "the typed password is in the trail"; fi
+tap_step=$(jq -er '[.saved[] | select(.op == "tap" and .element.label == "Network & internet")][0].n' "$work/trail.json")
+out=$("$device" trail "$number" "$tap_step")
+echo "$out"
+has "^Sent to the device: yes, at [0-9]+,[0-9]+" "$out"
+has '"Airplane mode"' "$out"
+
+step "trail off and on"
+saved_sessions() { "$device" trail --json | jq -er '.sessions | length'; }
+one_session() {
+    id=$(timeout 90 "$device" use android --as "$1")
+    d see >/dev/null
+    d done
+    id=
+}
+before=$(saved_sessions)
+has "^The trail is off" "$("$device" trail off)"
+one_session unsaved
+[ "$(saved_sessions)" = "$before" ] || fail "a session was saved while the trail was off"
+has "^The trail is on" "$("$device" trail on)"
+one_session saved
+[ "$(saved_sessions)" = "$((before + 1))" ] || fail "a session was not saved after the trail was turned on"
+has '"saved"' "$("$device" trail)"
 
 adb -s "$serial" shell cmd uimode night "$first_night" >/dev/null
 adb -s "$serial" shell settings put system font_scale "$first_font"

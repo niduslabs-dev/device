@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.14.0
+
+- New: `device trail` lists the sessions of the last 3 days, `device trail <n>` shows what one did step by step, and `device trail <n> <step>` shows one step with the screens before and after it. All take `--json`.
+- It is on for simulators and emulators. To turn it off: `device trail off`. That also stops a running session's trail, and deletes nothing.
+- It is off for Android phones. To turn it on for one: `device trail on android:<serial>`.
+- Saved for each step: the command, the element and point it touched, how long it took, the result or error, and the screens as text. The owner's name is saved too. No pictures.
+- The files are on this computer only, readable only by you, in the `trail` folder of device's state directory. `device trail on` and `device trail off` print where that is.
+- A file is deleted 3 days after its last step, or sooner if all of them pass 200 MB. One session saves up to 50 MB. The clean-up runs at the next `use`.
+- Never saved: session ids, the text given to `type`, what is in a password field, keyboard keys, a link's query, fragment and login, and what `logs` and `react` print.
+- Good to know: text typed into an ordinary field can show on a saved screen, because the screen shows it. A secret in a link's path is saved. An app that shows a password by swapping in a new field can get past the filter.
+- Tested with a stand-in app and unit tests. The commands haven't run on a real simulator, emulator or phone yet.
+
 ## 0.13.0
 
 - New: `device use ios|android --as <name> --wait 10m` waits for a taken device and reserves it when it is your turn. It takes up to 1 hour and works with `--keep` and `--json`.

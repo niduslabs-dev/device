@@ -10,7 +10,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 ## File map
 
-- `cmd/device/`: `main.go` is the entry point, `cli.go` parses arguments and prints results and exit codes.
+- `cmd/device/`: `main.go` is the entry point, `cli.go` parses arguments and prints results and exit codes. `trail.go` is `device trail`: it parses, reads and prints saved sessions.
 - `internal/session/`: one session holding one device.
   - `client.go`: `use` (starts the detached runner), calls, `done`, listing.
   - `reserve.go`: the runner process. Takes the lock, starts the backend, reports ready, cleans up.
@@ -21,9 +21,11 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `lock.go`: state directory, socket and lock paths, the file lock.
   - `owner.go`: who holds a device, and status when no runner answers.
   - `device.go`: device ID validation and discovery.
+  - `trail.go`: starts a session's trail, and turns the trail on or off for every device or one phone.
 - `internal/protocol/`: requests, the `Backend` interface, refs, matching a screen to the last printed one (`diff.go`), verified taps, hit testing (`cover.go`), keeping gestures off the keyboard (`gesture.go`), settling and compact screens. No platform code. The CLI renders a diff or the whole screen (`screenText` in `cmd/device/cli.go`).
 - `internal/ios/`: `ios.go` talks to the XCTest runner in `apple/`; `runner.go` gets that runner, from the embedded archive or a cached local build. After `home` the runner reads SpringBoard (the home screen) until the next `open`. Meanwhile `ios.go` refuses `tap`, `hold` and `type` with nothing sent (unless a system dialog is up): a tapped icon would open an app the runner does not follow.
 - `internal/recorder/`: runs a screen recorder behind a command that reads stdin, so a recording ends when its owner's pipe closes. Each backend supplies the command in its `record.go`. `internal/android/scrcpy.go` is the fallback for a phone that doesn't let adb's shell execute `screenrecord` (exit status 126 or 127); any other `screenrecord` failure keeps its own error. scrcpy is the person's own install: never bundle, download or install it.
+- `internal/trail/`: the saved record of each session's steps, one file per session in `<state>/trail/`. `trail.go` is the file format, `writer.go` saves in its own goroutine, `filter.go` takes out what must never be saved, `reader.go` reads and cleans up, `settings.go` is on and off. `internal/protocol/observe.go` keeps what a call saw and touched.
 - `internal/react/`: `device <id> react`. Finds the app's page in Metro's `/json/list` by app id and device name, sends `tree.js` in one `Runtime.evaluate` over a stdlib WebSocket, and redacts the answer. Both backends call it.
 - `internal/settings/`: `device <id> set`. The `Keeper` saves a setting's original value beside the device's lock (`<lock>.settings`), changes it and puts it back. Each backend's `settings.go` maps the values and reads and writes them:
 
@@ -98,7 +100,13 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - Text to type reaches a device over the backend's socket or the helper's stdin, never in a child process's arguments.
 - The session token goes to the runner over stdin and lives in 0600 files. Never put it in the environment or arguments, where children such as the adb server could keep it. The readiness pipe (fd 3) is close-on-exec for the same reason.
 - `tree.js` only reads: no getters called, nothing assigned in the app, no debugger domain enabled. Everything it returns goes through `redact.go` before it leaves `internal/react`.
-- Never log session ids, tokens or text entered on a device.
+- Never log or save session ids, tokens, text given to `type`, the content of password fields, a link's query, or what `logs` and `react` print.
+- The trail may save, on this computer only: each step's command without the text above, the element and points it touched, its result, and the screens as printed. So text typed into an ordinary field can show on a later saved screen.
+- Every operation that does something to the device goes through `Executor.act`, new ones too. It records whether it was sent and where, which the trail reports.
+- `runner.trail` is guarded by `opMu`, like the call that it saves. A warm runner closes it when a session ends and starts another for the next one.
+- A password field is marked in the backend with `Element.Secret`, also when the backend can't tell. iOS says it with the role `secure-text-field`. The trail's filter relies on it.
+- Keys of the software keyboard are never saved, not even which one was tapped (`OnKeyboard`).
+- `trail.Switch` with an empty serial changes every device. Never pass it a phone's serial number without checking that it was read (`phoneSerialNumber`).
 
 ## Releasing
 

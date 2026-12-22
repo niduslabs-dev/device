@@ -28,6 +28,10 @@ Using one:
 - It's your real phone: a session can open any app and tap anything in it. There is no allowlist.
 - While the screen is off or locked, reads and actions say so and nothing is sent. Only a setting changed with `set` is still put back. Turn on "Stay awake" in Developer options for longer sessions.
 - If the cable comes out or Wi-Fi drops, an action that was under way is `outcome_unknown`. Reconnect, run `done` and reserve again.
+- `device trail` saves nothing from a phone unless you turn it on for that phone. An emulator's sessions are saved by default.
+  - `device trail on android:<serial>` turns it on, with the phone connected. It goes by the phone's own serial number, so it counts over USB and Wi-Fi. `use` then says that the session is saved.
+  - `device trail off android:<serial>` turns it off, also for a session that is running. Sessions saved earlier stay until they are 3 days old.
+  - Saved screens can hold private things, such as messages. They stay on this computer.
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
 - `tap <ref> --frames` reports how long the opened app took for each frame in the 1.8 s after the tap.
@@ -126,6 +130,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 
 ## Unverified
 
+- `device trail` on a phone. Reading the serial number over USB and Wi-Fi is covered by unit tests with a stand-in adb only.
 - Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
 - Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
 - Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
