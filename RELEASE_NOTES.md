@@ -11,7 +11,7 @@
 - A waiter that is killed drops out by itself. If the device goes away, the wait stops and says so.
 - If the id can't be printed, `use` now ends the session instead of leaving the device reserved.
 - Older versions of `device` don't know the queue and can jump it.
-- This has not run on a real simulator, emulator or phone yet. It is tested with real processes and a stand-in for the device.
+- Tested on the iPhone simulator and on Android 13 and 16 emulators. Not yet tried on a phone.
 
 ## 0.12.0
 
