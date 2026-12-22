@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.15.0
+
+- Fixed: on the iPhone simulator, `type` works in text and password fields on web pages in Safari. Before, it timed out after 10 seconds and the session had to be ended.
+- On iOS, `type` now checks that the field you named has the keyboard's focus before it changes or types anything. If something covers the field, it says so and types nothing.
+- Fixed: on iOS, replacing a field's text sometimes stopped with "only partly cleared". It now tries again, up to 3 times.
+
 ## 0.14.0
 
 - New: `device trail` lists the sessions of the last 3 days, `device trail <n>` shows what one did step by step, and `device trail <n> <step>` shows one step with the screens before and after it. All take `--json`.

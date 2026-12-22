@@ -302,6 +302,9 @@ private final class Session {
     private let lease: Lease
     private let backWait: TimeInterval = 1
     private let holdDuration: TimeInterval = 1
+    /// How long a tapped field may take to get the keyboard's focus.
+    private let focusWait: TimeInterval = 2
+    private let clearAttempts = 3
     /// A swipe up or down with no points covers the middle half of the screen, clear of the edges
     /// that open Notification Center, Control Center, Home or the app switcher.
     private let verticalSwipeTop = 0.25
@@ -477,37 +480,99 @@ private final class Session {
         return elements
     }
 
+    /// Picks the field from one read of the screen. An element found by its place in a list is looked up
+    /// again on each use, and XCTest ends the runner if it isn't there then: Safari's address bar is a text
+    /// field in one read and not in the next.
     private func fill(_ text: String, at point: CGPoint, in app: XCUIApplication) throws -> Reply {
-        let editableTypes: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
-        let fields = editableTypes.flatMap { app.descendants(matching: $0).allElementsBoundByIndex }
-        let hits = fields.filter { $0.frame.contains(point) && $0.isHittable && $0.isEnabled }
-        guard hits.count == 1, let field = hits.first else {
-            return .notSent("that ref is not one editable field")
+        let screen = try app.snapshot()
+        let fields = editableFields(in: screen)
+        // Fields are in paint order, so the last one is on top.
+        guard let field = fields.last(where: { $0.frame.contains(point) }), field.isEnabled else {
+            return .notSent("that ref is not an editable field")
         }
-        let before = contents(of: field)
+        let focusedBefore = fields.first(where: hasKeyboardFocus)
+        let place = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: point.x - screen.frame.minX, dy: point.y - screen.frame.minY))
+
+        /// The focused field, if it is certain to be the one that was picked.
+        func picked() throws -> (any XCUIElementSnapshot)? {
+            guard let focused = editableFields(in: try app.snapshot()).first(where: hasKeyboardFocus) else { return nil }
+            if isSameElement(focused, field) { return focused }
+            // An app can swap in another field when one is tapped.
+            let replaced = focused.elementType == field.elementType && focused.frame.contains(point)
+            if let focusedBefore, isSameElement(focused, focusedBefore) { return nil }
+            return replaced ? focused : nil
+        }
+
         try lease.check()
-        field.tap()
-        if before != nil {
+        place.tap()
+        let deadline = Date().addingTimeInterval(focusWait)
+        var focused = try picked()
+        while focused == nil, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
             try lease.check()
-            field.typeKey("a", modifierFlags: .command)
+            focused = try picked()
+        }
+        guard let focused else {
+            return .notSent("""
+                the field was tapped, but it did not get the keyboard's focus, so nothing was typed. \
+                Something may be covering it. Run see before trying again.
+                """)
+        }
+        // Keys go to the focused field. Sending them through the app doesn't look the field up again.
+        let before = contents(of: focused)
+        var remaining = before
+        var attempts = 0
+        // The simulator now and then drops Command-A, and then Delete takes one character.
+        while remaining != nil, attempts < clearAttempts {
+            attempts += 1
             try lease.check()
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
-            if let remaining = contents(of: field) {
-                if remaining == before {
-                    return .notSent("the field was tapped, but its text could not be selected, so nothing was typed")
-                }
-                return Reply(error: "the field's text was only partly cleared and nothing was typed")
+            app.typeKey("a", modifierFlags: .command)
+            try lease.check()
+            app.typeText(XCUIKeyboardKey.delete.rawValue)
+            guard let cleared = try picked() else {
+                return Reply(error: "the field lost the keyboard's focus while its text was cleared, and nothing was typed")
             }
+            remaining = contents(of: cleared)
+        }
+        if let remaining {
+            if remaining == before {
+                return .notSent("the field was tapped, but its text could not be selected, so nothing was typed")
+            }
+            return Reply(error: "the field's text was only partly cleared and nothing was typed")
         }
         if !text.isEmpty {
             try lease.check()
-            field.typeText(text)
+            app.typeText(text)
         }
         return Reply()
     }
 
+    /// The fields that take text, in paint order.
+    private func editableFields(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+        let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+        return (types.contains(element.elementType) ? [element] : []) + element.children.flatMap(editableFields)
+    }
+
+    private func hasKeyboardFocus(_ element: any XCUIElementSnapshot) -> Bool {
+        attribute("hasKeyboardFocus", of: element) as? Bool ?? false
+    }
+
+    /// Whether two reads show the same element, wherever it is on the screen. False when XCTest can't tell.
+    private func isSameElement(_ one: any XCUIElementSnapshot, _ other: any XCUIElementSnapshot) -> Bool {
+        guard let first = attribute("accessibilityElement", of: one) as? NSObject else { return false }
+        return first.isEqual(attribute("accessibilityElement", of: other))
+    }
+
+    /// An attribute that XCTest has but doesn't publish, or nil on an Xcode without it.
+    private func attribute(_ name: String, of element: any XCUIElementSnapshot) -> Any? {
+        let object = element as AnyObject
+        guard object.responds(to: NSSelectorFromString(name)) else { return nil }
+        return object.value(forKey: name)
+    }
+
     /// The text in a field, or nil when it is empty or showing its placeholder.
-    private func contents(of field: XCUIElement) -> String? {
+    private func contents(of field: any XCUIElementSnapshot) -> String? {
         guard let value = field.value as? String, !value.isEmpty, value != field.placeholderValue else { return nil }
         return value
     }
