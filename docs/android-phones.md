@@ -1,6 +1,6 @@
 # Android phones (experimental)
 
-Phones over USB or Wi-Fi are supported, experimentally, from Android 13 (API 33). Tested on a Pixel 7a (Android 17 beta), and in part on a OnePlus Nord CE (Android 13, OxygenOS): reading, tapping, typing, scrolling, `back`, `home`, `open` and screenshots. Other manufacturers' builds are untested.
+Phones over USB or Wi-Fi are supported, experimentally, from Android 13 (API 33). Tested on a Pixel 7a (Android 17 beta), and in part on a OnePlus Nord CE (Android 13, OxygenOS): reading, tapping, typing, scrolling, `back`, `home`, `open`, `install`, screenshots, `logs`, `perf`, recording through scrcpy, `--frames`, `--trace`, and refusing while the screen is off or locked. Other manufacturers' builds are untested.
 
 ## Build it
 
@@ -132,8 +132,7 @@ On API 36. The phone paths were run by reaching the emulator over `adb connect 1
 
 - `device trail` on a phone. Reading the serial number over USB and Wi-Fi is covered by unit tests with a stand-in adb only.
 - Picking a phone on Wi-Fi without naming it, and listing a phone on USB and Wi-Fi once, are covered by unit tests only.
-- Android 13. From its source, everything the helper calls exists there except `UiAutomation.clearCache`, which is replaced by the hidden call it wraps. None of it has run on an Android 13 phone.
-- Recording with scrcpy through `record start` and `record stop`. The start sign (its file has content), the stop signal (SIGTERM, handled like SIGINT) and the finished-file check come from the source of scrcpy 5.1, SDL and FFmpeg, and are tested with a fake scrcpy only.
+- Recording with scrcpy after the cable or Wi-Fi drops. Starting, stopping and `done` while recording work on a OnePlus Nord CE with scrcpy 5.1.
 - `stop` and `swipe up|down` on a phone, whether the swipe is long enough to refresh there included.
 - `set` on a phone. That a dark theme schedule keeps its times is not checked anywhere, and a manufacturer may keep its own dark theme or font setting.
 - `tap --frames` on a phone. The meaning of the columns, deadlines and flags, the 120 frame list, the shared clock, the wait for a busy main thread and the wait before the longest frame come from the source of Android 13 and 16.
