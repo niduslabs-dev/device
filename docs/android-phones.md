@@ -32,6 +32,7 @@ Using one:
   - `device trail on android:<serial>` turns it on, with the phone connected. It goes by the phone's own serial number, so it counts over USB and Wi-Fi. `use` then says that the session is saved.
   - `device trail off android:<serial>` turns it off, also for a session that is running. Sessions saved earlier stay until they are 3 days old.
   - Saved screens can hold private things, such as messages. They stay on this computer.
+- A phone on a second adb server works too: `ANDROID_ADB_SERVER_PORT=5038 device use android:<serial> --as <name>`. Only `use` needs the port. The session keeps it.
 - Other accessibility services, such as TalkBack, are paused until `done`.
 - Some phones don't let adb run Android's `screenrecord`. `record` then uses [scrcpy](https://github.com/Genymobile/scrcpy) 2.5 or newer from your PATH. Install it yourself: `brew install scrcpy`, or on Linux see its [guide](https://github.com/Genymobile/scrcpy/blob/master/doc/linux.md). Run `use` after installing it.
 - `tap <ref> --frames` reports how long the opened app took for each frame in the 1.8 s after the tap.
