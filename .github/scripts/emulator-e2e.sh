@@ -109,42 +109,33 @@ keyboard_up() {
     local state
     state=$(adb -s "$serial" shell dumpsys input_method) && grep -q 'mInputShown=true' <<< "$state"
 }
-shown=
-for _ in $(seq 10); do
-    if field=$(ref "$field_filter") && d tap "$field" >/dev/null; then
-        sleep 2
-        if keyboard_up; then
-            shown=1
-            break
+# Each gesture gets its own search, because one can close the keyboard, and the search screen can
+# close by itself on a slow emulator. A check without the keyboard proves nothing.
+search_with_keyboard() {
+    adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
+    sleep 2
+    for _ in $(seq 10); do
+        if ! field=$(ref "$field_filter"); then
+            adb -s "$serial" shell am start -W -a android.settings.APP_SEARCH_SETTINGS >/dev/null
+        elif d type "$field" "ho" >/dev/null && field=$(ref "$field_filter") && d tap "$field" >/dev/null; then
+            sleep 2
+            if keyboard_up && [ "$(field_text)" = "ho" ]; then return; fi
         fi
-    fi
-    sleep 1
-done
-[ -n "$shown" ] || fail "the software keyboard did not come up, so gestures over it were not checked"
-field=$(ref "$field_filter")
-d type "$field" "ho" >/dev/null
-sleep 2
-# A gesture on the results can close the keyboard, and a check without it proves nothing.
-bring_keyboard_up() {
-    for _ in 1 2 3 4 5 6; do
-        if keyboard_up; then return; fi
-        field=$(ref "$field_filter") || fail "the search field is gone $1: $(d see)"
-        d tap "$field" >/dev/null
-        sleep 2
+        sleep 1
     done
-    keyboard_up || fail "the software keyboard is not up $1: $(d see)"
+    fail "the software keyboard did not come up before $1, so it was not checked: $(d see)"
 }
 for gesture in "scroll down" "scroll up" "swipe up" "swipe down"; do
-    bring_keyboard_up "before $gesture"
+    search_with_keyboard "$gesture"
     # shellcheck disable=SC2086
     if ! out=$(d $gesture 2>&1); then fail "$gesture with the keyboard up: $out"; fi
-    sleep 1
+    # Read at once: only the text matters, and the screen may close later.
     text=$(field_text) || fail "the search field is gone after $gesture: $(d see)"
     echo "$gesture: the field has \"$text\""
     [ "$text" = "ho" ] || fail "$gesture changed the field's text from \"ho\" to \"$text\""
 done
 # hide-keyboard looks for the keyboard the way gestures do, so this shows that they could see it.
-bring_keyboard_up "at the end"
+search_with_keyboard "hide-keyboard"
 out=$(d hide-keyboard)
 if grep -q "No keyboard is up" <<< "$out"; then fail "device did not see the keyboard that was up"; fi
 restore_hard_keyboard
