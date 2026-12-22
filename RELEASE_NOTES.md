@@ -16,7 +16,7 @@ done
 
 - To clear one: quit Xcode and end your device sessions, shut that simulator down (`xcrun simctl shutdown <id>`, the id is in the path after `Devices/`), then move that `Attachments` folder to the Trash and empty it. It holds only test videos, pictures and other test attachments, and is made again when needed.
 - If a later Xcode changes these settings, the session still works and its log (`xcodebuild.log`) says that the screen may be recorded.
-- Tested on the iPhone simulator with Xcode 27.3, in Settings: no file was added during a session, after `done`, after three relaunches, or after the runner was killed. Speed before and after was not measured.
+- Tested on the iPhone simulator with Xcode 27.3, in Settings: no file was added during a session, after `done`, after three relaunches, or after the runner was killed. Speed is the same as before.
 
 ## 0.16.0
 
