@@ -52,6 +52,9 @@ var (
 	ErrUnsupported    = errors.New("not supported yet")
 	ErrNotSent        = errors.New("nothing was sent")
 	ErrBackendStopped = errors.New("end this session with done and reserve again")
+	// ErrStoppedDuringAction is for a backend that stopped after an action was handed to it, so the
+	// outcome is unknown and this session can't read the screen to find out.
+	ErrStoppedDuringAction = errors.New("end this session with done and reserve again")
 )
 
 type Failure struct {
@@ -95,6 +98,7 @@ const noKeyboard = "no keyboard is up"
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe or scroll with no points goes across the middle of the screen.
 // Its direction is the finger's, so a swipe up moves the content like a scroll down.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
+// ErrStoppedDuringAction is an unknown outcome too.
 type Command struct {
 	Op string `json:"op"`
 	// Quick asks a snapshot to read at once, without waiting for the screen to go quiet.
@@ -609,6 +613,9 @@ func (e *Executor) actionFailure(op string, err error) Response {
 		return failure("not_sent", "%v", err)
 	}
 	e.forget()
+	if errors.Is(err, ErrStoppedDuringAction) {
+		return failure("outcome_unknown", "%s may or may not have reached the device: %v", op, err)
+	}
 	return failure("outcome_unknown", "%s may or may not have reached the device: %v\nRun see before trying again.", op, err)
 }
 

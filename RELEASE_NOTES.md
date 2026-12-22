@@ -5,6 +5,7 @@
 - Fixed: on the iPhone simulator, `type` works in text and password fields on web pages in Safari. Before, it timed out after 10 seconds and the session had to be ended.
 - On iOS, `type` now checks that the field you named has the keyboard's focus before it changes or types anything. If something covers the field, it says so and types nothing.
 - Fixed: on iOS, replacing a field's text sometimes stopped with "only partly cleared". It now tries again, up to 3 times.
+- On iOS, when the runner on the simulator stops in the middle of an action, the call says so at once and names the log. Before, it waited 10 seconds and reported a timeout, and so did every call after it. End the session with `done` and reserve again.
 
 ## 0.14.0
 

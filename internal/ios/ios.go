@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -27,6 +28,7 @@ const (
 	iosStopTimeout       = 8 * time.Second
 	iosReadyTimeout      = 60 * time.Second
 	iosLogTailLines      = 6
+	iosLogTailBytes      = 64 << 10
 )
 
 type iosBackend struct {
@@ -294,8 +296,9 @@ func (b *iosBackend) serve(conn net.Conn) {
 	replies, disconnected := make(chan iosReply), make(chan struct{})
 	b.conn, b.replies, b.disconnected = conn, replies, disconnected
 	go func() {
-		defer close(disconnected)
+		// Whoever sees replies closed also sees disconnected closed.
 		defer close(replies)
+		defer close(disconnected)
 		defer conn.Close()
 		decoder := json.NewDecoder(bufio.NewReader(conn))
 		for {
@@ -317,6 +320,74 @@ func (b *iosBackend) stoppedError() error {
 		return errors.New("iOS XCTest runner ended without a response")
 	}
 	return fmt.Errorf("iOS XCTest runner stopped: %w (log: %s)", b.exitErr, filepath.Join(b.dir, "xcodebuild.log"))
+}
+
+// errRunnerGone is what receive returns once the runner can't answer any more.
+var errRunnerGone = errors.New("the runner on the simulator stopped")
+
+// gone reports whether the runner's connection or xcodebuild has ended.
+func (b *iosBackend) gone() bool {
+	select {
+	case <-b.disconnected:
+		return true
+	case <-b.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// goneError says that the runner stopped and what to do, which is one of the protocol's errors. It
+// doesn't wait for xcodebuild, so the reason is there only if it is already in the log.
+func (b *iosBackend) goneError(remedy error) error {
+	path := filepath.Join(b.dir, "xcodebuild.log")
+	reason := ""
+	if found := failureReason(path); found != "" {
+		reason = " (" + found + ")"
+	}
+	return fmt.Errorf("%w%s; %w.\nIts log, until done: %s", errRunnerGone, reason, remedy, path)
+}
+
+// failureReasons are the ways an XCTest runner ends that are worth telling. Only these words are
+// ever shown, because the rest of a log line can hold text given to type.
+var failureReasons = []string{
+	"Failed to get matching snapshot",
+	"Failed to synthesize event",
+	"Failed to activate application",
+	"Failed to launch application",
+	"Failed to terminate application",
+	"Restarting after unexpected exit, crash, or test timeout",
+}
+
+// failureReason returns the last known reason near the end of xcodebuild's log, or "".
+func failureReason(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Size() > iosLogTailBytes {
+		if _, err := file.Seek(-iosLogTailBytes, io.SeekEnd); err != nil {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, iosLogTailBytes))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, line := range slices.Backward(lines) {
+		// XCTest writes a failure as "<file>:<line>: error: -[<test>] : <reason>".
+		if _, failure, found := strings.Cut(line, ": error: -["); found {
+			_, line, _ = strings.Cut(failure, "] : ")
+		}
+		for _, reason := range failureReasons {
+			if strings.HasPrefix(line, reason) {
+				return reason
+			}
+		}
+	}
+	return ""
 }
 
 func logTail(path string) string {
@@ -384,6 +455,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.aborted {
 		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
 	}
+	if b.gone() {
+		return protocol.Result{}, b.goneError(protocol.ErrBackendStopped)
+	}
 	if b.home && (request.Op == "tap" || request.Op == "hold" || request.Op == "fill") && !showsSystemDialog(b.screen) {
 		return protocol.Result{}, fmt.Errorf("%w: this is the home screen. Use open <bundle id> to open an app.", protocol.ErrNotSent)
 	}
@@ -437,10 +511,18 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	if _, err := b.conn.Write(append(payload, '\n')); err != nil {
-		return protocol.Result{}, fmt.Errorf("send to the iOS XCTest runner: %w", err)
+	var reply iosReply
+	if _, err = b.conn.Write(append(payload, '\n')); err != nil {
+		err = errRunnerGone
+	} else {
+		reply, err = b.receive(ctx, b.sequence)
 	}
-	reply, err := b.receive(ctx, b.sequence)
+	if errors.Is(err, errRunnerGone) {
+		if request.Op == "snapshot" {
+			return protocol.Result{}, b.goneError(protocol.ErrBackendStopped)
+		}
+		return protocol.Result{}, b.goneError(protocol.ErrStoppedDuringAction)
+	}
 	if err != nil {
 		if ctx.Err() != nil && request.Op != "snapshot" {
 			// Stop accepting actions after a mutation times out. It might already be in progress.
@@ -643,27 +725,25 @@ func declaresScheme(urlTypes []byte, scheme string) bool {
 	return false
 }
 
+// receive waits for the answer to a request. It fails at once with errRunnerGone when the connection
+// closes: xcodebuild can take much longer to exit than a caller waits.
 func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {
 	for {
 		select {
 		case reply, open := <-b.replies:
 			if !open {
-				select {
-				case <-b.stopped:
-					return iosReply{}, b.stoppedError()
-				case <-ctx.Done():
-					return iosReply{}, ctx.Err()
-				case <-time.After(iosStopTimeout):
-					return iosReply{}, errors.New("the iOS XCTest runner closed its connection")
-				}
+				return iosReply{}, errRunnerGone
 			}
 			// A read may have timed out before its answer arrived.
 			if reply.ID == id {
 				return reply, nil
 			}
 		case <-b.stopped:
-			return iosReply{}, b.stoppedError()
+			return iosReply{}, errRunnerGone
 		case <-ctx.Done():
+			if b.gone() {
+				return iosReply{}, errRunnerGone
+			}
 			return iosReply{}, ctx.Err()
 		}
 	}
@@ -747,10 +827,8 @@ func (b *iosBackend) Park(ctx context.Context) error {
 	if b.aborted {
 		return errors.New("the iOS runner timed out on an earlier action")
 	}
-	select {
-	case <-b.stopped:
-		return b.stoppedError()
-	default:
+	if b.gone() {
+		return errRunnerGone
 	}
 	b.app, b.screen, b.home, b.appStopped = "", nil, false, false
 	b.sequence++
