@@ -54,10 +54,11 @@ func newBackend(device string, lock *os.File) (protocol.Backend, error) {
 // RunDetached is the body of a session's runner process. It reports readiness on reportFD,
 // then answers calls until the session is done, expires or is signalled.
 func RunDetached() error {
-	return runDetached(newBackend)
+	return RunDetachedWith(newBackend)
 }
 
-func runDetached(open func(string, *os.File) (protocol.Backend, error)) error {
+// RunDetachedWith is RunDetached with another way to open a device, for tests.
+func RunDetachedWith(open func(string, *os.File) (protocol.Backend, error)) error {
 	// Without this, every process the runner starts would inherit the pipe, adb's server included.
 	syscall.CloseOnExec(reportFD)
 	pipe := os.NewFile(reportFD, "readiness")

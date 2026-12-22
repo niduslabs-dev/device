@@ -18,7 +18,7 @@ const fixtureRunner = "NIDUS_DEVICE_TEST_RUNNER"
 // TestMain lets the test binary act as a session runner, so Use can be tested end to end.
 func TestMain(m *testing.M) {
 	if os.Getenv(fixtureRunner) != "" && len(os.Args) > 1 && os.Args[1] == RunnerArgument {
-		if runDetached(openProbeBackend) != nil {
+		if RunDetachedWith(openProbeBackend) != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

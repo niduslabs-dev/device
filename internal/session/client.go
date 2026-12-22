@@ -129,7 +129,7 @@ func start(ctx context.Context, device, owner string, keep time.Duration) (id, _
 	if err != nil {
 		command.Process.Signal(syscall.SIGTERM)
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return "", "", &Error{Code: "use_failed", Message: fmt.Sprintf("%s was not ready after %s. Log: %s", device, span(useTimeout), logPath)}
+			return "", "", &Error{Code: "use_failed", Message: fmt.Sprintf("%s was not ready after %s. Log: %s", device, Span(useTimeout), logPath)}
 		}
 		return "", "", &Error{Code: "use_failed", Message: "The session runner exited before it was ready. Log: " + logPath}
 	}
@@ -245,7 +245,7 @@ func Done(id string) (device string, err error) {
 			return session.Device, nil
 		}
 	}
-	return "", &Error{Code: "cleanup_slow", Message: fmt.Sprintf("Session %s is ending, but %s is still cleaning up after %s. Run device to see when it is free.", id, session.Device, span(doneTimeout))}
+	return "", &Error{Code: "cleanup_slow", Message: fmt.Sprintf("Session %s is ending, but %s is still cleaning up after %s. Run device to see when it is free.", id, session.Device, Span(doneTimeout))}
 }
 
 // Problem is what the person has to know about how a session started or ended, or empty.

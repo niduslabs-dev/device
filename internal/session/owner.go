@@ -60,7 +60,7 @@ func (s Status) Describe(now time.Time) string {
 func (s Status) describeHolder(now time.Time) string {
 	line := fmt.Sprintf("%s is taken by %s", s.Device, s.holder())
 	if !s.Since.IsZero() {
-		line += " for " + span(now.Sub(s.Since))
+		line += " for " + Span(now.Sub(s.Since))
 	}
 	switch {
 	case s.Op == opReleasing || s.Op == opParking || s.Op == opUnavailable:
@@ -70,7 +70,7 @@ func (s Status) describeHolder(now time.Time) string {
 	case s.Busy:
 		line += ", acting now"
 	case !s.Acted.IsZero():
-		line += ", last acted " + span(now.Sub(s.Acted)) + " ago"
+		line += ", last acted " + Span(now.Sub(s.Acted)) + " ago"
 	}
 	if s.Keep != "" {
 		line += ", kept for up to " + s.Keep + " with no calls"
@@ -78,7 +78,8 @@ func (s Status) describeHolder(now time.Time) string {
 	return line
 }
 
-func span(d time.Duration) string {
+// Span is a length of time in words, such as 45s or 1h 5m.
+func Span(d time.Duration) string {
 	switch {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds", int(max(d, 0).Seconds()))

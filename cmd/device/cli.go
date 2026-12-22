@@ -17,6 +17,7 @@ import (
 
 	"niduslabs.dev/device/internal/protocol"
 	"niduslabs.dev/device/internal/session"
+	"niduslabs.dev/device/internal/trail"
 	"niduslabs.dev/device/internal/update"
 	"niduslabs.dev/device/internal/version"
 )
@@ -56,6 +57,11 @@ device <id> react [filter]       the opened dev build's React components, props 
 device <id> record start         record the screen to a video
 device <id> record stop [path]   stop and print the video's path
 device <id> done
+device trail                     saved sessions, newest first. Kept for 3 days, on this computer only
+device trail <n>                 what session n did, step by step, and what came of each step
+device trail <n> <step>          one step in full, with the screens before and after it
+device trail on|off [android:<serial>]
+                                 save sessions or not. Phones are off until turned on by serial
 device update [version]          install the latest release, or the one named
 device --version
 
@@ -64,15 +70,19 @@ Refs stay the same while the element does.
 
 Add --json for machine-readable output.`
 
-// command is one parsed invocation. verb is list, help, version, update, use, done or a protocol operation.
+// command is one parsed invocation. verb is list, help, version, update, trail, trail on, trail off,
+// use, done or a protocol operation.
 type command struct {
-	verb    string
-	id      string
-	json    bool
-	target  string
-	owner   string
-	keep    time.Duration
-	wait    time.Duration
+	verb   string
+	id     string
+	json   bool
+	target string
+	owner  string
+	keep   time.Duration
+	wait   time.Duration
+	// saved and step are the numbers given to trail, 0 for none.
+	saved   int
+	step    int
 	request protocol.Request
 }
 
@@ -156,6 +166,12 @@ func parse(args []string) (command, error) {
 			parsed.target = words[1]
 		}
 		return parsed, nil
+	}
+	if words[0] == trail.Name {
+		if hasExpect || hasOwner || hasTimeout || hasLast || hasPort || frames || hasTrace || hasKeep || hasWait {
+			return parsed, usageError(trailUsage)
+		}
+		return parseTrail(parsed, words[1:])
 	}
 	if words[0] == "use" {
 		if len(words) != 2 || !hasOwner || hasExpect || hasTimeout || hasLast || hasPort || frames || hasTrace {
@@ -358,6 +374,10 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 		return nil
 	case "update":
 		return selfUpdate(parsed.target, stdout, stderr)
+	case trail.Name:
+		return showTrail(parsed, stdout)
+	case trailOn, trailOff:
+		return switchTrail(parsed, stdout)
 	case "list":
 		reserved, err := session.List()
 		if err != nil {
