@@ -146,6 +146,9 @@ type Element struct {
 	Order  int  `json:"order,omitempty"`
 	End    int  `json:"end,omitempty"`
 	Blocks bool `json:"blocks,omitempty"`
+	// Secret is set by a backend on a password field, and on a field it can't tell from one. iOS says
+	// it with the role instead.
+	Secret bool `json:"-"`
 }
 
 type Result struct {

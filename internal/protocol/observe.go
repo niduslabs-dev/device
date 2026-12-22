@@ -1,0 +1,58 @@
+package protocol
+
+// View is one screen for the trail: Raw as the backend read it, and Shown the elements that are
+// printed, with their refs if it was printed.
+type View struct {
+	App    string
+	Window string
+	Unit   string
+	Raw    []Element
+	Shown  []Element
+}
+
+// Observed is what the last request saw and touched. Its elements must not be changed.
+type Observed struct {
+	// Printed is the last printed screen when the request came in, Before the screen as read just
+	// before the action, and After the screen printed since. Each is nil when there was none.
+	Printed, Before, After *View
+	// Sent is set once an action was handed to the backend. All points are 0 when the backend
+	// picks them itself.
+	Sent         bool
+	X, Y, X2, Y2 int
+}
+
+// Private reports whether an element is a password field or could be one.
+func (e Element) Private() bool { return e.Secret || e.Role == "secure-text-field" }
+
+// IsField reports whether a printed role is a text field.
+func IsField(role string) bool { return isField(role) }
+
+// Contains reports whether other lies wholly within the element's frame.
+func (e Element) Contains(other Element) bool { return e.contains(other) }
+
+// OnKeyboard reports whether the element is part of the software keyboard on the raw screen, or of
+// the suggestions above it. An app's element that the keyboard only covers was painted before it.
+func OnKeyboard(element Element, raw []Element, unit string) bool {
+	for _, part := range raw {
+		suggestions := part.Label == typingPredictions
+		if part.Role != keyboardRole && !suggestions {
+			continue
+		}
+		if element.isInside(part) || suggestions && part.contains(element) {
+			return true
+		}
+		gap := 0
+		if part.Role == keyboardRole {
+			gap = keyboardGaps[unit]
+		}
+		if element.Order >= part.Order &&
+			element.X < part.X+part.Width && element.X+element.Width > part.X &&
+			element.Y < part.Y+part.Height && element.Y+element.Height > part.Y-gap {
+			return true
+		}
+	}
+	return false
+}
+
+// typingPredictions is the label of iOS's bar of suggestions.
+const typingPredictions = "Typing Predictions"

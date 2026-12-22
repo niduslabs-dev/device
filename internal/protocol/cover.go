@@ -213,7 +213,7 @@ func describeCover(screen []Element, cover Element) string {
 
 // visible returns the element without the fields that only backends and hit testing use.
 func (e Element) visible() Element {
-	e.Order, e.End, e.Blocks = 0, 0, false
+	e.Order, e.End, e.Blocks, e.Secret = 0, 0, false, false
 	return e
 }
 
