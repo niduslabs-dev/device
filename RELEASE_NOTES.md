@@ -10,7 +10,8 @@
 - A file is deleted 3 days after its last step, or sooner if all of them pass 200 MB. One session saves up to 50 MB. The clean-up runs at the next `use`.
 - Never saved: session ids, the text given to `type`, what is in a password field, keyboard keys, a link's query, fragment and login, and what `logs` and `react` print.
 - Good to know: text typed into an ordinary field can show on a saved screen, because the screen shows it. A secret in a link's path is saved. An app that shows a password by swapping in a new field can get past the filter.
-- Tested with a stand-in app and unit tests. The commands haven't run on a real simulator, emulator or phone yet.
+- Tested on Android 13 and 16 emulators, with a real password screen, and on the iPhone simulator, without typing into a password field there. Not yet tried on a phone.
+- Known problem, older than this release: on iOS, `type` into a field on a web page in Safari times out, and the session has to be ended with `done`.
 
 ## 0.13.0
 
