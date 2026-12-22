@@ -579,6 +579,9 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	response := e.settle(ctx, previous, scrolled, before, settleQuiet, wait)
 	response.Frames, response.Trace = acted.Frames, acted.Trace
+	if acted.Note != "" {
+		response.Note = strings.TrimSuffix(acted.Note+"\n"+response.Note, "\n")
+	}
 	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
 		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op, request.Direction), "\n")
 	}

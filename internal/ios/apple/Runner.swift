@@ -108,6 +108,8 @@ private struct Reply: Encodable {
     var height = 0
     var error: String?
     var not_sent = false
+    /// A line for the caller about an action that worked.
+    var note: String?
     /// Set by open when the app was not running.
     var cold = false
 
@@ -246,6 +248,80 @@ private final class SoftwareKeyboard {
     }
 }
 
+/// XCTest's own calls for typing, which Apple doesn't publish.
+@objc private protocol TypingTarget {
+    @objc(_dispatchEvent:eventBuilder:)
+    func dispatch(_ name: String, builder: @escaping (AnyObject, NSErrorPointer) -> AnyObject?)
+    @objc(_focusValidForElementSnapshot:error:)
+    func isFocusValid(for snapshot: AnyObject, error: NSErrorPointer) -> Bool
+    @objc(_resolvedDisplayIDForSnapshot:)
+    func displayID(for snapshot: AnyObject) -> UInt32
+}
+
+@objc private protocol TypingPath {
+    @objc(typeText:atOffset:typingSpeed:shouldRedact:)
+    func type(_ text: String, atOffset offset: Double, speed: UInt, shouldRedact: Bool)
+}
+
+@objc private protocol TypingEvent {
+    @objc(addPointerEventPath:)
+    func add(_ path: AnyObject)
+}
+
+/// Types the way `typeText` does, with XCTest's own flag that keeps the text out of its logs and the
+/// simulator's system log. `typeText` sets that flag only for an element looked up as a secure field.
+private struct RedactedTyping {
+    private typealias NamedInit =
+        @convention(c) (Unmanaged<AnyObject>, Selector, NSString, UInt32) -> Unmanaged<AnyObject>?
+
+    /// Shown in the logs instead of the text, so it says nothing about it.
+    private let name = "Type text"
+    /// Keys a second, the same as `typeText`.
+    private let speed: UInt = 60
+    private let app: XCUIApplication
+    private let pathClass: NSObject.Type
+    private let eventClass: NSObject.Type
+    private let initPath = NSSelectorFromString("initForTextInput")
+    private let initEvent = NSSelectorFromString("initWithName:displayID:")
+
+    /// Nil on an Xcode without one of the calls.
+    init?(_ app: XCUIApplication) {
+        guard let pathClass = NSClassFromString("XCPointerEventPath") as? NSObject.Type,
+              let eventClass = NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type,
+              app.responds(to: #selector(TypingTarget.dispatch(_:builder:))),
+              app.responds(to: #selector(TypingTarget.isFocusValid(for:error:))),
+              app.responds(to: #selector(TypingTarget.displayID(for:))),
+              pathClass.instancesRespond(to: initPath),
+              pathClass.instancesRespond(to: #selector(TypingPath.type(_:atOffset:speed:shouldRedact:))),
+              eventClass.instancesRespond(to: initEvent),
+              eventClass.instancesRespond(to: #selector(TypingEvent.add(_:))) else { return nil }
+        self.app = app
+        self.pathClass = pathClass
+        self.eventClass = eventClass
+    }
+
+    func type(_ text: String) {
+        unsafeBitCast(app, to: TypingTarget.self).dispatch(name) { snapshot, error in
+            let target = unsafeBitCast(app, to: TypingTarget.self)
+            guard target.isFocusValid(for: snapshot, error: error) else { return nil }
+            return event(typing: text, on: target.displayID(for: snapshot))
+        }
+    }
+
+    private func event(typing text: String, on display: UInt32) -> AnyObject? {
+        // An init takes over the object from alloc and returns one that the caller owns.
+        let allocate = NSSelectorFromString("alloc")
+        guard let path = pathClass.perform(allocate)?.takeUnretainedValue().perform(initPath)?.takeRetainedValue(),
+              let empty = eventClass.perform(allocate),
+              let method = eventClass.instanceMethod(for: initEvent),
+              let event = unsafeBitCast(method, to: NamedInit.self)(empty, initEvent, name as NSString, display)?
+                  .takeRetainedValue() else { return nil }
+        unsafeBitCast(path, to: TypingPath.self).type(text, atOffset: 0, speed: speed, shouldRedact: true)
+        unsafeBitCast(event, to: TypingEvent.self).add(path)
+        return event
+    }
+}
+
 private struct Lease {
     let root: URL
     let connection: Connection
@@ -305,6 +381,11 @@ private final class Session {
     /// How long a tapped field may take to get the keyboard's focus.
     private let focusWait: TimeInterval = 2
     private let clearAttempts = 3
+    private let wouldLogSecret = """
+        that is or may be a password field, and with this Xcode the text would be written to the simulator's \
+        logs, so nothing was typed
+        """
+    private let typedTextLogged = "This Xcode writes typed text to the simulator's logs, this text too."
     /// A swipe up or down with no points covers the middle half of the screen, clear of the edges
     /// that open Notification Center, Control Center, Home or the app switcher.
     private let verticalSwipeTop = 0.25
@@ -490,6 +571,8 @@ private final class Session {
         guard let field = fields.last(where: { $0.frame.contains(point) }), field.isEnabled else {
             return .notSent("that ref is not an editable field")
         }
+        let typing = RedactedTyping(app)
+        if typing == nil, !text.isEmpty, mayBeSecret(field) { return .notSent(wouldLogSecret) }
         let focusedBefore = fields.first(where: hasKeyboardFocus)
         let place = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: point.x - screen.frame.minX, dy: point.y - screen.frame.minY))
@@ -519,6 +602,7 @@ private final class Session {
                 Something may be covering it. Run see before trying again.
                 """)
         }
+        if typing == nil, !text.isEmpty, mayBeSecret(focused) { return .notSent(wouldLogSecret) }
         // Keys go to the focused field. Sending them through the app doesn't look the field up again.
         let before = contents(of: focused)
         var remaining = before
@@ -543,9 +627,23 @@ private final class Session {
         }
         if !text.isEmpty {
             try lease.check()
-            app.typeText(text)
+            guard let typing else {
+                app.typeText(text)
+                return Reply(note: typedTextLogged)
+            }
+            typing.type(text)
         }
         return Reply()
+    }
+
+    /// Whether a field is a password field or could be one: some apps mask an ordinary field themselves.
+    private func mayBeSecret(_ field: any XCUIElementSnapshot) -> Bool {
+        if field.elementType == .secureTextField { return true }
+        let masks = CharacterSet(charactersIn: "•●∙·*")
+        return [field.value as? String, field.placeholderValue].contains { shown in
+            guard let shown, !shown.isEmpty else { return false }
+            return shown.unicodeScalars.allSatisfy(masks.contains)
+        }
     }
 
     /// The fields that take text, in paint order.

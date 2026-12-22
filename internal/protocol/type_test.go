@@ -37,6 +37,29 @@ func TestTypeOnAButtonInsideAFieldSendsNothing(t *testing.T) {
 	}
 }
 
+// notingBackend answers every action with a note.
+type notingBackend struct{ screenBackend }
+
+func (b *notingBackend) Call(ctx context.Context, command Command) (Result, error) {
+	result, err := b.screenBackend.Call(ctx, command)
+	if command.Op != "snapshot" {
+		result.Note = "This text was logged."
+	}
+	return result, err
+}
+
+func TestTypePassesOnTheBackendsNote(t *testing.T) {
+	backend := &notingBackend{screenBackend{screen: []Element{
+		{Role: "text-field", Label: "Search", X: 16, Y: 100, Width: 340, Height: 44},
+	}}}
+	executor := &Executor{Backend: backend}
+	printed := executor.Execute(context.Background(), Request{Op: "see"})
+	response := executor.Execute(context.Background(), Request{Op: "type", Ref: printed.Elements[0].Ref, Text: "zzz"})
+	if response.Failure != nil || response.Note != "This text was logged." {
+		t.Fatalf("failure = %+v, note = %q", response.Failure, response.Note)
+	}
+}
+
 func TestATapIsRefusedWhenASystemDialogAppearedSinceTheScreenWasPrinted(t *testing.T) {
 	backend := &screenBackend{screen: []Element{{Role: "button", Label: "Save", X: 16, Y: 100, Width: 340, Height: 44}}}
 	executor := &Executor{Backend: backend}

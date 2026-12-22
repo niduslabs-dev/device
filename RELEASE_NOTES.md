@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.16.0
+
+- Fixed: on the iPhone simulator, the text given to `type`, passwords included, was written to log files on this Mac. Now it is not. Android was not affected.
+- Where it was, in 0.15.0: the session's log files (`xcodebuild.log` and Xcode's test results beside it), deleted about 2 minutes after `done`, or later when another session took over. After a crash they stayed until the next `use`.
+- It was also in the simulator's own system log. `done` does not delete that, and this update does not either. The simulator drops old entries by itself, but we did not measure when: entries from the day before were still there. If you typed a real password on a simulator, treat it as saved there.
+- If a later Xcode removes what this relies on, `type` refuses password fields and says why. Other fields still work, with a note that this Xcode logs the text.
+- Still logged: whenever the screen is read, the simulator's system log gets the text on it, including what is in an ordinary field. A password field shows only dots there, one for each character. An app can also log what is typed into it.
+- Tested on the iPhone simulator with Xcode 27.3, in Settings and in Safari. Typing takes about as long as before.
+
 ## 0.15.0
 
 - Fixed: on the iPhone simulator, `type` works in text and password fields on web pages in Safari. Before, it timed out after 10 seconds and the session had to be ended.
