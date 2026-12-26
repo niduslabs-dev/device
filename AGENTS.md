@@ -17,6 +17,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
   - `server.go`: the runner's Unix socket. Token check, one call at a time, idle expiry, release.
   - `record.go`: what an id maps to, and how an ended session is remembered.
   - `keep.go`: how long a session may go without a call.
+  - `yield.go`: an idle session ends sooner while someone waits for its device, and the line that tells its holder.
   - `queue.go`: `use --wait`. The waiters' tickets, whose turn it is, signals, and handing over the id.
   - `lock.go`: state directory, socket and lock paths, the file lock.
   - `owner.go`: who holds a device, and status when no runner answers.
@@ -77,6 +78,13 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - Status is observational. It must never take the lock, even briefly, or it can make a reservation fail. The same goes for a waiter's ticket.
 - A `use --wait` caller holds a lock on its own numbered ticket (`<lock>.wait-<number>-<id>`). A ticket counts only while it is locked, never by PID, so a dead waiter drops out. The queue only decides who tries: the device's own lock decides who gets it, and a waiter that loses keeps its ticket. A waiter that can't find its own ticket stops; it must never count as first. Leftover files are deleted by the next `--wait`, never by the listing.
 - Versions before 0.13.0 don't know the queue, so they can jump it.
+- While a live ticket exists, a session with no call for `defaultWaitedIdle` (2 min) ends, whatever its `--keep` (`internal/session/yield.go`). The runner decides, from the tickets alone. It gives a waiter's arrival 30 s of grace, and looks at the queue only once the session is within that grace of the limit: once a second, about 0.13 ms with 40 files in the state directory (`BenchmarkLookAtTheQueue`).
+  - The queue is read without `viewMu`, then idleness is checked again under it, in the critical section that starts the release. So a call is either admitted first and keeps the session, or refused with nothing sent.
+  - A call in progress is never idle. A running recording counts as activity for its first 3 minutes (`recordingActivity`): iOS and most Android devices don't limit a recording, and a forgotten one must not hold up the queue.
+  - Times are wall clock times, so sleep counts as idle time. A gap of over 10 s between two looks starts the grace again, so a holder that slept too gets 30 s after the computer wakes. The session's own limit has no such grace.
+  - An ended record says `expired` with the 2 minutes as its `idle`, which older versions can read, and `keepWaited` marks it as freed. The trail ends with `freed`.
+  - A live record and `/status` carry `keepWaited` only from a runner that does this. Without it the holder isn't told anything and the listing doesn't promise the device: runners before 0.19.0 hold on.
+  - A backend or runner operation that goes on by itself after its call, as a recording does, has to be counted in `lastActive`, and `/adopt` has to reset it.
 - A plain `use` checks the queue in the client and is refused while anyone waits. A waiter starts its runner without that check.
 - A runner is not killed when its caller is stopped during the start: the warm runner it is taking over would stay reserved. The caller closes the readiness pipe, so the report fails and the runner ends the session. The session's record is written before the report, so a report that just made it is found by its record and ended with `done`.
 - A new session's id reaches stdout or the session is ended (`Deliver`). Say `Nothing was reserved` only once that is known.
@@ -157,4 +165,4 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - CI runs the tests on macOS, Ubuntu amd64 and Ubuntu arm64. `.github/workflows/emulator.yml` drives a real emulator on Linux with `.github/scripts/emulator-e2e.sh`, on Android 13 and 16, nightly and by hand (`gh workflow run emulator.yml`), not on every push.
 - Use local fixtures when testing actions and snapshots.
 - One agent drives a simulator or emulator at a time. Release your session with `done` after live checks.
-- Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE` (a Go duration). Neither is part of the CLI.
+- Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE`, and with `NIDUS_DEVICE_TEST_WAITED_IDLE` for a session that someone waits for (Go durations; the grace is a quarter of the second). None of them is part of the CLI.

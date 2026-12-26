@@ -22,8 +22,11 @@ type Status struct {
 	// Keep is how long the session may go without a call, such as 30m, if it asked for more than
 	// the default.
 	Keep string `json:"keep,omitempty"`
+	// KeepWaited is that time while someone waits for the device, such as 2m. Runners before 0.19.0
+	// leave it out: they don't end sooner for a waiter.
+	KeepWaited string `json:"keepWaited,omitempty"`
 	// Waiting names who waits for the device with --wait, first in line first. The command fills it
-	// in; a runner doesn't know the queue.
+	// in, not the runner.
 	Waiting []string `json:"waiting,omitempty"`
 }
 
@@ -54,7 +57,17 @@ func (s Status) Describe(now time.Time) string {
 	if !s.Reserved {
 		return fmt.Sprintf("%s is free, next in line: %s", s.Device, quoted(s.Waiting))
 	}
-	return s.describeHolder(now) + ". Waiting: " + quoted(s.Waiting)
+	line := s.describeHolder(now) + ". Waiting: " + quoted(s.Waiting)
+	if s.KeepWaited != "" && !s.starting() && !s.ending() {
+		line += ", who get it after " + s.KeepWaited + " with no calls"
+	}
+	return line
+}
+
+func (s Status) starting() bool { return s.Op == opStarting }
+
+func (s Status) ending() bool {
+	return s.Op == opReleasing || s.Op == opParking || s.Op == opUnavailable
 }
 
 func (s Status) describeHolder(now time.Time) string {
@@ -63,9 +76,9 @@ func (s Status) describeHolder(now time.Time) string {
 		line += " for " + Span(now.Sub(s.Since))
 	}
 	switch {
-	case s.Op == opReleasing || s.Op == opParking || s.Op == opUnavailable:
+	case s.ending():
 		return line + ", cleaning up"
-	case s.Op == opStarting:
+	case s.starting():
 		line += ", starting now"
 	case s.Busy:
 		line += ", acting now"

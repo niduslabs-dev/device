@@ -28,6 +28,8 @@ const (
 	endedDone    = "done"
 	endedExpired = "expired"
 	endedStopped = "stopped"
+	// endedFreed is an expiry because someone waited for the device.
+	endedFreed = "freed"
 )
 
 // record is what a session id stands for. It is stored in a file only the user can read.
@@ -42,6 +44,9 @@ type record struct {
 	Version string `json:"version,omitempty"`
 	// Idle is how long the session could go without a call. Runners before 0.11.0 leave it out.
 	Idle time.Duration `json:"idle,omitempty"`
+	// KeepWaited is how long the session may go without a call while someone waits for the device.
+	// Runners before 0.19.0 leave it out. In an ended session it is set only if that ended it.
+	KeepWaited time.Duration `json:"keepWaited,omitempty"`
 	// Trail is set while a phone's session is saved, which the person is told.
 	Trail bool `json:"trail,omitempty"`
 }
@@ -86,6 +91,16 @@ func writeRecord(id string, value record) error {
 		return err
 	}
 	return writeFileAtomically(path, data)
+}
+
+// writeEnded records how a session with these limits ended. One that was freed for a waiter counts as
+// expired, which older versions know too, after the time that then applied.
+func writeEnded(id, device, how, problem string, idle, waited time.Duration) error {
+	ended := record{Device: device, Ended: how, Problem: problem, Idle: idle}
+	if how == endedFreed {
+		ended.Ended, ended.Idle, ended.KeepWaited = endedExpired, waited, waited
+	}
+	return writeRecord(id, ended)
 }
 
 func readRecord(id string) (record, error) {
@@ -153,6 +168,9 @@ func errEnded(id string, ended record) error {
 		idle = idleTimeout()
 	}
 	err := endedMessage(id, ended.Ended, idle)
+	if ended.Ended == endedExpired && ended.KeepWaited > 0 {
+		err.Message = fmt.Sprintf("Session %s had no call for %s while someone was waiting for the device, so it was freed for them. Nothing was sent. To queue for it again: device use %s --as <name> --wait 10m", id, limitText(ended.KeepWaited), ended.Device)
+	}
 	if ended.Problem != "" {
 		err.Message += "\n" + ended.Problem
 	}

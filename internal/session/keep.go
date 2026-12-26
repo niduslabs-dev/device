@@ -31,8 +31,8 @@ func checkKeep(keep time.Duration) error {
 }
 
 func errKeep() error {
-	return &Error{Code: "usage", Message: fmt.Sprintf("--keep takes a duration over %s and up to %s, such as 30m. Without --keep, a session ends after %s with no calls.",
-		limitText(defaultIdle), limitText(maxKeep), limitText(defaultIdle))}
+	return &Error{Code: "usage", Message: fmt.Sprintf("--keep takes a duration over %s and up to %s, such as 30m. Without --keep, a session ends after %s with no calls. While someone waits for the device, every session ends after %s with no calls.",
+		limitText(defaultIdle), limitText(maxKeep), limitText(defaultIdle), limitText(defaultWaitedIdle))}
 }
 
 // idleTimeout is how long a session without --keep may go without a call.

@@ -112,7 +112,8 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	defer lock.Close()
 
 	ownerRecord := ownerPath(lockpath)
-	view := Status{Device: device, Owner: config.Owner, Op: opStarting, Reserved: true, Since: time.Now().Round(0), Keep: keepText(config.Keep)}
+	waited := waitedIdle()
+	view := Status{Device: device, Owner: config.Owner, Op: opStarting, Reserved: true, Since: time.Now().Round(0), Keep: keepText(config.Keep), KeepWaited: limitText(waited)}
 	if err := writeOwner(ownerRecord, view); err != nil {
 		return err
 	}
@@ -159,11 +160,11 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	if restorer, ok := b.(interface{ RestoreProblem() error }); ok && restorer.RestoreProblem() != nil {
 		problem = restorer.RestoreProblem().Error()
 	}
-	if err := writeRecord(id, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem, Idle: idle, Trail: config.Trail.Phone && saved}); err != nil {
+	if err := writeRecord(id, record{Device: device, Token: config.Token, Version: version.Version, Problem: problem, Idle: idle, KeepWaited: waited, Trail: config.Trail.Phone && saved}); err != nil {
 		return err
 	}
 	mark := func(how, problem string) {
-		writeRecord(id, record{Device: device, Ended: how, Problem: problem, Idle: idle})
+		writeEnded(id, device, how, problem, idle, waited)
 	}
 	if err := report(readiness{}); err != nil {
 		// Nobody is waiting for the id, so nobody could use or end this session.
@@ -173,6 +174,7 @@ func serve(config launch, open func(string, *os.File) (protocol.Backend, error),
 	r = &runner{
 		executor: protocol.Executor{Backend: b, Observe: saved}, token: config.Token, view: view,
 		idle: idle, release: make(chan struct{}), ended: mark,
+		waitedIdle: waited, lockpath: lockpath,
 	}
 	if saved {
 		r.trail = startTrail(device, config.Owner, config.Trail)

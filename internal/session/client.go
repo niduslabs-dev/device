@@ -183,6 +183,10 @@ func Call(id string, request protocol.Request) (protocol.Response, error) {
 		if unreachable(err) {
 			return protocol.Response{}, endedError(id)
 		}
+		// A session expires only between calls, so one whose connection it closed was not run.
+		if current, err := readRecord(id); err == nil && current.Ended == endedExpired {
+			return protocol.Response{}, errEnded(id, current)
+		}
 		if request.Op == "see" || request.Op == "shot" {
 			return protocol.Response{}, &Error{Code: "read_failed", Message: "The runner did not answer."}
 		}

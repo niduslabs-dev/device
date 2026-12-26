@@ -157,7 +157,7 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	defer r.opMu.Unlock()
 	now := time.Now().Round(0)
 	// From here other callers see the device as taken.
-	r.view = Status{Device: r.view.Device, Owner: request.Owner, Op: opStarting, Reserved: true, Since: now, Keep: keepText(request.Keep)}
+	r.view = Status{Device: r.view.Device, Owner: request.Owner, Op: opStarting, Reserved: true, Since: now, Keep: keepText(request.Keep), KeepWaited: limitText(r.waitedIdle)}
 	r.viewMu.Unlock()
 
 	reusable := request.Binary != "" && request.Binary == r.binary
@@ -180,7 +180,7 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	device, idle := ready.Device, idleLimit(request.Keep)
 	saved := trailEnabled(request.Trail)
 	if writeOwner(r.ownerRecord, ready) != nil ||
-		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version, Idle: idle, Trail: request.Trail.Phone && saved}) != nil {
+		writeRecord(request.ID, record{Device: device, Token: request.Token, Version: version.Version, Idle: idle, KeepWaited: r.waitedIdle, Trail: request.Trail.Phone && saved}) != nil {
 		r.beginReleaseLocked(endedStopped)
 		writeJSON(w, http.StatusInternalServerError, refused)
 		return
@@ -190,8 +190,9 @@ func (r *runner) adoptHandler(w http.ResponseWriter, q *http.Request) {
 	}
 	r.executor = protocol.Executor{Backend: r.parker, Observe: r.trail != nil}
 	r.view, r.token, r.idle = ready, request.Token, idle
+	r.queue, r.recording = queueWatch{}, time.Time{}
 	r.ended = func(how, problem string) {
-		writeRecord(request.ID, record{Device: device, Ended: how, Problem: problem, Idle: idle})
+		writeEnded(request.ID, device, how, problem, idle, r.waitedIdle)
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
 }

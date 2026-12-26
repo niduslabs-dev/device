@@ -33,6 +33,14 @@ type runner struct {
 	// idle is how long the current session may go without a call. viewMu guards it.
 	idle    time.Duration
 	release chan struct{}
+	// waitedIdle is that time while someone waits for the device, whose lock is at lockpath. With 0
+	// the queue is not looked at.
+	waitedIdle time.Duration
+	lockpath   string
+	// queue and recording, when the running recording started, belong to the current session too.
+	// viewMu guards both.
+	queue     queueWatch
+	recording time.Time
 	// ended records how the session ended, and endedHow is that once it has. After the cleanup it is
 	// called again if there was a problem to record.
 	ended       func(how, problem string)
@@ -101,7 +109,11 @@ func (r *runner) expireWhenIdle() {
 	if idle <= 0 {
 		return
 	}
-	ticker := time.NewTicker(min(idleCheckLimit, idle/10))
+	check := min(idleCheckLimit, idle/10)
+	if r.waitedIdle > 0 {
+		check = min(check, r.waitedIdle/10)
+	}
+	ticker := time.NewTicker(check)
 	defer ticker.Stop()
 	for {
 		select {
@@ -113,6 +125,7 @@ func (r *runner) expireWhenIdle() {
 				r.beginReleaseLocked(endedExpired)
 			}
 			r.viewMu.Unlock()
+			r.yieldToQueue()
 		}
 	}
 }
@@ -220,6 +233,7 @@ func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 	// A caller that goes away does not interrupt an action halfway.
 	started := time.Now()
 	response := r.executor.Execute(context.WithoutCancel(q.Context()), req)
+	r.noteRecording(req.Op, response.Failure != nil)
 	r.trail.Add(trail.Call{Request: req, Response: response, Observed: r.executor.Observed(), Started: started.Round(0), Took: time.Since(started)})
 	status := http.StatusOK
 	if response.Failure != nil {

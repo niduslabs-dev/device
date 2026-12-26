@@ -1,5 +1,37 @@
 # Release notes
 
+## 0.19.0
+
+**A session that sits idle no longer blocks the others. When someone waits for its device, it goes to them after 2 minutes with no calls.**
+
+### Changed
+
+- While someone waits with `use --wait`, a session with no call for 2 minutes ends, even with a longer `--keep`. With nobody waiting, nothing changes: 10 minutes, or what `--keep` says.
+- If the session was idle already when someone starts to wait, it has at least 30 seconds from then. After the computer wakes from sleep, it has 30 seconds too.
+- A call in progress is never cut off. The 2 minutes start when it ends.
+- A running `record` counts as activity for its first 3 minutes.
+- The session ends as it does after 10 idle minutes: settings are put back, a recording is ended, and the next in line gets the device.
+- While others wait, each call prints a line on stderr: `1 waiting for this device. With no call for 2m it goes to them.` The normal output and `--json` stay as they were.
+- The next call after that fails with `session_expired`, as for any expired session. The message says that someone was waiting, and how to queue again.
+- `device` says when the ones waiting get the device. `device --json` has it as `keepWaited`.
+
+### What to do differently
+
+- Run `done` when you stop using a device. `--keep` no longer holds it through a long pause while others wait.
+- If you lost the device, queue for it again: `device use <device> --as <name> --wait 10m`. Then open your app again, because someone else may have used the device.
+- For a recording of over 3 minutes, make a call now and then, such as `see`, if others may be waiting.
+
+### Good to know
+
+- Sessions started by a version before 0.19.0 hold on as before, until they end. An update doesn't change a running session.
+- Someone who waits with an older version, from 0.13.0 on, counts too.
+- If the session's own limit comes first, that one still applies.
+
+### Tested
+
+- Automated tests with stand-in devices: two in line, calls at the moment a session ends, a call that takes longer than the limit, someone who stops waiting during the 30 seconds, recordings, and iPhone sessions that reuse a runner.
+- Not tested: on a real simulator, emulator or phone, and with a computer that really went to sleep. The tests only set the clock.
+
 ## 0.18.2
 
 **On the iPhone simulator, a text field goes by its own label, not by its placeholder.**

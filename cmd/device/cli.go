@@ -27,7 +27,8 @@ const defaultMetroPort = 8081
 const usage = `device                           who has what
 device use ios|android --as <name> [--keep <duration>] [--wait <duration>]
                                  reserve a device, prints a short id. It is freed after 10m with
-                                 no calls; --keep 30m makes that longer, up to 1h.
+                                 no calls; --keep 30m makes that longer, up to 1h. While others
+                                 wait for it, 2m with no calls frees it, whatever --keep says.
                                  If it is taken, --wait 10m queues for it, up to 1h
 device <id> open <app or link>   bundle id, package name, or a link such as myapp://path
 device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
@@ -462,6 +463,9 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	response, err := session.Call(parsed.id, request)
 	if err != nil {
 		return err
+	}
+	if notice := session.WaitingNotice(parsed.id); notice != "" {
+		fmt.Fprintln(stderr, notice)
 	}
 	if parsed.json {
 		if err := writeJSON(stdout, response); err != nil {
