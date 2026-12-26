@@ -18,6 +18,14 @@
 - An empty field still prints no value. Its placeholder is never shown as its text.
 - **iOS:** a multi-line field in a React Native app adds its placeholder to its label while it is empty: `"Notes Add a note"`, then `"Notes"` once it has text. It keeps its ref.
 
+### Tested
+
+- iPhone simulator with iOS 27.3, on a small test app: 14 fields with a label, a placeholder, both or neither, empty and filled. They were plain, password, search and multi-line fields. With the keyboard up, each kept its ref as text was typed.
+- A typed password showed only as dots.
+- Settings' search field prints the same as before.
+- Not tested: a real React Native app (the test app has a copy of its multi-line field), and iOS versions other than 27.
+- Android: not run again on a device.
+
 ## 0.18.1
 
 **On the iPhone simulator, the keyboard comes back after `hide-keyboard`, amounts show in `see`, and `taps` keeps the gap you ask for.**
