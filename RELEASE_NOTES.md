@@ -1,5 +1,36 @@
 # Release notes
 
+## 0.18.1
+
+**On the iPhone simulator, the keyboard comes back after `hide-keyboard`, amounts show in `see`, and `taps` keeps the gap you ask for.**
+
+### Changed
+
+- **iOS:** `see` prints the value of an app's own controls, such as an amount: `other "Expense amount" = "₹45"`. Before, it printed values only for fields and switches. A value that is masked, or that is or may be from a password field, is left out.
+- **iOS:** `taps --gap` is rounded up to whole frames of 1/60 second, so 60 ms comes out at about 67 ms. Before, some taps came sooner than asked. The output still shows the gap you typed.
+
+### Fixed
+
+- **iOS:** after `hide-keyboard`, the keyboard could stay away for every other field until `done`. Now it stays away only while the same field keeps the focus, and comes back for another field, on the same screen or a new one.
+
+### Good to know
+
+- The limit of 10 seconds for one `taps` call counts the rounded gap, on both platforms. A few long runs that just fitted before are now refused. Use a shorter `--gap` or two calls.
+
+### Known problem
+
+- **iOS:** some apps hide a text field from accessibility and show its text on another element. When the focus moves from one such field to another without a tap on it, and the first one stays on the screen, the keyboard can still stay away. The same happens, even with a tap, when the other element has no text to show because the field is empty. Run `open <app>` to get it back.
+
+### Tested
+
+- iPhone simulator with iOS 27.3, on a small test app:
+  - The keyboard after `hide-keyboard`: 15 cases, 5 times each, all right. They cover the same field, another field, a new page, a page over the old one, and fields hidden from accessibility.
+  - Gaps by the app's own clock, 3 runs of 10 taps each: 50 ms at 40 ms, 67 ms at 60 ms, 83 ms at 80 ms, 100 ms at 100 ms and 33 ms at 30 ms. Every tap landed once and in order.
+  - `see` printed an amount's value, and no value for masked or PIN fields. Settings' first screen printed no new values.
+  - `type` still replaces text, and the keyboard still comes up after `done` and a new `use`.
+- Not tested: Splito itself, and iOS versions other than 27.
+- Android: only the 10 second limit changed. Not run again on a device.
+
 ## 0.18.0
 
 **Tap several controls quickly in one call with `device <id> taps`.**
