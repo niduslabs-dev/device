@@ -27,11 +27,21 @@ const (
 // plainButtons are the buttons of iOS's keyboard that only change the keyboard itself.
 var plainButtons = []string{"shift", "emoji", "dictate", "next keyboard"}
 
-// onlyKeys returns a test for elements of the software keyboard on a raw screen: what is inside it, and
-// the suggestions above it. Unlike OnKeyboard it leaves out what is only near the keyboard, which can be
+// onlyKeys returns a test for elements of the software keyboard on a raw screen: what is inside it,
+// the suggestions above it and the strip below its keys. Unlike OnKeyboard it leaves out what is only near the keyboard, which can be
 // a control of the app.
 func onlyKeys(raw []Element) func(Element) bool {
-	return partOf(raw, func(e Element) bool { return e.Role == keyboardRole || e.Label == typingPredictions })
+	inside := partOf(raw, func(e Element) bool { return e.Role == keyboardRole || e.Label == typingPredictions })
+	return func(element Element) bool { return inside(element) || inStrip(element, raw) }
+}
+
+// inStrip reports whether the element is one of the buttons in the strip below iOS's keys. They are
+// beside the keyboard in the tree but within its frame, which reaches the bottom of the screen.
+func inStrip(element Element, raw []Element) bool {
+	return element.Role == "button" && slices.Contains(plainButtons, strings.ToLower(element.Label)) &&
+		slices.ContainsFunc(raw, func(part Element) bool {
+			return part.Role == keyboardRole && element.Order > part.End && part.contains(element)
+		})
 }
 
 // partOf returns a test for elements inside one that wanted picks. The bar of suggestions can be beside

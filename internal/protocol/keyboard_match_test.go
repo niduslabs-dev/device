@@ -204,13 +204,17 @@ func TestWhatTheKeyboardPushedUp(t *testing.T) {
 
 func TestOnlyTheKeyboardsOwnPartsAreKeys(t *testing.T) {
 	app := rows(0, "Name", "Save")
-	screen := withKeyboard(append(app, row("button", "Under", keyboardTop+10)), append(letterKeys, "Next keyboard", "Dictate", "Paste as text")...)
+	screen := withKeyboard(append(app, row("button", "Under", keyboardTop+10)), append(letterKeys, "Paste as text")...)
 	order := len(screen) + 1
 	screen = append(screen,
 		// A bar of the app above the keyboard, painted after it.
 		Element{Role: "button", Label: "Hide", X: 300, Y: keyboardTop - 44, Width: 44, Height: 44, Order: order, End: order},
 		Element{Role: "other", Label: typingPredictions, X: 0, Y: keyboardTop - 90, Width: 400, Height: 45, Order: order + 1, End: order + 1},
-		Element{Role: "button", Label: "Hello", X: 0, Y: keyboardTop - 90, Width: 130, Height: 45, Order: order + 2, End: order + 2})
+		Element{Role: "button", Label: "Hello", X: 0, Y: keyboardTop - 90, Width: 130, Height: 45, Order: order + 2, End: order + 2},
+		// The strip below the keys is beside the keyboard in the tree.
+		Element{Role: "button", Label: "Next keyboard", X: 8, Y: 730, Width: 69, Height: 69, Order: order + 3, End: order + 3},
+		// The app's own button with such a name is above the keyboard.
+		Element{Role: "button", Label: "Dictate", X: 300, Y: 300, Width: 44, Height: 44, Order: order + 4, End: order + 4})
 	_, result := after(nil, screen, "")
 	var app2, actions []string
 	for _, element := range result.Elements {
@@ -221,7 +225,7 @@ func TestOnlyTheKeyboardsOwnPartsAreKeys(t *testing.T) {
 			actions = append(actions, element.Label)
 		}
 	}
-	if want := []string{"Name", "Save", "Under", "Hide"}; !slices.Equal(app2, want) {
+	if want := []string{"Name", "Save", "Under", "Hide", "Dictate"}; !slices.Equal(app2, want) {
 		t.Errorf("the app's: %q, want %q", app2, want)
 	}
 	if want := []string{"delete", "return", "Paste as text"}; !slices.Equal(actions, want) {
