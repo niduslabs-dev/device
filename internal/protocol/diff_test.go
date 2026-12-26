@@ -384,6 +384,34 @@ func TestAFieldKeepsItsRefWhenAButtonComesOrGoesBesideIt(t *testing.T) {
 	}
 }
 
+func TestAFieldKeepsItsRefWhenItsPlaceholderLeavesItsLabel(t *testing.T) {
+	screen := func(label, value string) []Element {
+		field := row("text-view", label, 100)
+		field.Value = value
+		return append([]Element{field}, rows(200, "A", "B", "C", "D")...)
+	}
+	for name, test := range map[string]struct {
+		empty, filled string
+		kept          bool
+	}{
+		"a label and a placeholder": {"Notes Add a note", "Notes", true},
+		"only a placeholder":        {"Add a note", "", true},
+		"another field":             {"Notes Add a note", "Comment", false},
+		"a longer word":             {"Notes", "Note", false},
+	} {
+		empty, filled := screen(test.empty, ""), screen(test.filled, "milk")
+		for _, screens := range [][2][]Element{{empty, filled}, {filled, empty}} {
+			first, second := after(screens[0], screens[1], "")
+			if same := second.Elements[0].Ref == first.Elements[0].Ref; same != test.kept {
+				t.Errorf("%s: kept its ref: %v, want %v", name, same, test.kept)
+			}
+		}
+	}
+	// Two filled fields with different labels are different fields.
+	first, second := after(screen("Notes Add a note", "eggs"), screen("Notes", "milk"), "")
+	renumbered(t, first, second, "Notes")
+}
+
 func TestARecycledRowsFieldIsRenumbered(t *testing.T) {
 	screen := func(name string) []Element {
 		return append(rows(0, "A", "B", "C", "D", "E", "F"),

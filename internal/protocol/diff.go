@@ -1,6 +1,9 @@
 package protocol
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	// newScreenShare is the share of the longer of two screens whose elements must still be there for
@@ -172,7 +175,8 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 
 // matchInPlace pairs elements that are exactly where they were, with the same name and the same
 // texts beside them, whatever tells them apart from namesakes elsewhere. It also pairs a text field
-// that stayed put while something appeared or went beside it, which can change its width.
+// that stayed put while something appeared or went beside it, which can change its width, or whose
+// placeholder left its label as text was typed.
 func matchInPlace(matched []int, old, oldRaw, elements, raw []Element) {
 	taken := usedOld(matched, len(old))
 	for index, element := range elements {
@@ -185,7 +189,7 @@ func matchInPlace(matched []int, old, oldRaw, elements, raw []Element) {
 			continue
 		}
 		same := func(a, b Element) bool {
-			if a.Role != b.Role || a.Label != b.Label || a.ID != b.ID {
+			if a.Role != b.Role || a.ID != b.ID || a.Label != b.Label && !(field && (placeholderWent(a, b) || placeholderWent(b, a))) {
 				return false
 			}
 			if field {
@@ -203,6 +207,15 @@ func matchInPlace(matched []int, old, oldRaw, elements, raw []Element) {
 			matched[index], taken[was] = was, true
 		}
 	}
+}
+
+// placeholderWent reports whether an empty field and a filled one read as the same field whose label
+// ends with its placeholder only while it is empty, as a multi-line field of React Native does on iOS.
+func placeholderWent(empty, filled Element) bool {
+	if empty.Value != "" || filled.Value == "" {
+		return false
+	}
+	return filled.Label == "" || strings.HasPrefix(empty.Label, filled.Label+" ")
 }
 
 func only(elements []Element, like Element, same func(a, b Element) bool) (int, int) {

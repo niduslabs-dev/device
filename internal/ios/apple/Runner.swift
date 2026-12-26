@@ -82,8 +82,8 @@ private struct Element: Encodable {
         }
         // A field with no label of its own is known by its placeholder.
         label = switch snapshot.elementType {
-        case .textField, .secureTextField, .textView, .searchField where snapshot.label.isEmpty:
-            snapshot.placeholderValue ?? ""
+        case .textField, .secureTextField, .textView, .searchField:
+            snapshot.label.isEmpty ? snapshot.placeholderValue ?? "" : snapshot.label
         default: snapshot.label
         }
         // The value of an element of the app's own (.other) goes through customValues in ios.go.

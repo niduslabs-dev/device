@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.18.2
+
+**On the iPhone simulator, a text field goes by its own label, not by its placeholder.**
+
+### Changed
+
+- **iOS:** a text field, password field, search field or multi-line field prints its accessibility label. Only a field without one goes by its placeholder. Android already works this way.
+- **iOS:** a field with both now goes by its label, so `--expect` or `wait` on its placeholder no longer matches. Use the name that `see` prints.
+
+### Fixed
+
+- **iOS:** a field with a label and no placeholder printed no name.
+
+### Good to know
+
+- An empty field still prints no value. Its placeholder is never shown as its text.
+- **iOS:** a multi-line field in a React Native app adds its placeholder to its label while it is empty: `"Notes Add a note"`, then `"Notes"` once it has text. It keeps its ref.
+
 ## 0.18.1
 
 **On the iPhone simulator, the keyboard comes back after `hide-keyboard`, amounts show in `see`, and `taps` keeps the gap you ask for.**
