@@ -12,6 +12,8 @@ private struct Command: Decodable {
     let text: String?
     let direction: String?
     let idle: Bool?
+    /// Set on a read just before an action, which must leave the screen as it is.
+    let quick: Bool?
     /// The touches of taps, in order.
     let touches: [BurstTouch]?
 }
@@ -515,7 +517,7 @@ private final class Session {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// Whether the last snapshot was of a system dialog, which is what a tap's point refers to.
     private var readDialog = false
-    /// Where the last tap landed in the app.
+    /// Where the last tap landed in the app, until something else moves the screen.
     private var lastTap: CGPoint?
     /// How long the keyboard may take to come back.
     private let keyboardWait: TimeInterval = 1
@@ -579,10 +581,11 @@ private final class Session {
             return .notSent("the system dialog is gone. Run see for the screen.")
         }
         if command.op == "snapshot" { readDialog = false }
+        if ["swipe", "scroll", "back", "fill"].contains(command.op) { lastTap = nil }
 
         switch command.op {
         case "snapshot":
-            try showKeyboardIfFocusMoved(in: app)
+            if command.quick != true { try showKeyboardIfFocusMoved(in: app) }
             var reply = try read(app)
             if command.idle == true {
                 // XCTest's wait after an event can end before the animation it causes has begun.
@@ -701,6 +704,7 @@ private final class Session {
         while !keyboard.isUp(in: app), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }
+        waitUntilIdle(app)
     }
 
     /// What has the keyboard's focus, or nil if XCTest can't recognize that element again.

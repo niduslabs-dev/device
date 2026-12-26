@@ -108,8 +108,9 @@ const noKeyboard = "no keyboard is up"
 // ErrStoppedDuringAction is an unknown outcome too.
 type Command struct {
 	Op string `json:"op"`
-	// Quick asks a snapshot to read at once, without waiting for the screen to go quiet.
-	Quick bool `json:"-"`
+	// Quick asks a snapshot to read at once, without waiting for the screen to go quiet, and to change
+	// nothing on it: an action aimed at the printed screen may follow.
+	Quick bool `json:"quick,omitempty"`
 	// Idle asks a snapshot to read again if the app turns out to be animating, once it has stopped.
 	// It is for reads that follow an action.
 	Idle      bool   `json:"idle,omitempty"`

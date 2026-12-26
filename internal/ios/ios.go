@@ -759,10 +759,20 @@ func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {
 
 var (
 	// masked is a value that hides what it stands for, whole or in part.
-	masked = regexp.MustCompile(`^[\s•●∙·*]+$|[•●∙*]{2}`)
-	// secretName is a name that a password field without XCTest's role for one could have.
-	secretName = regexp.MustCompile(`(?i)pass-?_?\s?(word|code|phrase|key)|secret|security[-_ ]?code|\b(pin|cvv|cvc|otp)\b|[-_](pin|cvv|cvc|otp)\b`)
+	masked = regexp.MustCompile(`[•●∙]|\*\s*\*|^[\s·*]+$`)
+	// wordStart is where a word starts inside a name such as pinInput or CVVField.
+	wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])`)
+	// secretWords are in the name of a password or code field, once it is split into lower case words.
+	secretWords = regexp.MustCompile(`pass ?(word|code|phrase|key)|secret|verification|one ?time|([0-9]+|four|five|six|eight) ?digit` +
+		`|\b(security|access|login|sms|auth|authentication|confirmation) ?code|\bm?pin ?codes?\b|\b(m?pin|cvv|cvc|otp)s?[0-9]*\b`)
 )
+
+// namesSecret reports whether a label or id could be that of a field for a password, PIN or code.
+func namesSecret(name string) bool {
+	plain := strings.NewReplacer("_", " ", "-", " ")
+	split := wordStart.ReplaceAllString(name, "$1$3 $2$4")
+	return secretWords.MatchString(strings.ToLower(plain.Replace(split))) || secretWords.MatchString(strings.ToLower(plain.Replace(name)))
+}
 
 // customValues keeps the value of an element of the app's own (role other) only where it says something
 // new: not a scroll bar's or a keyboard's, not one that repeats the label, and none that is or may be
@@ -774,7 +784,7 @@ func customValues(elements []protocol.Element) []protocol.Element {
 			continue
 		}
 		same := strings.Join(strings.Fields(element.Value), " ") == strings.Join(strings.Fields(element.Label), " ")
-		private := masked.MatchString(element.Value) || secretName.MatchString(element.Label) || secretName.MatchString(element.ID) ||
+		private := masked.MatchString(element.Value) || namesSecret(element.Label) || namesSecret(element.ID) ||
 			slices.ContainsFunc(elements, func(field protocol.Element) bool { return field.Private() && overlaps(field, element) })
 		if same || private || strings.Contains(element.Label, "scroll bar") || protocol.OnKeyboard(element, elements, "point") {
 			elements[index].Value = ""
