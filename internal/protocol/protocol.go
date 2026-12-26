@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,6 +159,9 @@ type Element struct {
 	// Detail tells apart elements that would otherwise print the same line.
 	Detail string `json:"detail,omitempty"`
 	ID     string `json:"id,omitempty"`
+	// Key is set on what belongs to the software keyboard: KeyAction for a key that acts, such as return
+	// or delete, and KeyPlain for the others, which are not printed one by one.
+	Key    string `json:"key,omitempty"`
 	X      int    `json:"x"`
 	Y      int    `json:"y"`
 	Width  int    `json:"width"`
@@ -175,6 +179,9 @@ type Element struct {
 type Result struct {
 	Elements  []Element `json:"elements,omitempty"`
 	FrameUnit string    `json:"frame_unit,omitempty"`
+	// Keyboard is what the software keyboard shows, such as letters or numbers, and empty when none is
+	// up. A runner older than this field never sets it.
+	Keyboard string `json:"keyboard,omitempty"`
 	// Changes is set when the screen is the last printed one with something changed. Without it the
 	// screen is to be printed in full. Note is a line to print above the screen.
 	Changes *Changes `json:"changes,omitempty"`
@@ -395,7 +402,8 @@ type printed struct {
 // never reused in a session. The result says what changed since previous, if it is the same screen.
 func (e *Executor) publish(screen Result, previous printed, scrolled string) Result {
 	elements := compact(screen.Elements)
-	addDetails(elements, screen.Elements)
+	markKeys(elements, screen.Elements)
+	addDetails(elements, withoutKeys(screen.Elements))
 	matched := matchElements(previous.elements, previous.screen.Elements, elements, screen.Elements, scrolled)
 	for index, from := range matched {
 		if from >= 0 {
@@ -412,15 +420,17 @@ func (e *Executor) publish(screen Result, previous printed, scrolled string) Res
 	for index, element := range elements {
 		shown[index] = element.visible()
 	}
-	result := Result{Elements: shown, FrameUnit: screen.FrameUnit}
+	result := Result{Elements: shown, FrameUnit: screen.FrameUnit, Keyboard: keyboardShown(screen.Elements)}
 	if dialogLabel(previous.elements) != "" && dialogLabel(elements) == "" {
 		result.Note = "The system dialog is gone."
 	}
 	switch {
-	case len(matched) > 0 && !newScreen(matched, len(previous.elements)):
+	case len(previous.elements) > 0 && len(matched) > 0 && !newScreen(matched, previous.elements, elements),
+		previous.screen.Elements != nil && len(previous.elements) == 0 && len(elements) == 0:
 		result.Changes = changesBetween(previous.elements, elements, matched)
-	case previous.screen.Elements != nil && len(previous.elements) == 0 && len(elements) == 0:
-		result.Changes = &Changes{}
+		if was := keyboardShown(previous.screen.Elements); was != result.Keyboard {
+			result.Changes.Keyboard = cmp.Or(result.Keyboard, KeyboardClosed)
+		}
 	}
 	return result
 }

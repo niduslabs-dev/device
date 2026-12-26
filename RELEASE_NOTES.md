@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.21.0
+
+**Refs stay the same while you type, and the software keyboard takes one line instead of forty.**
+
+### Changed
+
+- **iOS:** the keyboard's keys are no longer printed one by one. You get one line, such as `keyboard: letters`, `keyboard: capitals`, `keyboard: numbers` or `keyboard: symbols`, and the keys that act: return, done, next and delete.
+- **Android:** a screen with the keyboard up says `keyboard: up`.
+- When only the keyboard came up or went, the output says so: `keyboard: letters`, `keyboard: up` or `keyboard: closed`. On Android it used to say `no change`.
+- `taps` still finds every key by its label, and `--json` still lists every element. There a key has `"key": "plain"` or `"key": "action"`, and `keyboard` says what the keyboard shows. `unchanged` no longer counts keys.
+
+### Fixed
+
+- **iOS:** typing in a field, or a keyboard that came up, closed or changed its keys, could give the whole screen new refs. The next `tap` was then refused as stale. Now the app's own elements keep their refs and you get only what changed.
+- **iOS:** rows under the keyboard were printed as gone and new when its keys changed.
+- A button beside a text field could lose its ref when the field's placeholder went away as you typed.
+
+### Good to know
+
+- A ref still changes when it isn't certain that it is the same element. That goes for buttons with the same name that the keyboard moved, for one that moved on its own while something else came or went, and for a search whose results replace most of the screen.
+- With a session that an older version started, the keys print as before until you run `done` and `use` again.
+
 ## 0.20.0
 
 **`wait` can now wait for something to go away, for a part of a text, or for an exact value.**
@@ -61,7 +83,6 @@
 - Automated tests with stand-in devices: two in line, calls at the moment a session ends, a call that takes longer than the limit, someone who stops waiting during the 30 seconds, recordings, and iPhone sessions that reuse a runner.
 - Not tested: on a real simulator, emulator or phone, and with a computer that really went to sleep. The tests only set the clock.
 
-||||||| 9b61a03
 ## 0.18.2
 
 **On the iPhone simulator, a text field goes by its own label, not by its placeholder.**
