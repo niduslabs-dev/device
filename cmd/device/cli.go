@@ -485,7 +485,6 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	switch {
 	case request.Op == "run":
 		request.Steps, err = readFlow(parsed.target, os.Stdin, time.Now())
-		request.Settle = os.Getenv(flowSettle) != ""
 	case request.Op == "shot":
 		request.Path, err = outputPath(request.Path, "device-shot-", ".png", time.Now())
 	case request.Op == "record-start":

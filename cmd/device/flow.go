@@ -19,8 +19,6 @@ const (
 	flowUsage = "usage: device <id> run <file>, or run - to read the flow from standard input"
 	// maxFlowBytes keeps a flow well inside what a runner reads.
 	maxFlowBytes = 256 << 10
-	// flowSettle is for measurements: with it set, each step waits for the screen to settle.
-	flowSettle = "NIDUS_DEVICE_TEST_FLOW_SETTLE"
 )
 
 // flowForms are how the commands that take a ref elsewhere are written in a flow.

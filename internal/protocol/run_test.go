@@ -241,6 +241,24 @@ func TestACoveredTargetIsTappedOnceItIsFree(t *testing.T) {
 	})
 }
 
+// A keyboard's suggestion can have the same label as a control. The flow says so and not just that it failed.
+func TestALabelThatIsAKeyToo(t *testing.T) {
+	t.Parallel()
+	reads := 0
+	backend := keyedBackend{reads: &reads, keyboard: Keyboard{Editable: true, Letters: true, Keys: []Element{{Role: "key", Label: "Krrish", X: 0, Y: 1250, Width: 100, Height: 50, Blocks: true}}}}
+	backend.funcBackend = func(command Command) (Result, error) {
+		if command.Op != "snapshot" {
+			t.Errorf("sent %s", command.Op)
+		}
+		return Result{FrameUnit: "px", Elements: []Element{
+			{Role: "checkbox", Label: "Krrish", Y: 100, Width: 100, Height: 100, Order: 1, End: 1, Blocks: true},
+			{Role: keyboardRole, Y: 1200, Width: 1000, Height: 800, Order: 90, End: 90},
+		}}, nil
+	}
+	mustFail(t, (&Executor{Backend: backend}).Execute(t.Context(), steps(tap("Krrish"))), "not_sent", "close the keyboard first with hide-keyboard")
+	mustFail(t, (&Executor{Backend: backend}).Execute(t.Context(), steps(tap("Rudy"))), "not_sent", `"Rudy" is not on the screen`)
+}
+
 func TestTwoMatches(t *testing.T) {
 	t.Parallel()
 	two := place(button("Edit", "one", 100), button("Edit", "two", 200))
@@ -479,18 +497,6 @@ func TestAKeyboardKeyInAFlow(t *testing.T) {
 	// The trail knows a key by this, and leaves it out.
 	if len(done) != 1 || done[0].Request.Op != "taps" || len(done[0].Observed.Taps) != 1 || !done[0].Observed.Taps[0].Key {
 		t.Errorf("%+v", done)
-	}
-}
-
-func TestMeasuringModeSettlesAfterEachStep(t *testing.T) {
-	t.Parallel()
-	s := &flowApp{screen: place(button("One", "", 100), button("Two", "", 200))}
-	flow := steps(tap("One"), tap("Two"))
-	flow.Settle = true
-	response := (&Executor{Backend: s}).Execute(t.Context(), flow)
-	mustWork(t, response)
-	if took := response.Flow.Steps[0].Milliseconds; took < unchangedWait.Milliseconds() {
-		t.Errorf("the first step took %d ms", took)
 	}
 }
 

@@ -40,7 +40,6 @@ type flowRun struct {
 	// ctx never ends early, so that no action is cut short. stop ends when the caller goes away.
 	ctx, stop context.Context
 	deadline  time.Time
-	settle    bool
 	// pending is nil when the screen is known to have settled since the last action.
 	pending *lastAction
 	// front is the app the flow is about, where the backend knows it. It is empty after an open.
@@ -52,7 +51,7 @@ type flowRun struct {
 // run runs a flow. ctx stops it before its next step, never in the middle of one.
 func (e *Executor) run(ctx context.Context, request Request) Response {
 	started := time.Now()
-	f := &flowRun{Executor: e, ctx: context.WithoutCancel(ctx), stop: ctx, deadline: started.Add(MaxFlowLength), settle: request.Settle}
+	f := &flowRun{Executor: e, ctx: context.WithoutCancel(ctx), stop: ctx, deadline: started.Add(MaxFlowLength)}
 	if !e.screen.Foreign && !showsDialog(e.screen) {
 		f.front = e.screen.App
 	}
@@ -68,10 +67,6 @@ func (e *Executor) run(ctx context.Context, request Request) Response {
 			saved, response = f.step(step.Request)
 		} else {
 			response = refusal
-		}
-		if response.Failure == nil && f.settle {
-			f.settled(false)
-			f.pending = nil
 		}
 		took := time.Since(stepStarted)
 		if e.OnStep != nil {
@@ -284,6 +279,8 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 		saved.Label = ""
 	}
 	end := time.Now().Add(targetTimeout)
+	// refused is why the last target that was found could not be touched.
+	var refused Response
 	for {
 		seen := f.look(sought{timeout: time.Until(end), hold: expectQuiet,
 			old:  func(before Result) bool { return f.wasThere(before, names) },
@@ -299,6 +296,9 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 			if refusal := f.interrupted(); refusal.Failure != nil {
 				return saved, refusal
 			}
+			if refused.Failure != nil {
+				return saved, refused
+			}
 			return saved, f.notFound(request.Op, names, seen)
 		}
 		f.publish(seen.screen, f.last(), "")
@@ -309,13 +309,11 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 		}
 		command, aimed, refusal, ok := f.aimed(request)
 		if !ok {
-			// Nothing was sent, so there is no harm in looking again.
-			if time.Now().Before(end) && f.interrupted().Failure == nil {
-				f.pause(f.ctx, changeWait)
-				continue
-			}
-			refusal.Failure.Message = withoutRefs.Replace(refusal.Failure.Message)
-			return aimed, refusal
+			// Nothing was sent, so there is no harm in looking again until the time is up.
+			refusal.Failure = &Failure{Code: "not_sent", Message: withoutRefs.Replace(refusal.Failure.Message)}
+			saved, refused = aimed, refusal
+			f.pause(f.ctx, changeWait)
+			continue
 		}
 		before := f.screen
 		acted, err := f.send(command, actionTimeout+TapsLength(command.Taps, command.Gap))
@@ -450,7 +448,7 @@ func (f *flowRun) targets(screen Result, op string, names []string) ([]Element, 
 
 // withoutRefs takes advice about refs out of a refusal, because a flow has none.
 var withoutRefs = strings.NewReplacer(
-	" To tap the control, use its ref.", "",
+	" To tap the control, use its ref.", " To tap the control, close the keyboard first with hide-keyboard.",
 	" Use the ref of the one you want.", "",
 	" To tap it anyway, use its ref.", "",
 	" Run see for the current refs and labels.", "",

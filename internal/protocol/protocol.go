@@ -96,10 +96,8 @@ type Request struct {
 	Contains bool   `json:"contains,omitempty"`
 	Gone     bool   `json:"gone,omitempty"`
 	HasValue string `json:"has_value,omitempty"`
-	// Steps are the lines of a flow, for run. Settle is for measurements only: it makes a flow wait for the
-	// screen to settle after each step, as separate calls do.
-	Steps  []FlowStep `json:"steps,omitempty"`
-	Settle bool       `json:"settle,omitempty"`
+	// Steps are the lines of a flow, for run.
+	Steps []FlowStep `json:"steps,omitempty"`
 }
 
 // onRef reports whether the request is about elements of the last printed screen.
@@ -352,7 +350,7 @@ func (r Request) Validate() error {
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
-	if r.Op != "run" && (len(r.Steps) > 0 || r.Settle) {
+	if r.Op != "run" && len(r.Steps) > 0 {
 		return errors.New("steps are only supported for run")
 	}
 	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
