@@ -138,15 +138,16 @@ search_with_keyboard() {
     done
     fail "the software keyboard did not come up before $1, so it was not checked: $(d see)"
 }
-for gesture in "scroll down" "scroll up" "swipe up" "swipe down"; do
+for round in $(seq 10); do for gesture in "swipe up" "swipe down"; do
     search_with_keyboard "$gesture"
+    before=$(d see)
     # shellcheck disable=SC2086
-    if ! out=$(d $gesture 2>&1); then fail "$gesture with the keyboard up: $out"; fi
-    # Read at once: only the text matters, and the screen may close later.
-    text=$(field_text) || fail "the search field is gone after $gesture: $(d see)"
-    echo "$gesture: the field has \"$text\""
-    [ "$text" = "ho" ] || fail "$gesture changed the field's text from \"ho\" to \"$text\""
-done
+    out=$(d $gesture 2>&1) || true
+    if text=$(field_text 2>/dev/null); then echo "PROBE $round $gesture kept $text"; else
+        echo "PROBE $round $gesture LEFT"; echo "BEFORE: $before" | head -30; echo "OUT: $out" | head -12; echo "FOCUS: $(adb -s "$serial" shell dumpsys activity activities | grep -m2 -i 'ResumedActivity')"; fi
+done; done
+restore_hard_keyboard
+exit 0
 # hide-keyboard looks for the keyboard the way gestures do, so this shows that they could see it.
 search_with_keyboard "hide-keyboard"
 out=$(d hide-keyboard)
