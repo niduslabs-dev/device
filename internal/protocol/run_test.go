@@ -344,11 +344,15 @@ func TestWaitDoesNotPassOnTheOldScreen(t *testing.T) {
 	}}
 	mustFail(t, play(t, s, tap("Save"), Request{Op: "wait", Label: "₹570", Timeout: 2 * time.Second}), "wait_timeout", "₹570")
 
+	// Not certain while the app hasn't reacted.
+	s = &flowApp{screen: old}
+	mustFail(t, play(t, s, tap("Save"), Request{Op: "wait", Label: "₹570", Timeout: 2 * time.Second}), "wait_timeout", "before the last action too")
+
 	// Still true once settled.
 	s = &flowApp{screen: old}
 	started := time.Now()
-	mustWork(t, play(t, s, tap("Save"), Request{Op: "wait", Label: "₹570"}))
-	if time.Since(started) < unchangedWait {
+	mustWork(t, play(t, s, tap("Save"), Request{Op: "wait", Label: "₹570", Timeout: DefaultWait}))
+	if time.Since(started) < settleTimeout {
 		t.Error("the old screen was taken at once")
 	}
 
@@ -487,5 +491,43 @@ func TestMeasuringModeSettlesAfterEachStep(t *testing.T) {
 	mustWork(t, response)
 	if took := response.Flow.Steps[0].Milliseconds; took < unchangedWait.Milliseconds() {
 		t.Errorf("the first step took %d ms", took)
+	}
+}
+
+// A save that takes 3 s leaves the form as it is until then, with the same text and button as the next screen.
+func TestASlowSaveWithTheSameTextOnBothScreens(t *testing.T) {
+	t.Parallel()
+	total := at("text", "₹570", "", 50)
+	form := place(append(filler("Form"), total, button("Save", "form", 100))...)
+	saved := place(append(filler("Expense"), total, button("Save", "saved", 100))...)
+	app := func() *flowApp {
+		return &flowApp{screen: form, do: func(s *flowApp, _ Command, hit string) error {
+			if hit == "form" {
+				s.later(3*time.Second, saved...)
+			}
+			return nil
+		}}
+	}
+	s := app()
+	response := play(t, s, tap("Save"), Request{Op: "wait", Label: "₹570", Timeout: DefaultWait})
+	mustWork(t, response)
+	if took := response.Flow.Steps[1].Milliseconds; took < 2900 {
+		t.Errorf("the wait passed on the form, after %d ms", took)
+	}
+	s = app()
+	mustWork(t, play(t, s, tap("Save"), tap("Save")))
+	mustLog(t, s, "tap form", "tap saved")
+}
+
+func TestAnInertActionNeedsNoReaction(t *testing.T) {
+	t.Parallel()
+	pending := &lastAction{before: Result{Elements: place(button("One", "", 100))}, known: true, at: time.Now().Add(-2 * unchangedWait)}
+	f := &flowRun{pending: pending}
+	if f.isResult(pending.before, true, unchangedWait, time.Now(), false) {
+		t.Error("a screen without a reaction was taken for the result")
+	}
+	pending.inert = true
+	if !f.isResult(pending.before, true, unchangedWait, time.Now(), false) {
+		t.Error("nothing could react, and still it was waited for")
 	}
 }

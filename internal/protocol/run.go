@@ -30,6 +30,8 @@ type lastAction struct {
 	at     time.Time
 	// gesture is set for a scroll or swipe, which leaves most elements there and moves them.
 	gesture bool
+	// inert is set when the backend knows that nothing was there to react to it.
+	inert bool
 }
 
 // flowRun is one run of a flow.
@@ -206,7 +208,7 @@ func (f *flowRun) untargeted(request Request) Response {
 			return response
 		}
 	}
-	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op)}
+	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op), inert: acted.Inert}
 	return Response{Result: Result{Note: acted.Note}}
 }
 
@@ -258,7 +260,7 @@ func (f *flowRun) wait(check Check, timeout time.Duration, code, missed string) 
 	if missed == "" {
 		missed = check.missed(seen.screen, f.front, timeout)
 		if seen.had && seen.old {
-			missed = fmt.Sprintf("the screen shows what it did before the last action and kept changing for %s, so it is not certain that this is the result.", timeout)
+			missed = fmt.Sprintf("the screen had this before the last action too, and within %s it was not certain that it shows the result. Wait longer, or for something that only the result has.", timeout)
 		}
 	}
 	if !check.Gone && showsDialog(seen.screen) {
@@ -320,7 +322,7 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 		if err != nil {
 			return aimed, f.actionFailure(request.Op, err)
 		}
-		f.pending = &lastAction{before: before, known: true, at: time.Now()}
+		f.pending = &lastAction{before: before, known: true, at: time.Now(), inert: acted.Inert}
 		if stopped := acted.TapsSent.StoppedAfter; stopped > 0 {
 			return aimed, failure("taps_stopped", "the run stopped after %d of %s. %s", stopped, plural(len(command.Taps), "tap", "taps"), acted.Note)
 		}
@@ -652,7 +654,8 @@ func (f *flowRun) dialogStays(now time.Time) bool {
 // What the screen before the action didn't have is new. It counts at once if most of that screen is gone, and
 // else once the screen has settled. What that screen had too may be the old one, on a slow app or on the
 // outgoing half of a transition. It counts once the screen has settled and either most of the old one is
-// gone or the app has had unchangedWait to react.
+// gone or, if anything changed at all, the app has had unchangedWait to react. A screen that reads just as it
+// did says that the app hasn't reacted yet, so it counts only after settleTimeout.
 func (f *flowRun) isResult(screen Result, old bool, still time.Duration, now time.Time, loose bool) bool {
 	if f.pending == nil {
 		return true
@@ -670,7 +673,11 @@ func (f *flowRun) isResult(screen Result, old bool, still time.Duration, now tim
 		return false
 	}
 	changed := f.pending.known && !sameElements(screen.Elements, f.pending.before.Elements)
-	return !old || left || since >= unchangedWait || changed && (loose || f.pending.gesture)
+	if !old || left || changed && (loose || f.pending.gesture) {
+		return true
+	}
+	unreacted := f.pending.known && !changed && !f.pending.inert && !loose
+	return since >= unchangedWait && !unreacted
 }
 
 // mostlyGone reports whether at most half of what the old screen named is on the new one, wherever it is.
