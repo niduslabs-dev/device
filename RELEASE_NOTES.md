@@ -29,7 +29,10 @@
 ### Tested
 
 - With a stand-in app in the automated tests: one match, two, a list that is still filling, the text on the screen before, a keyboard suggestion, a row cut off by its list, a system dialog.
-- Not tested on a simulator, an emulator or a real phone yet.
+- One real check in a real app (add, edit and delete an expense), where a row is found without the amount in its label: 3 runs each on an iPhone 18 Pro simulator and an Android emulator, all passed.
+- A small app with several buttons that have the text, on both: the flow stopped and nothing was tapped, going by the app's own log.
+- `hold --contains`, password fields and system dialogs were tested with the stand-in app only.
+- Not tested on a real phone.
 
 ## 0.22.0
 
