@@ -84,8 +84,9 @@ private struct Element: Encodable {
             snapshot.placeholderValue ?? ""
         default: snapshot.label
         }
+        // The value of an element of the app's own (.other) goes through customValues in ios.go.
         value = switch snapshot.elementType {
-        case .textField, .secureTextField, .textView, .searchField, .switch:
+        case .textField, .secureTextField, .textView, .searchField, .switch, .other:
             (snapshot.value as? String).flatMap { $0.isEmpty || $0 == snapshot.placeholderValue ? nil : $0 }
         default: nil
         }
@@ -194,6 +195,16 @@ private final class Connection {
 /// Tells the simulator that a hardware keyboard is attached, which is what moves the software
 /// keyboard off the screen. It comes back when this is undone while a field still has focus.
 private final class SoftwareKeyboard {
+    /// What had the focus when the keyboard was hidden.
+    enum Focus {
+        case field(any XCUIElementSnapshot)
+        /// A field that the app hides from accessibility. `standIn` is the element that shows its value
+        /// in its place, if it is known.
+        case unseen(standIn: (any XCUIElementSnapshot)?)
+        /// Another unseen field was tapped since.
+        case moved
+    }
+
     private typealias SetAttached = @convention(c) (Bool, UInt8) -> Void
     private let setAttached: SetAttached? = {
         let library = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_NOW)
@@ -202,6 +213,8 @@ private final class SoftwareKeyboard {
     private let wait: TimeInterval = 2
     private let menuWait: TimeInterval = 1
     private(set) var hidden = false
+    /// Nil while the keyboard isn't hidden, or when XCTest can't tell elements apart.
+    var focus: Focus?
 
     func isUp(in app: XCUIApplication) -> Bool {
         let keyboard = app.keyboards.firstMatch
@@ -247,6 +260,7 @@ private final class SoftwareKeyboard {
         guard hidden else { return }
         setAttached?(false, 0)
         hidden = false
+        focus = nil
     }
 }
 
@@ -501,6 +515,10 @@ private final class Session {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// Whether the last snapshot was of a system dialog, which is what a tap's point refers to.
     private var readDialog = false
+    /// Where the last tap landed in the app.
+    private var lastTap: CGPoint?
+    /// How long the keyboard may take to come back.
+    private let keyboardWait: TimeInterval = 1
 
     init(lease: Lease) {
         self.lease = lease
@@ -512,6 +530,7 @@ private final class Session {
             keyboard.show()
             app = nil
             readDialog = false
+            lastTap = nil
             // The answer has to come from a runner that can still reach the simulator's UI.
             guard springboard.state != .unknown else { return Reply(error: "the simulator's UI is not reachable") }
             return Reply()
@@ -526,6 +545,7 @@ private final class Session {
             let cold = target.state == .notRunning
             target.activate()
             app = target
+            lastTap = nil
             return Reply(cold: cold)
         }
         if command.op == "home" {
@@ -562,8 +582,7 @@ private final class Session {
 
         switch command.op {
         case "snapshot":
-            // With no field focused there is no keyboard to keep hidden.
-            if keyboard.hidden, app.keyboards.count == 0 { keyboard.show() }
+            try showKeyboardIfFocusMoved(in: app)
             var reply = try read(app)
             if command.idle == true {
                 // XCTest's wait after an event can end before the animation it causes has begun.
@@ -592,6 +611,7 @@ private final class Session {
             let origin = target.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let place = origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY))
             try lease.check()
+            if dialog == nil { noteTap(at: point, in: app) }
             if command.op == "hold" {
                 place.press(forDuration: holdDuration)
             } else {
@@ -608,10 +628,14 @@ private final class Session {
             guard let burst = TouchBurst(target) else { return .notSent(noBurst) }
             guard burst.isUpright else { return .notSent(burstTurned) }
             try lease.check()
+            if dialog == nil, let last = touches.last { noteTap(at: CGPoint(x: last.x, y: last.y), in: app) }
             return burst.send(touches) ? Reply() : .notSent(noBurst)
         case "hide-keyboard":
             try lease.check()
-            return keyboard.hide(in: app)
+            let reply = keyboard.hide(in: app)
+            // Also when it was hidden already, because the focus may have moved since.
+            if keyboard.hidden { keyboard.focus = (try? app.snapshot()).flatMap(focus) }
+            return reply
         case "swipe":
             let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let frame = app.frame
@@ -655,6 +679,66 @@ private final class Session {
         default:
             return Reply(error: "unsupported iOS operation: \(command.op)")
         }
+    }
+
+    /// Brings a hidden keyboard back once another field has the focus, or none. XCTest lists the hidden
+    /// keyboard, below the screen, for as long as any field has the focus.
+    private func showKeyboardIfFocusMoved(in app: XCUIApplication) throws {
+        guard keyboard.hidden else { return }
+        if app.keyboards.count == 0 { return keyboard.show() }
+        guard let before = keyboard.focus else { return }
+        let screen = try app.snapshot()
+        let focused = elements(in: screen, where: hasKeyboardFocus).last
+        switch before {
+        case .field(let field):
+            if let focused, isSameElement(focused, field) { return }
+        case .unseen(let standIn):
+            guard focused != nil || standIn.map({ !isShown($0, in: screen) }) ?? false else { return }
+        case .moved: break
+        }
+        keyboard.show()
+        let deadline = Date().addingTimeInterval(keyboardWait)
+        while !keyboard.isUp(in: app), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
+    /// What has the keyboard's focus, or nil if XCTest can't recognize that element again.
+    private func focus(in screen: any XCUIElementSnapshot) -> SoftwareKeyboard.Focus? {
+        if let focused = elements(in: screen, where: hasKeyboardFocus).last {
+            return isSameElement(focused, focused) ? .field(focused) : nil
+        }
+        let candidates = elements(in: screen, where: mayStandIn)
+        let tapped = candidates.last { element in lastTap.map(element.frame.contains) ?? false }
+        return .unseen(standIn: tapped ?? (candidates.count == 1 ? candidates.first : nil))
+    }
+
+    /// Remembers a tap that is about to be sent. A move from one unseen field to another shows only by the tap
+    /// on the other one's stand-in.
+    private func noteTap(at point: CGPoint, in app: XCUIApplication) {
+        lastTap = point
+        guard keyboard.hidden, case .unseen(let standIn) = keyboard.focus, let screen = try? app.snapshot(),
+              let tapped = elements(in: screen, where: mayStandIn).last(where: { $0.frame.contains(point) }) else { return }
+        if let standIn, isSameElement(tapped, standIn) { return }
+        // The keyboard comes back at the next read, because now it could come between the tap and its target.
+        keyboard.focus = .moved
+    }
+
+    /// Whether an element could show the value of a field that is hidden from accessibility.
+    private func mayStandIn(_ element: any XCUIElementSnapshot) -> Bool {
+        element.elementType == .other && !element.label.isEmpty && (element.value as? String)?.isEmpty == false &&
+            isSameElement(element, element)
+    }
+
+    private func isShown(_ element: any XCUIElementSnapshot, in screen: any XCUIElementSnapshot) -> Bool {
+        !elements(in: screen) { isSameElement($0, element) }.isEmpty
+    }
+
+    /// The elements that pass the test, in paint order.
+    private func elements(
+        in element: any XCUIElementSnapshot, where test: (any XCUIElementSnapshot) -> Bool
+    ) -> [any XCUIElementSnapshot] {
+        (test(element) ? [element] : []) + element.children.flatMap { elements(in: $0, where: test) }
     }
 
     private func systemDialog() -> XCUIElement? {

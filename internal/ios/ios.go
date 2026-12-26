@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -554,7 +555,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = request.Direction != "down"
 	case "snapshot":
 		reply.Result.Height = reply.Height
-		reply.Elements = mergeSwitches(reply.Elements)
+		reply.Elements = mergeSwitches(customValues(reply.Elements))
 		b.screen = reply.Elements
 	case "tap":
 		reply.Inert = !mightReact(b.screen, request.X, request.Y)
@@ -754,6 +755,36 @@ func (b *iosBackend) receive(ctx context.Context, id int) (iosReply, error) {
 			return iosReply{}, ctx.Err()
 		}
 	}
+}
+
+var (
+	// masked is a value that hides what it stands for, whole or in part.
+	masked = regexp.MustCompile(`^[\s•●∙·*]+$|[•●∙*]{2}`)
+	// secretName is a name that a password field without XCTest's role for one could have.
+	secretName = regexp.MustCompile(`(?i)pass-?_?\s?(word|code|phrase|key)|secret|security[-_ ]?code|\b(pin|cvv|cvc|otp)\b|[-_](pin|cvv|cvc|otp)\b`)
+)
+
+// customValues keeps the value of an element of the app's own (role other) only where it says something
+// new: not a scroll bar's or a keyboard's, not one that repeats the label, and none that is or may be
+// a password field's. Such an element can stand in for a text field that the app hides from
+// accessibility, so XCTest doesn't say that it is one.
+func customValues(elements []protocol.Element) []protocol.Element {
+	for index, element := range elements {
+		if element.Role != "other" || element.Value == "" {
+			continue
+		}
+		same := strings.Join(strings.Fields(element.Value), " ") == strings.Join(strings.Fields(element.Label), " ")
+		private := masked.MatchString(element.Value) || secretName.MatchString(element.Label) || secretName.MatchString(element.ID) ||
+			slices.ContainsFunc(elements, func(field protocol.Element) bool { return field.Private() && overlaps(field, element) })
+		if same || private || strings.Contains(element.Label, "scroll bar") || protocol.OnKeyboard(element, elements, "point") {
+			elements[index].Value = ""
+		}
+	}
+	return elements
+}
+
+func overlaps(one, other protocol.Element) bool {
+	return one.X < other.X+other.Width && other.X < one.X+one.Width && one.Y < other.Y+other.Height && other.Y < one.Y+one.Height
 }
 
 // mergeSwitches makes one element of a switch that XCTest lists twice, as the row and as the

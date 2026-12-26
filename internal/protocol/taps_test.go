@@ -60,12 +60,26 @@ func TestTapsLimits(t *testing.T) {
 		"too long with a hold":  {[]string{"4:9950ms", "5"}, DefaultGap, "would take 10.15s"},
 		"just fits with a hold": {[]string{"4:9800ms", "5"}, DefaultGap, ""},
 		"gaps after holds":      {[]string{"4:3s", "5:3s", "0:3s", "4"}, MaxGap, "would take 10.2s"},
+		"fits as asked only":    {[]string{"4:x41"}, 240 * time.Millisecond, "would take 10.25s"},
+		"just fits rounded":     {[]string{"4:x40"}, 240 * time.Millisecond, ""},
 		"short hold":            {[]string{"4:0ms"}, DefaultGap, "a hold takes"},
 		"long hold":             {[]string{"4:11s"}, DefaultGap, "a hold takes"},
 	} {
 		err := Request{Op: "taps", Targets: test.targets, Gap: test.gap}.Validate()
 		if (test.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestFrameGap(t *testing.T) {
+	for asked, frames := range map[time.Duration]int{
+		MinGap: 2, 33 * time.Millisecond: 2, 40 * time.Millisecond: 3, 50 * time.Millisecond: 3, 60 * time.Millisecond: 4,
+		80 * time.Millisecond: 5, DefaultGap: 6, 101 * time.Millisecond: 7, MaxGap: 18,
+	} {
+		got := FrameGap(asked)
+		if got < asked || got != time.Duration(frames)*time.Second/60 {
+			t.Errorf("%s: got %s, want %d frames", asked, got, frames)
 		}
 	}
 }

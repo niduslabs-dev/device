@@ -31,9 +31,11 @@ type touch struct {
 	Hold float64 `json:"hold"`
 }
 
-// touches plans a run of taps. The gap after a held tap is one the simulator skips, so the next tap
+// touches plans a run of taps. Touches land on whole frames, so a gap that isn't one would come out
+// shorter for some of them, and it is rounded up. The gap after a held tap is one the simulator skips, so the next tap
 // follows at once.
 func touches(taps []protocol.TapPoint, gap time.Duration) []touch {
+	gap = protocol.FrameGap(gap)
 	var planned []touch
 	var at time.Duration
 	for _, tap := range taps {

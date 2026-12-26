@@ -25,7 +25,16 @@ const (
 	MinHold = 100 * time.Millisecond
 	// unevenGap is how much longer than the usual gap one must be to be printed: a frame at 60 Hz.
 	unevenGap = 17 * time.Millisecond
+	// touchFrames is how many frames a second the iOS simulator has. A touch lands on one of them.
+	touchFrames = 60
 )
+
+// FrameGap is a gap rounded up to whole frames of the iOS simulator. iOS sends taps with this gap, so
+// that they are never closer than asked.
+func FrameGap(gap time.Duration) time.Duration {
+	frames := (gap*touchFrames + time.Second - 1) / time.Second
+	return frames * time.Second / touchFrames
+}
 
 // TapPoint is one tap of a run. Hold is how long it stays down, or 0 for an ordinary tap.
 type TapPoint struct {
@@ -156,15 +165,16 @@ func validateTaps(targets []string, gap time.Duration) error {
 		return fmt.Errorf("taps sends at most %d taps in one call. Use more calls", MaxTaps)
 	}
 	if length := TapsLength(run, gap); length > MaxTapsLength {
-		return fmt.Errorf("these taps would take %s and one call takes at most %s. Use a shorter --gap or more calls", length, MaxTapsLength)
+		return fmt.Errorf("these taps would take %s and one call takes at most %s. Use a shorter --gap or more calls", length.Round(time.Millisecond), MaxTapsLength)
 	}
 	return nil
 }
 
 // TapsLength is how long a run lasts: a gap for each tap, and for a held one also its hold. Nothing
-// follows a hold that ends the run. iOS skips the gap after a hold, but counts it, so that both platforms
-// take the same runs.
+// follows a hold that ends the run. It counts what iOS needs, which rounds the gap up and skips the one
+// after a hold, on both platforms, so that they take the same runs.
 func TapsLength(taps []TapPoint, gap time.Duration) time.Duration {
+	gap = FrameGap(gap)
 	var length time.Duration
 	for _, tap := range taps {
 		length += tap.Hold + gap
