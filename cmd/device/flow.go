@@ -26,8 +26,8 @@ var flowForms = map[string]struct {
 	words int
 	form  string
 }{
-	"tap":  {2, "tap <label> [--expect <label>]"},
-	"hold": {2, "hold <label>"},
+	"tap":  {2, "tap <label> [--contains] [--expect <label>]"},
+	"hold": {2, "hold <label> [--contains]"},
 	"type": {3, "type <label> <text>"},
 }
 
@@ -96,7 +96,7 @@ func parseFlowLine(line string, number int, now time.Time) (protocol.Request, er
 	if !slices.Contains(protocol.FlowOps, words[0]) {
 		return protocol.Request{}, errors.New("a flow takes only " + strings.Join(protocol.FlowOps, ", "))
 	}
-	parsed, err := parse(append([]string{"flow"}, words...))
+	parsed, err := parseWords(append([]string{"flow"}, words...))
 	form, labelled := flowForms[words[0]]
 	switch {
 	case err != nil && labelled && strings.HasPrefix(err.Error(), "usage:"):

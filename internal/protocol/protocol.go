@@ -368,7 +368,7 @@ func (r Request) Validate() error {
 		return errors.New("steps are only supported for run")
 	}
 	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
-		return errors.New("--gone, --contains and --value are only supported for wait")
+		return errors.New("--gone, --contains and --value are only supported for wait, and --contains also for tap and hold in a flow")
 	}
 	if r.Expect != "" && r.Op != "tap" && r.Op != "taps" {
 		return errors.New("--expect is only supported for tap and taps")

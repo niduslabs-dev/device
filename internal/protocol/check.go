@@ -64,9 +64,7 @@ func (c Check) find(screen Result) (found []Element, private bool) {
 	}
 	label := oneLine(c.Label)
 	for _, element := range compact(screen.Elements) {
-		secret := element.Private() || slices.ContainsFunc(screen.Elements, func(field Element) bool {
-			return field.Private() && field.contains(element)
-		})
+		secret := isSecret(element, screen.Elements)
 		if !c.Contains && element.Label != label {
 			continue
 		}
@@ -77,9 +75,7 @@ func (c Check) find(screen Result) (found []Element, private bool) {
 		matches := true
 		switch {
 		case c.Contains:
-			// What isn't a field has its text as its label.
-			named := !secret || element.Private() && isField(element.Role)
-			matches = named && c.In(element.Label) || !secret && c.In(element.Value)
+			matches = hasName(element, screen.Elements) && c.In(element.Label) || !secret && c.In(element.Value)
 		case c.Value != "" && secret:
 			private, matches = true, false
 		case c.Value != "":
@@ -90,6 +86,16 @@ func (c Check) find(screen Result) (found []Element, private bool) {
 		}
 	}
 	return found, private
+}
+
+// isSecret reports whether the element is or may be a password field, or is inside one.
+func isSecret(element Element, raw []Element) bool {
+	return element.Private() || slices.ContainsFunc(raw, func(field Element) bool { return field.Private() && field.contains(element) })
+}
+
+// hasName reports whether the element's label is a name. What is secret and isn't a field has its text there.
+func hasName(element Element, raw []Element) bool {
+	return !isSecret(element, raw) || element.Private() && isField(roleName(element.Role))
 }
 
 // missed says in one line what was on the last screen instead. front is the app the wait is about.
@@ -131,14 +137,19 @@ func (c Check) otherValues(last Result, timeout time.Duration) string {
 	if len(values) == 0 {
 		return fmt.Sprintf("%q has no value, not %s, after %s.", c.Label, quoted(c.Value), timeout)
 	}
+	return fmt.Sprintf("%q is %s, not %s, after %s.", c.Label, listed(values), quoted(c.Value), timeout)
+}
+
+// listed joins up to listedValues quoted texts, and says how many more there are.
+func listed(values []string) string {
 	if more := len(values) - listedValues; more > 0 {
-		values = append(values[:listedValues], fmt.Sprintf("%d more", more))
+		values = append(slices.Clone(values[:listedValues]), fmt.Sprintf("%d more", more))
 	}
-	is := values[0]
-	if end := len(values) - 1; end > 0 {
-		is = strings.Join(values[:end], ", ") + " and " + values[end]
+	end := len(values) - 1
+	if end < 1 {
+		return strings.Join(values, "")
 	}
-	return fmt.Sprintf("%q is %s, not %s, after %s.", c.Label, is, quoted(c.Value), timeout)
+	return strings.Join(values[:end], ", ") + " and " + values[end]
 }
 
 func quoted(value string) string {

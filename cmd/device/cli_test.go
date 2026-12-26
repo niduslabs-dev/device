@@ -156,6 +156,9 @@ func TestParseWaitChecks(t *testing.T) {
 		"--gone is only supported for wait. Put --": {"abc", "type", "e1", "--gone"},
 		"--value is only supported for wait":        {"abc", "tap", "e1", "--value", "secret"},
 		"--contains is only supported":              {"--contains"},
+		"only in a flow: device <id> run <file>":    {"abc", "tap", "Krrish", "--contains"},
+		"hold takes a ref here":                     {"abc", "hold", "e5", "--contains"},
+		"and for tap and hold in a flow":            {"abc", "taps", "4", "--contains"},
 		"--gone is only supported":                  {"update", "wait", "--gone"},
 		"--gone is only supported for wait":         {"use", "wait", "--gone", "--as", "x"},
 	} {

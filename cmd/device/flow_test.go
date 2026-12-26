@@ -74,6 +74,31 @@ func TestEveryMistakeInAFlowIsReported(t *testing.T) {
 	}
 }
 
+func TestContainsInAFlow(t *testing.T) {
+	steps, err := parseFlow("tap Krrish --contains\nhold --contains \"pays you\"\ntap Krrish --contains --expect Total", time.Now())
+	want := []protocol.FlowStep{
+		{Line: 1, Request: protocol.Request{Op: "tap", Label: "Krrish", Contains: true}},
+		{Line: 2, Request: protocol.Request{Op: "hold", Label: "pays you", Contains: true}},
+		{Line: 3, Request: protocol.Request{Op: "tap", Label: "Krrish", Contains: true, Expect: "Total"}},
+	}
+	if err != nil || !reflect.DeepEqual(steps, want) {
+		t.Errorf("%+v, %v", steps, err)
+	}
+	_, err = parseFlow("tap Save\ntype Name hunter2 --contains\ntaps 4 5 --contains\nback --contains\ntap --contains\ntap e5 --contains\ntap Krrish --contains --gone", time.Now())
+	if err == nil {
+		t.Fatal("the flow was accepted")
+	}
+	message := err.Error()
+	for _, want := range []string{"line 2: --contains is only supported for wait, and for tap and hold in a flow", "line 3: --contains is only", "line 4: --contains is only", "line 5: write it as tap <label> [--contains]", "line 6: in a flow tap takes labels", "line 7: --gone is only supported for wait."} {
+		if !strings.Contains(message, want) {
+			t.Errorf("missing %q in:\n%s", want, message)
+		}
+	}
+	if strings.Contains(message, "hunter2") || strings.Contains(message, "line 1:") {
+		t.Error(message)
+	}
+}
+
 func TestFlowLimits(t *testing.T) {
 	if _, err := parseFlow(strings.Repeat("back\n", protocol.MaxFlowSteps), time.Now()); err != nil {
 		t.Error(err)
@@ -93,6 +118,7 @@ func TestStepTextHidesWhatIsPrivate(t *testing.T) {
 		`type "Card number" …`:           {Op: "type", Label: "Card number", Text: "4242"},
 		`open app://x…`:                  {Op: "open", App: "app://x?token=4242"},
 		`wait Total --contains`:          {Op: "wait", Label: "Total", Contains: true},
+		`tap Krrish --contains`:          {Op: "tap", Label: "Krrish", Contains: true},
 		`set appearance dark`:            {Op: "set", Setting: "appearance", Value: "dark"},
 		`tap Save --expect "Saved here"`: {Op: "tap", Label: "Save", Expect: "Saved here"},
 	} {

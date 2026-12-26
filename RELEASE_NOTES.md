@@ -1,5 +1,36 @@
 # Release notes
 
+## 0.23.0
+
+**A flow can now tap a row by part of its label, so it still works when an amount in the label changes.**
+
+### New
+
+- In a flow, `tap` and `hold` take `--contains`, for the one control with this text in its label:
+
+  ```
+  tap "Krrish" --contains
+  ```
+
+- It compares like `wait --contains`: capital letters matter, and any run of spaces counts as one space.
+- `--expect` still works with it, and still takes a whole label.
+
+### Good to know
+
+- Only one control may match. With two or more the step keeps looking for up to 10 seconds, then stops with nothing sent and names up to three of them. Use more of the label then.
+- An exact match gets no preference. If there is a "Krrish" and a "Krrish Shah", `tap "Krrish" --contains` stops, and `tap "Krrish"` taps the first.
+- A button inside a row that repeats part of the row's text is a second match, so it stops the flow too.
+- A row that the app hasn't drawn yet, such as one far down a list, can't be counted.
+- It looks at labels only, not at values. It leaves out password fields, the keyboard and its suggestions.
+- It doesn't answer system dialogs. Use the whole label of the button for those.
+- `type` and `taps` don't take it. Outside a flow `tap` and `hold` take a ref, so it doesn't work there.
+- A session started by an older version refuses a flow that uses it, with nothing sent. Run `done` and `use` again.
+
+### Tested
+
+- With a stand-in app in the automated tests: one match, two, a list that is still filling, the text on the screen before, a keyboard suggestion, a row cut off by its list, a system dialog.
+- Not tested on a simulator, an emulator or a real phone yet.
+
 ## 0.22.0
 
 **A whole check of your app can now run in one call: write the steps in a file and use `run`.**

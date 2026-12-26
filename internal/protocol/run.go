@@ -276,20 +276,28 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 	saved := request
 	if request.Op != "taps" {
 		// A label that isn't found could be part of a text, so the trail gets only the ref of one that is.
-		saved.Label = ""
+		saved.Label, saved.Contains = "", false
+	}
+	hold := expectQuiet
+	if request.Contains {
+		// Part of a label can fit more rows of a list that is still filling, so it has to be the only one for longer.
+		hold = settleQuiet
 	}
 	end := time.Now().Add(targetTimeout)
 	// refused is why the last target that was found could not be touched.
 	var refused Response
 	for {
-		seen := f.look(sought{timeout: time.Until(end), hold: expectQuiet,
-			old:  func(before Result) bool { return f.wasThere(before, names) },
-			find: func(screen Result) ([]Element, bool) { return f.targets(screen, request.Op, names) }})
+		seen := f.look(sought{timeout: time.Until(end), hold: hold,
+			old:  func(before Result) bool { return f.wasThere(before, request, names) },
+			find: func(screen Result) ([]Element, bool) { return f.targets(screen, request, names) }})
 		switch {
 		case seen.cancelled:
 			return saved, f.interrupted()
 		case seen.refusal.Failure != nil:
 			response := seen.refusal
+			if request.Contains && showsDialog(seen.screen) {
+				response.Failure.Message += " --contains doesn't work for those."
+			}
 			response.Result = full(f.publish(seen.screen, f.last(), ""))
 			return saved, response
 		case !seen.ok:
@@ -299,7 +307,7 @@ func (f *flowRun) touch(request Request) (Request, Response) {
 			if refused.Failure != nil {
 				return saved, refused
 			}
-			return saved, f.notFound(request.Op, names, seen)
+			return saved, f.notFound(request, names, seen)
 		}
 		f.publish(seen.screen, f.last(), "")
 		f.observed.Printed, f.observed.After = f.view, nil
@@ -340,15 +348,22 @@ func (f *flowRun) aimed(request Request) (command Command, saved Request, refusa
 	if request.Op == "taps" {
 		return f.aimedTaps(request)
 	}
-	saved.Label = ""
+	saved.Label, saved.Contains = "", false
 	var element Element
-	if request.Op == "type" {
+	switch {
+	case request.Op == "type":
 		fields := labelledFields(f.published, request.Label)
 		if len(fields) != 1 {
 			return command, saved, failure("not_sent", "%q is the label of %s, so nothing was sent.", request.Label, plural(len(fields), "text field", "text fields")), false
 		}
 		element = fields[0]
-	} else {
+	case request.Contains:
+		found := controlsWith(f.published, f.screen, request.Label)
+		if len(found) != 1 {
+			return command, saved, severalWith(request.Label, found), false
+		}
+		element = found[0]
+	default:
 		finder := &tapFinder{Executor: f.Executor, ctx: f.ctx}
 		if element, refusal, ok = finder.find(request.Label); !ok {
 			return command, saved, refusal, false
@@ -405,6 +420,55 @@ func labelledControls(elements []Element, label string) []Element {
 	return found
 }
 
+// controlsWith returns the controls of a screen that have the text somewhere in their label. It leaves out
+// password fields, the software keyboard and system dialogs, whose buttons have to be named in full.
+func controlsWith(elements []Element, screen Result, text string) []Element {
+	if showsDialog(screen) {
+		return nil
+	}
+	isKey := onlyKeys(screen.Elements)
+	check := Check{Label: text}
+	var found []Element
+	for _, element := range elements {
+		control := element.Blocks || !slices.Contains(untappable, element.Role)
+		if control && check.In(element.Label) && !isKey(element) && !isSecret(element, screen.Elements) {
+			found = append(found, element)
+		}
+	}
+	// What is only near the keyboard could be a key that isn't known. It makes another match uncertain,
+	// and is no target itself.
+	if len(found) == 1 && OnKeyboard(found[0], screen.Elements, screen.FrameUnit) {
+		return nil
+	}
+	return found
+}
+
+// severalWith is the refusal for a text that is in the labels of several controls.
+func severalWith(text string, found []Element) Response {
+	labels := make([]string, len(found))
+	for index, element := range found {
+		labels[index] = quoted(element.Label)
+	}
+	return failure("not_sent", "%q is in the labels of %s, so nothing was sent: %s. Use more of the label.", text, plural(len(found), "control", "controls"), listed(labels))
+}
+
+// matching returns the elements of a screen that a step means by a name.
+func matching(elements []Element, screen Result, request Request, name string) []Element {
+	switch {
+	case request.Op == "type":
+		return labelledFields(elements, name)
+	case request.Contains:
+		return controlsWith(elements, screen, name)
+	}
+	return labelledControls(elements, name)
+}
+
+// anyWith reports whether any label at all has the text in it, except what a password field holds.
+func anyWith(elements, raw []Element, text string) bool {
+	check := Check{Label: text}
+	return slices.ContainsFunc(elements, func(element Element) bool { return check.In(element.Label) && hasName(element, raw) })
+}
+
 // hasUnprintedKeys reports whether a keyboard is up whose keys the backend leaves out of its screens.
 func (f *flowRun) hasUnprintedKeys(screen Result) bool {
 	_, separate := f.Backend.(KeyReader)
@@ -413,7 +477,10 @@ func (f *flowRun) hasUnprintedKeys(screen Result) bool {
 }
 
 // wasThere reports whether anything on the screen had one of the labels, or could be a key with it.
-func (f *flowRun) wasThere(before Result, names []string) bool {
+func (f *flowRun) wasThere(before Result, request Request, names []string) bool {
+	if request.Contains {
+		return anyWith(before.Elements, before.Elements, request.Label)
+	}
 	return slices.ContainsFunc(names, func(name string) bool {
 		shown := slices.ContainsFunc(before.Elements, func(element Element) bool { return oneLine(element.Label) == oneLine(name) })
 		return shown || f.hasUnprintedKeys(before)
@@ -422,16 +489,12 @@ func (f *flowRun) wasThere(before Result, names []string) bool {
 
 // targets finds the elements of a step that are ready to be touched, each followed by the point to touch.
 // It is false until every name has exactly one, not covered. A key that isn't on the screen is left to aimed.
-func (f *flowRun) targets(screen Result, op string, names []string) ([]Element, bool) {
+func (f *flowRun) targets(screen Result, request Request, names []string) ([]Element, bool) {
 	elements := compact(screen.Elements)
 	var found []Element
 	for _, name := range names {
-		pick := labelledControls
-		if op == "type" {
-			pick = labelledFields
-		}
-		same := pick(elements, name)
-		if len(same) == 0 && op != "type" && f.hasUnprintedKeys(screen) && !showsDialog(screen) {
+		same := matching(elements, screen, request, name)
+		if len(same) == 0 && request.Op != "type" && !request.Contains && f.hasUnprintedKeys(screen) && !showsDialog(screen) {
 			continue
 		}
 		if len(same) != 1 {
@@ -459,21 +522,19 @@ var withoutRefs = strings.NewReplacer(
 )
 
 // notFound says why a step's target could not be touched, with the last screen.
-func (f *flowRun) notFound(op string, names []string, seen sight) Response {
+func (f *flowRun) notFound(request Request, names []string, seen sight) Response {
 	if !seen.read {
 		return f.unmet(f.last(), seen.screen, false, seen.err, "not_sent", "the screen could not be read, so nothing was sent.")
 	}
 	shown := full(f.publish(seen.screen, f.last(), ""))
 	response := failure("not_sent", "its target did not hold still, or the last action's result did not show, within %s, so nothing was sent.", targetTimeout)
 	for _, name := range names {
-		pick := labelledControls
-		if op == "type" {
-			pick = labelledFields
-		}
-		same := pick(f.published, name)
+		same := matching(f.published, f.screen, request, name)
 		onScreen := slices.ContainsFunc(f.published, func(element Element) bool { return element.Label == oneLine(name) })
 		var why string
 		switch {
+		case len(same) > 1 && request.Contains:
+			why = severalWith(name, same).Failure.Message
 		case len(same) > 1:
 			why = fmt.Sprintf("%q is the label of %d controls, so nothing was sent.", name, len(same))
 		case len(same) == 1:
@@ -481,9 +542,13 @@ func (f *flowRun) notFound(op string, names []string, seen sight) Response {
 			if clear {
 				continue
 			}
-			same[0].Ref = fmt.Sprintf("%q", name)
+			same[0].Ref = quoted(same[0].Label)
 			why = coveredFailure(f.screen, same[0], cover).Failure.Message
-		case onScreen && op == "type":
+		case request.Contains && anyWith(f.published, f.screen.Elements, name):
+			why = fmt.Sprintf("%q is on the screen, but not in the label of a control that --contains can use, so nothing was sent. It leaves out plain text, password fields, the keyboard and system dialogs.", name)
+		case request.Contains:
+			why = fmt.Sprintf("no control with %q in its label appeared within %s, so nothing was sent.", name, targetTimeout)
+		case onScreen && request.Op == "type":
 			why = fmt.Sprintf("%q is on the screen, but not as a text field, so nothing was sent.", name)
 		case onScreen:
 			why = fmt.Sprintf("%q is on the screen, but not as a control, so nothing was sent.", name)

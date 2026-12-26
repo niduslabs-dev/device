@@ -69,8 +69,10 @@ device <id> run <file>           run a file of these commands in one call, one o
                                    type "Description" "Dinner"
                                    wait "Saved"
                                    shot saved.png
-                                 tap, hold and type take a label there. It stops at the first step
-                                 that fails. Up to 200 steps and 10 minutes
+                                 tap, hold and type take a label there. tap Krrish --contains is
+                                 for the one control with this in its label, and so is hold.
+                                 It stops at the first step that fails. Up to 200 steps and
+                                 10 minutes
 device <id> see                  print the whole screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
@@ -113,7 +115,16 @@ func usageError(message string) error {
 	return &session.Error{Code: "usage", Message: message}
 }
 
+// parse parses a call. A flow's lines go through parseWords, because they can have what only a flow takes.
 func parse(args []string) (command, error) {
+	parsed, err := parseWords(args)
+	if err == nil && parsed.request.Contains && parsed.verb != "wait" {
+		return parsed, usageError(fmt.Sprintf("%s takes a ref here. --contains works for it only in a flow: device <id> run <file>", parsed.verb))
+	}
+	return parsed, err
+}
+
+func parseWords(args []string) (command, error) {
 	var parsed command
 	var words []string
 	var expect, owner, timeout, last, port, trace, keep, wait, gap string
@@ -182,8 +193,16 @@ func parse(args []string) (command, error) {
 	if hasGap && (len(words) < 2 || words[0] == "use" || words[1] != "taps") {
 		return parsed, usageError("--gap is only supported for taps")
 	}
-	if waitFlag != "" && (len(words) < 2 || words[1] != "wait" || slices.Contains([]string{"use", "update", trail.Name}, words[0])) {
-		return parsed, usageError(waitFlag + " is only supported for wait. Put -- before text that starts with --")
+	if waitFlag != "" {
+		called := len(words) > 1 && !slices.Contains([]string{"use", "update", trail.Name}, words[0])
+		partial := contains && !gone && hasValue == ""
+		if !called || words[1] != "wait" && !(partial && (words[1] == "tap" || words[1] == "hold")) {
+			only := " is only supported for wait. "
+			if waitFlag == "--contains" {
+				only = " is only supported for wait, and for tap and hold in a flow. "
+			}
+			return parsed, usageError(waitFlag + only + "Put -- before text that starts with --")
+		}
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
@@ -250,7 +269,7 @@ func parse(args []string) (command, error) {
 		}
 	case "tap":
 		if err = want(1, "tap <ref> [--expect <label>] [--frames] [--trace <file>]"); err == nil {
-			request.Ref = rest[0]
+			request.Ref, request.Contains = rest[0], contains
 		}
 	case "type":
 		if err = want(2, "type <ref> <text>"); err == nil {
@@ -275,7 +294,7 @@ func parse(args []string) (command, error) {
 		}
 	case "hold":
 		if err = want(1, "hold <ref>"); err == nil {
-			request.Ref = rest[0]
+			request.Ref, request.Contains = rest[0], contains
 		}
 	case "scroll":
 		if err = want(1, "scroll up|down"); err == nil {

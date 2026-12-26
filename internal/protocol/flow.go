@@ -18,7 +18,8 @@ const (
 // FlowOps are the commands a flow can have.
 var FlowOps = []string{"open", "relaunch", "stop", "tap", "taps", "hold", "type", "scroll", "swipe", "back", "home", "hide-keyboard", "wait", "shot", "set"}
 
-// FlowStep is one line of a flow. Its tap, hold and type have a Label in place of a Ref.
+// FlowStep is one line of a flow. Its tap, hold and type have a Label in place of a Ref. With Contains a
+// tap or hold is for the one control that has the Label somewhere in its own.
 type FlowStep struct {
 	Line    int     `json:"line"`
 	Request Request `json:"request"`
@@ -55,6 +56,16 @@ func (r Request) ValidateStep() error {
 	}
 	if r.Op == "swipe" && r.Ref != "" {
 		return errors.New("in a flow swipe takes only a direction, because refs change between runs")
+	}
+	if r.Contains {
+		switch r.Op {
+		case "wait":
+		case "tap", "hold":
+			// The request's own check knows only the one of a wait.
+			r.Contains = false
+		default:
+			return fmt.Errorf("in a flow --contains works for tap, hold and wait, not for %s", r.Op)
+		}
 	}
 	names := []string{r.Ref}
 	switch r.Op {
