@@ -47,6 +47,7 @@ func TestRunnerFromAnotherVersion(t *testing.T) {
 		{"old runner, stop", "0.9.1", protocol.Request{Op: "stop"}, "session_outdated"},
 		{"old runner, set", "0.10.0", protocol.Request{Op: "set", Setting: protocol.Appearance, Value: "dark"}, "session_outdated"},
 		{"old runner, wait for a value", "0.18.2", protocol.Request{Op: "wait", Label: "Total", HasValue: "5", Timeout: protocol.DefaultWait}, "session_outdated"},
+		{"old runner, run", "0.21.0", protocol.Request{Op: "run", Steps: []protocol.FlowStep{{Line: 1, Request: protocol.Request{Op: "back"}}}}, "session_outdated"},
 		{"runner from before versions", "", protocol.Request{Op: "back"}, "session_outdated"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

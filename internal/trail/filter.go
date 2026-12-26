@@ -195,7 +195,7 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 		after = pointer(f.screen(observed.After))
 	}
 	step = Step{
-		Kind: kindStep, Number: call.number, Time: call.Started, Milliseconds: call.Took.Milliseconds(), Op: request.Op,
+		Kind: kindStep, Number: call.number, Time: call.Started, Milliseconds: call.Took.Milliseconds(), Op: request.Op, FlowLine: call.FlowLine,
 		App: withoutSecrets(request.App), Ref: request.Ref, Expect: f.text(request.Expect), Direction: request.Direction,
 		Path: request.Path, Label: f.text(request.Label), Filter: request.Filter, Frames: request.Frames, Trace: request.Trace,
 		Setting: request.Setting, Value: request.Value, Sent: observed.Sent,
@@ -231,6 +231,10 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 		}
 	}
 	quiet := step.Keyboard || unsaved || step.App != request.App
+	if call.FlowLine > 0 && request.Ref == "" && (request.Op == "tap" || request.Op == "hold") {
+		// The label of a step whose target wasn't found could be part of a text, and the message has it.
+		quiet = true
+	}
 	switch request.Op {
 	case "wait":
 		// The message repeats what was asked for and the value that was there instead.

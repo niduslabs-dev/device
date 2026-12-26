@@ -300,7 +300,7 @@ func (e *tapFinder) noKey(name string) Response {
 // find finds the element with the ref or, if there is none, the control or keyboard key with the exact
 // label. An element without a ref is a key.
 func (e *tapFinder) find(name string) (element Element, refusal Response, ok bool) {
-	if element, ok := e.resolve(name); ok {
+	if element, ok := e.resolve(name); ok && !e.inFlow {
 		return element, Response{}, true
 	}
 	label := strings.Join(strings.Fields(name), " ")

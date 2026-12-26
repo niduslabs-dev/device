@@ -1,5 +1,52 @@
 # Release notes
 
+## 0.22.0
+
+**A whole check of your app can now run in one call: write the steps in a file and use `run`.**
+
+### New
+
+- `device <id> run <file>` runs a text file with one command on each line, written as on the command line but without `device <id>`:
+
+  ```
+  # Add an expense
+  open myapp://home
+  tap "Add expense"
+  taps 4 5 0
+  type "Description" "Dinner"
+  tap "Save"
+  wait "₹450.00"
+  shot expense.png
+  ```
+
+- `run -` reads the steps from standard input.
+- A flow can use `open`, `relaunch`, `stop`, `tap`, `taps`, `hold`, `type`, `scroll`, `swipe`, `back`, `home`, `hide-keyboard`, `wait`, `shot` and `set`.
+- In a flow `tap`, `hold` and `type` take the exact label of a control, not a ref, because refs change between runs.
+- The whole file is checked first. Every mistake is listed with its line number, and then nothing is sent.
+- A step waits up to 10 seconds for its control and taps it as soon as it is there, still and not covered. Most steps need no `wait` between them.
+- It stops at the first step that fails and prints the line, the reason and the screen. When all works it prints the time of each step and the last screen.
+- Ctrl-C and `done` stop a flow before its next step, never in the middle of one.
+
+### Good to know
+
+- **After an action that takes time, wait for something that only the new screen has.** If a slow app shows a spinner over the old form, a flow can't tell that the form is the old one. When the form and the next screen share a label, such as the amount or a Save button, the next step could then use the form's.
+- When the last screen had the label too, a step first waits until the app has reacted and the screen has settled. That takes about a second, and up to 5 when nothing changed on the screen, as after a tap on a field that already has the focus.
+- After typing, the keyboard can suggest a word that is also the label of a control. On Android that stops the flow, so put `hide-keyboard` before the tap.
+- Two controls with the same label stop a flow, because it can't know which one you mean.
+- A system dialog stops a flow, unless a step taps one of its buttons by name.
+- A flow has no variables, loops or conditions. It takes up to 200 steps and 10 minutes.
+- `device trail` shows each step of a flow with its line. As always, typed text is not saved.
+- A session started by an older version refuses `run` with nothing sent. Run `done` and `use` again.
+
+### Tested
+
+- One small app with several screens, on an iPhone 18 Pro simulator and an Android emulator, 20 runs each: every tap landed on the right control, going by the app's own log. It has the same button at the same place on two screens in a row, a slow screen, a sheet, a keypad and a button that slides in late.
+- One real check in a real app (add, edit and delete an expense, 28 to 31 steps), 5 runs each, all passed. On the iPhone it takes 35 seconds, where an agent took 57. On Android it takes 32 seconds, where an agent took 110, about 40 of them on something else that was in the way.
+- An earlier version of the Android check stopped once, because a field came up without its keyboard. Nothing was sent, and a tap on the field first solved it.
+- Stopping a flow by ending its caller, on both: nothing was tapped after the step under way.
+- System dialogs in a flow were tested with a stand-in app only, not on a device.
+- Not tested on a real phone.
+
 ## 0.21.0
 
 **Refs stay the same while you type, and the software keyboard takes one line instead of forty.**

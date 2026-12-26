@@ -37,6 +37,8 @@ type Call struct {
 	Observed protocol.Observed
 	Started  time.Time
 	Took     time.Duration
+	// FlowLine is the step's line in the file of the flow it was part of, or 0.
+	FlowLine int
 
 	number int
 }

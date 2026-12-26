@@ -96,6 +96,8 @@ type Request struct {
 	Contains bool   `json:"contains,omitempty"`
 	Gone     bool   `json:"gone,omitempty"`
 	HasValue string `json:"has_value,omitempty"`
+	// Steps are the lines of a flow, for run.
+	Steps []FlowStep `json:"steps,omitempty"`
 }
 
 // onRef reports whether the request is about elements of the last printed screen.
@@ -146,6 +148,8 @@ type Command struct {
 	// the start of the next. The result's TapsSent says how it went.
 	Taps []TapPoint    `json:"-"`
 	Gap  time.Duration `json:"-"`
+	// Untimed says that nobody will ask when the taps of a run went down.
+	Untimed bool `json:"-"`
 }
 
 type Element struct {
@@ -213,6 +217,8 @@ type Result struct {
 	// Taps is the report of a run of taps, made from the TapsSent that a backend returned.
 	Taps     *TapRun  `json:"taps,omitempty"`
 	TapsSent TapsSent `json:"-"`
+	// Flow is the report of a run of a flow.
+	Flow *Flow `json:"flow,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 	// Foreign is set by a snapshot that shows another app than the one opened.
@@ -350,9 +356,16 @@ func (r Request) Validate() error {
 		if err := validateSetting(r.Setting, r.Value); err != nil {
 			return err
 		}
+	case "run":
+		if err := validateFlow(r.Steps); err != nil {
+			return err
+		}
 	case "see", "back", "home", "hide-keyboard", "relaunch", "stop", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
+	}
+	if r.Op != "run" && len(r.Steps) > 0 {
+		return errors.New("steps are only supported for run")
 	}
 	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
 		return errors.New("--gone, --contains and --value are only supported for wait")
@@ -401,6 +414,10 @@ type Executor struct {
 	observed Observed
 	// view is the last published screen as it was printed. inDialog can replace screen by a newer one.
 	view *View
+	// OnStep gets each step of a flow once it is done, in place of an answer of its own.
+	OnStep func(StepDone)
+	// inFlow is set while a flow runs. Its targets are labels only, never refs.
+	inFlow bool
 	// loadLimit replaces loadTimeout in tests.
 	loadLimit time.Duration
 }
@@ -480,6 +497,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	// tapped is the element of each tap of a run.
 	var tapped []Element
 	switch request.Op {
+	case "run":
+		return e.run(ctx, request)
 	case "see":
 		previous := e.last()
 		e.forget()

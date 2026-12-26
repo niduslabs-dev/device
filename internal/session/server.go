@@ -18,6 +18,9 @@ const (
 	maxRequestBytes = 1 << 20
 	readTimeout     = 3 * time.Second
 	responseTimeout = protocol.OpenTimeout + 30*time.Second
+	// flowTimeout leaves the last step of a flow, started just inside its limit, and the read after it
+	// their whole time.
+	flowTimeout     = protocol.MaxFlowLength + responseTimeout
 	shutdownTimeout = responseTimeout + 5*time.Second
 	idleCheckLimit  = time.Second
 )
@@ -232,14 +235,43 @@ func (r *runner) call(w http.ResponseWriter, q *http.Request) {
 	defer r.finishOperation()
 	// A caller that goes away does not interrupt an action halfway.
 	started := time.Now()
-	response := r.executor.Execute(context.WithoutCancel(q.Context()), req)
-	r.noteRecording(req.Op, response.Failure != nil)
-	r.trail.Add(trail.Call{Request: req, Response: response, Observed: r.executor.Observed(), Started: started.Round(0), Took: time.Since(started)})
+	var response protocol.Response
+	if req.Op == "run" {
+		response = r.runFlow(w, q, req)
+	} else {
+		response = r.executor.Execute(context.WithoutCancel(q.Context()), req)
+		r.noteRecording(req.Op, response.Failure != nil)
+		r.trail.Add(trail.Call{Request: req, Response: response, Observed: r.executor.Observed(), Started: started.Round(0), Took: time.Since(started)})
+	}
 	status := http.StatusOK
 	if response.Failure != nil {
 		status = http.StatusUnprocessableEntity
 	}
 	writeJSON(w, status, response)
+}
+
+// runFlow runs a flow, which stops before its next step when its caller goes away or the session is
+// released. The trail gets each step as one of its own.
+func (r *runner) runFlow(w http.ResponseWriter, q *http.Request, req protocol.Request) protocol.Response {
+	control := http.NewResponseController(w)
+	// The server's own limits are for single calls. A read that times out would look like a caller that left.
+	if err := errors.Join(control.SetReadDeadline(time.Time{}), control.SetWriteDeadline(time.Now().Add(flowTimeout))); err != nil {
+		return failed("internal", "The flow could not be started, so nothing was sent.")
+	}
+	ctx, cancel := context.WithCancel(q.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-r.release:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	r.executor.OnStep = func(step protocol.StepDone) {
+		r.trail.Add(trail.Call{Request: step.Request, Response: step.Response, Observed: step.Observed, Started: step.Started.Round(0), Took: step.Took, FlowLine: step.Line})
+	}
+	defer func() { r.executor.OnStep = nil }()
+	return r.executor.Execute(ctx, req)
 }
 
 func failed(code, message string) protocol.Response {
