@@ -150,6 +150,8 @@ type Command struct {
 	// the start of the next. The result's TapsSent says how it went.
 	Taps []TapPoint    `json:"-"`
 	Gap  time.Duration `json:"-"`
+	// Untimed says that nobody will ask when the taps of a run went down.
+	Untimed bool `json:"-"`
 }
 
 type Element struct {
@@ -400,6 +402,10 @@ type Executor struct {
 	observed Observed
 	// view is the last published screen as it was printed. inDialog can replace screen by a newer one.
 	view *View
+	// OnStep gets each step of a flow once it is done, in place of an answer of its own.
+	OnStep func(StepDone)
+	// inFlow is set while a flow runs. Its targets are labels only, never refs.
+	inFlow bool
 	// loadLimit replaces loadTimeout in tests.
 	loadLimit time.Duration
 }
@@ -479,6 +485,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	// tapped is the element of each tap of a run.
 	var tapped []Element
 	switch request.Op {
+	case "run":
+		return e.run(ctx, request)
 	case "see":
 		previous := e.last()
 		e.forget()

@@ -178,7 +178,11 @@ func Call(id string, request protocol.Request) (protocol.Response, error) {
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	status, data, err := send(sock, "POST", "/call", session.Token, body, responseTimeout)
+	timeout := responseTimeout
+	if request.Op == "run" {
+		timeout = flowTimeout
+	}
+	status, data, err := send(sock, "POST", "/call", session.Token, body, timeout)
 	if err != nil {
 		if unreachable(err) {
 			return protocol.Response{}, endedError(id)

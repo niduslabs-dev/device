@@ -561,7 +561,10 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		reply.Inert = !mightReact(b.screen, request.X, request.Y)
 	case "taps":
 		reply.Inert = !slices.ContainsFunc(request.Taps, func(tap protocol.TapPoint) bool { return mightReact(b.screen, tap.X, tap.Y) })
-		reply.TapsSent = protocol.TapsSent{Unwatched: true, Downs: b.touchTimes(started, len(request.Taps))}
+		reply.TapsSent = protocol.TapsSent{Unwatched: true}
+		if !request.Untimed {
+			reply.TapsSent.Downs = b.touchTimes(started, len(request.Taps))
+		}
 	case "scroll":
 		reply.Inert = true
 	}

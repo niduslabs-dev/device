@@ -35,12 +35,11 @@ type Flow struct {
 type FlowResult struct {
 	Line int `json:"line"`
 	// Step is the line as it can be shown, without the text of a type. The CLI fills it in.
-	Step         string  `json:"step,omitempty"`
-	Milliseconds int64   `json:"ms"`
-	Path         string  `json:"path,omitempty"`
-	Note         string  `json:"note,omitempty"`
-	Taps         *TapRun `json:"taps,omitempty"`
-	Failed       bool    `json:"failed,omitempty"`
+	Step         string `json:"step,omitempty"`
+	Milliseconds int64  `json:"ms"`
+	Path         string `json:"path,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Failed       bool   `json:"failed,omitempty"`
 }
 
 // flowRef is what a ref looks like. Refs don't survive between runs, so a flow can't use them.

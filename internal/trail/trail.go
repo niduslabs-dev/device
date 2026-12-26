@@ -80,6 +80,8 @@ type Step struct {
 	// Milliseconds is how long the call took.
 	Milliseconds int64  `json:"ms"`
 	Op           string `json:"op"`
+	// FlowLine is the step's line in the file of the flow it was part of.
+	FlowLine int `json:"flow_line,omitempty"`
 
 	App       string `json:"app,omitempty"`
 	Ref       string `json:"ref,omitempty"`

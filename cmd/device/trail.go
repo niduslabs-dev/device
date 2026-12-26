@@ -221,6 +221,9 @@ func sessionText(record trail.Record) string {
 		gap(step.Number)
 		next = step.Number + 1
 		line := fmt.Sprintf("%3d  %5s  %s", step.Number, clock(step.Time.Sub(record.Started)), commandText(step))
+		if step.FlowLine > 0 {
+			line += fmt.Sprintf("  (flow, line %d)", step.FlowLine)
+		}
 		if touched := touchedText(step); touched != "" {
 			line += "  " + touched
 		}
@@ -282,9 +285,12 @@ func commandText(step trail.Step) string {
 		}
 	}
 	ref := func() {
-		if step.Keyboard {
+		switch {
+		case step.Keyboard:
 			words = append(words, "<a keyboard key>")
-		} else {
+		case step.FlowLine > 0 && step.Ref == "" && (step.Op == "tap" || step.Op == "hold" || step.Op == "type"):
+			words = append(words, "<a label that wasn't found>")
+		default:
 			add(step.Ref)
 		}
 	}
@@ -600,6 +606,9 @@ func stepText(record trail.Record, step trail.Step) string {
 	fmt.Fprintf(&out, "Step %d of session %d on %s, %s, %s after the start, took %s\n", step.Number, record.Number, record.Device,
 		step.Time.Local().Format(stepForm), clock(step.Time.Sub(record.Started)), tookText(step.Milliseconds))
 	fmt.Fprintln(&out, "Command:", commandText(step))
+	if step.FlowLine > 0 {
+		fmt.Fprintf(&out, "Part of a flow: line %d of its file\n", step.FlowLine)
+	}
 	if _, link := protocol.Scheme(step.App); link {
 		fmt.Fprintln(&out, "  A link is saved without its query, fragment and login, so they may be missing here.")
 	}
