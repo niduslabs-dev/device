@@ -87,7 +87,7 @@ func (f *filter) screen(view *protocol.View) Screen {
 			saved.Keyboard = true
 			continue
 		}
-		kept := Element{Element: element}
+		kept := Element{Element: element.WithSeenFrame()}
 		kept.Order, kept.End, kept.Blocks = 0, 0, false
 		switch {
 		case inPrivate(element):

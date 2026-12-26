@@ -827,6 +827,7 @@ next:
 		}
 		place := &merged[len(merged)-1]
 		place.X, place.Y, place.Width, place.Height = outer.X, outer.Y, outer.Width, outer.Height
+		place.Seen = outer.Seen
 		for inside := index + 1; inside < len(elements) && elements[inside].Order <= row.End; inside++ {
 			if !elements[inside].Blocks {
 				merged = append(merged, elements[inside])

@@ -1,5 +1,31 @@
 # Release notes
 
+## 0.19.1
+
+**On the iPhone simulator, a tap on a row that is partly scrolled out of its list no longer hits the button above or below the list.**
+
+### Fixed
+
+- **iOS:** a tap, `hold`, `taps`, `type` or `swipe` on a ref goes to the part that shows inside its list. This holds for scroll views, tables, collection views and web views, also one inside another.
+- **iOS:** if too little of it shows, nothing is sent. The message says that its list cuts it off, and which way to scroll.
+- **iOS:** a table can report rows far down the list as if they were at its top. A tap on such a ref hit another control. Now nothing is sent, and the message says to scroll.
+- **iOS:** a table's header that stays at the top while rows scroll under it can be tapped. A row under it is no longer taken for the one on top.
+
+### Good to know
+
+- `see` prints the same lines as before, with rows that are off screen. A row that is scrolled part of the way out keeps its ref.
+- With `--json`, the frame of a cut row is now the part that shows. A row that is hidden whole keeps the frame it had.
+- What an app draws outside its scroll view on purpose is refused too, with the same message. Scroll it into the list first.
+- Android already gave only the part that shows, so nothing changed there.
+
+### Tested
+
+- iPhone simulator, on a small test app: a table, a collection view, a SwiftUI list, plain and nested scroll views, a scroll view that draws outside itself, and a table between a navigation bar and a toolbar. Of 372 taps on rows at the lists' edges and on the buttons beside them, 278 hit their own control and 94 were refused. None hit another control. Before the fix, 22 of 172 did.
+- iPhone simulator, once each: `hold`, `taps` and `swipe` on a cut row.
+- Six Settings screens on the iPhone simulator print the same lines as in 0.19.0, and reading them takes as long.
+- Android emulator: 230 such taps in a list view, scroll views and a web page. 229 hit their own control and 1 was refused.
+- Not tested: `type` into a cut field, web pages and React Native apps on iOS, Compose lists on Android, and phones.
+
 ## 0.19.0
 
 **A session that sits idle no longer blocks the others. When someone waits for its device, it goes to them after 2 minutes with no calls.**

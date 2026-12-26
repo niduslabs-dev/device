@@ -165,6 +165,20 @@ type Element struct {
 	// Secret is set by a backend on a password field, and on a field it can't tell from one. iOS says
 	// it with the role instead.
 	Secret bool `json:"-"`
+	// Seen is set by a backend on an element that a list around it hides in part or whole. The frame
+	// above stays whole, because refs and rows are matched by it and a cut one would change size
+	// with each scroll. Touches go by Seen, and published elements have it as their frame.
+	Seen Seen `json:"seen,omitzero"`
+}
+
+// Seen is the part of an element that shows inside the lists around it, and Cut the sides where they
+// hide the rest: top, bottom, left and right, joined by commas. Its size is 0 if nothing shows.
+type Seen struct {
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Cut    string `json:"cut"`
 }
 
 type Result struct {
@@ -539,7 +553,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		}
 		x, y, cover, clear := aim(e.screen.Elements, element, aimMargins[e.screen.FrameUnit])
 		if !clear {
-			return coveredFailure(e.screen.Elements, element, cover)
+			return coveredFailure(e.screen, element, cover)
 		}
 		command.X, command.Y = x, y
 		if request.Op == "type" {

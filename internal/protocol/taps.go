@@ -415,7 +415,7 @@ func (e *Executor) prepareTaps(ctx context.Context, request Request) (taps []Tap
 			if targets[index].name != element.Ref {
 				element.Ref = fmt.Sprintf("%q (%s)", targets[index].name, element.Ref)
 			}
-			return nil, nil, coveredFailure(e.screen.Elements, element, cover), false
+			return nil, nil, coveredFailure(e.screen, element, cover), false
 		}
 		observed[index].X, observed[index].Y = x, y
 		for range targets[index].times {

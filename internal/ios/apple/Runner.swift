@@ -18,6 +18,47 @@ private struct Command: Decodable {
     let touches: [BurstTouch]?
 }
 
+/// The part of an element that the lists around it leave showing. It is empty when they hide it all.
+private struct Seen: Encodable {
+    var x = 0, y = 0, width = 0, height = 0
+    /// The sides something is hidden on, joined by commas.
+    let cut: String
+}
+
+/// Where the lists around an element let it show.
+private struct Window {
+    var area: CGRect
+    /// Set inside a list or cell that is wholly hidden, to the sides it is hidden on.
+    var hidden: String?
+
+    /// The sides of a frame that stick out of the area. One point is rounding.
+    func sides(of frame: CGRect) -> String {
+        [("top", area.minY - frame.minY), ("bottom", frame.maxY - area.maxY),
+         ("left", area.minX - frame.minX), ("right", frame.maxX - area.maxX)].filter { $0.1 > 1 }.map(\.0).joined(separator: ",")
+    }
+
+    /// What is seen of an element with this frame, which is on the screen, or nil if that is all of it.
+    func seen(_ frame: CGRect) -> Seen? {
+        if let hidden { return Seen(cut: hidden) }
+        let cut = sides(of: frame)
+        if cut.isEmpty { return nil }
+        let part = frame.intersection(area)
+        if part.isEmpty { return Seen(cut: cut) }
+        let whole = part.integral
+        return Seen(x: Int(whole.minX), y: Int(whole.minY), width: Int(whole.width), height: Int(whole.height), cut: cut)
+    }
+
+    /// The window for what is inside an element. Lists clip what is in them. A table gives the cells it
+    /// hasn't loaded their real frames, but puts what is inside them at its own top.
+    func inside(_ element: any XCUIElementSnapshot) -> Window {
+        let clips = [.scrollView, .table, .collectionView, .webView].contains(element.elementType)
+        guard hidden == nil, clips || element.elementType == .cell, !element.frame.isEmpty else { return self }
+        let part = element.frame.intersection(area)
+        if part.isEmpty { return Window(area: area, hidden: sides(of: element.frame)) }
+        return clips ? Window(area: part) : self
+    }
+}
+
 private struct Element: Encodable {
     let label: String
     let id: String
@@ -32,6 +73,7 @@ private struct Element: Encodable {
     var order = 0
     var end = 0
     let blocks: Bool
+    var seen: Seen?
 
     /// The line that says a system dialog is up, ahead of the dialog's own elements.
     init(systemDialog title: String, frame: CGRect) {
@@ -759,7 +801,7 @@ private final class Session {
         let screen = springboard.frame
         var elements = [Element(systemDialog: snapshot.label, frame: snapshot.frame.intersection(screen).integral)]
         var order = 0
-        appendChildren(of: snapshot, on: screen, order: &order, to: &elements)
+        appendChildren(of: snapshot, on: screen, in: Window(area: screen), order: &order, to: &elements)
         return elements
     }
 
@@ -881,7 +923,7 @@ private final class Session {
         let snapshot = try app.snapshot()
         var elements: [Element] = []
         var order = 0
-        appendChildren(of: snapshot, on: snapshot.frame, order: &order, to: &elements)
+        appendChildren(of: snapshot, on: snapshot.frame, in: Window(area: snapshot.frame), order: &order, to: &elements)
         return Reply(elements: elements, height: Int(snapshot.frame.maxY))
     }
 
@@ -894,28 +936,53 @@ private final class Session {
     }
 
     private func appendChildren(
-        of parent: any XCUIElementSnapshot, on screen: CGRect, order: inout Int, to elements: inout [Element],
-        inTabBar: Bool = false
+        of parent: any XCUIElementSnapshot, on screen: CGRect, in window: Window, order: inout Int,
+        to elements: inout [Element], inTabBar: Bool = false
     ) {
-        for child in parent.children {
-            order += 1
-            var index: Int?
-            let inTabBar = inTabBar || child.elementType == .tabBar
-            if var element = Element(child, on: screen),
-               !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks || element.role == "keyboard" {
-                // A tab bar's tabs are buttons to XCTest.
-                if child.elementType == .tab || (inTabBar && child.elementType == .button) {
-                    element.role = "tab"
-                    element.value = child.isSelected ? "selected" : nil
-                }
-                element.order = order
-                index = elements.count
-                elements.append(element)
-            }
-            // The control inside a switch that is off screen reports a frame at the top of the screen.
-            if child.elementType == .switch, Element(child, on: screen) == nil { continue }
-            appendChildren(of: child, on: screen, order: &order, to: &elements, inTabBar: inTabBar)
-            if let index { elements[index].end = order }
+        let window = window.inside(parent)
+        // A list draws its headers over its rows, wherever they are in the tree.
+        let isList = parent.elementType == .table || parent.elementType == .collectionView
+        var headerOrder = order
+        if isList {
+            headerOrder += parent.children.filter { $0.elementType == .cell }.reduce(0) { $0 + size(of: $1) }
         }
+        defer { order = max(order, headerOrder) }
+        for child in parent.children {
+            if isList, child.elementType != .cell {
+                append(child, on: screen, in: window, order: &headerOrder, to: &elements, inTabBar: inTabBar)
+            } else {
+                append(child, on: screen, in: window, order: &order, to: &elements, inTabBar: inTabBar)
+            }
+        }
+    }
+
+    /// How many elements there are in a part of the tree.
+    private func size(of element: any XCUIElementSnapshot) -> Int {
+        element.children.reduce(1) { $0 + size(of: $1) }
+    }
+
+    private func append(
+        _ child: any XCUIElementSnapshot, on screen: CGRect, in window: Window, order: inout Int,
+        to elements: inout [Element], inTabBar: Bool
+    ) {
+        order += 1
+        var index: Int?
+        let inTabBar = inTabBar || child.elementType == .tabBar
+        if var element = Element(child, on: screen),
+           !element.label.isEmpty || !element.id.isEmpty || element.isField || element.blocks || element.role == "keyboard" {
+            // A tab bar's tabs are buttons to XCTest.
+            if child.elementType == .tab || (inTabBar && child.elementType == .button) {
+                element.role = "tab"
+                element.value = child.isSelected ? "selected" : nil
+            }
+            element.order = order
+            element.seen = window.seen(child.frame.intersection(screen))
+            index = elements.count
+            elements.append(element)
+        }
+        // The control inside a switch that is off screen reports a frame at the top of the screen.
+        if child.elementType == .switch, Element(child, on: screen) == nil { return }
+        appendChildren(of: child, on: screen, in: window, order: &order, to: &elements, inTabBar: inTabBar)
+        if let index { elements[index].end = order }
     }
 }

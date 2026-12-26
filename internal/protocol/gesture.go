@@ -102,7 +102,7 @@ func (e *Executor) swipeOnRef(command Command, element Element) (Command, Respon
 		from, to, cover, clear = swipePath(e.screen.Elements, element, command.Direction, aimMargins[e.screen.FrameUnit])
 	}
 	if !clear {
-		return command, coveredFailure(e.screen.Elements, element, cover), false
+		return command, coveredFailure(e.screen, element, cover), false
 	}
 	command.X, command.Y, command.X2, command.Y2 = from.x, from.y, to.x, to.y
 	return command, Response{}, true
@@ -115,6 +115,7 @@ func (e *Executor) swipeOnRefAbove(command Command, element Element, limit int) 
 		return command, false
 	}
 	element.Height = min(element.Height, limit-element.Y)
+	element.Seen.Height = min(element.Seen.Height, limit-element.Seen.Y)
 	var from, to point
 	clear, room := false, true
 	if vertical(command.Direction) {

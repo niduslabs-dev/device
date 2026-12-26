@@ -1,6 +1,9 @@
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // keyboardRole is the role a backend gives the software keyboard, and systemDialogRole the role of
 // the line that starts a system dialog.
@@ -20,6 +23,47 @@ func (e Element) containsPoint(x, y int) bool {
 	return x >= e.X && x < e.X+e.Width && y >= e.Y && y < e.Y+e.Height
 }
 
+// shows reports whether the element shows at the point, inside the lists around it.
+func (e Element) shows(x, y int) bool {
+	if e.Seen.Cut == "" {
+		return e.containsPoint(x, y)
+	}
+	return e.seenPart().containsPoint(x, y)
+}
+
+// seenPart is the element with the part that shows as its frame.
+func (e Element) seenPart() Element {
+	if e.Seen.Cut != "" {
+		e.X, e.Y, e.Width, e.Height = e.Seen.X, e.Seen.Y, e.Seen.Width, e.Seen.Height
+	}
+	return e
+}
+
+func (e Element) isCut(side string) bool { return strings.Contains(e.Seen.Cut, side) }
+
+// touchable is the element with the part to touch as its frame: what shows, without a margin along
+// a cut side, because what is past the list's edge can take touches a little inside it. An element
+// cut on two opposite sides is touched in the middle and needs no margin. ok is false if too
+// little shows.
+func (e Element) touchable(margin int) (part Element, ok bool) {
+	part = e.seenPart()
+	switch top, bottom := e.isCut("top"), e.isCut("bottom"); {
+	case top && !bottom:
+		part.Y += margin
+		part.Height -= margin
+	case bottom && !top:
+		part.Height -= margin
+	}
+	switch left, right := e.isCut("left"), e.isCut("right"); {
+	case left && !right:
+		part.X += margin
+		part.Width -= margin
+	case right && !left:
+		part.Width -= margin
+	}
+	return part, e.Seen.Cut == "" || part.Width > 0 && part.Height > 0
+}
+
 // within reports whether e is outer or inside it in the backend's tree.
 func (e Element) within(outer Element) bool {
 	return outer.Order > 0 && e.Order >= outer.Order && e.Order <= outer.End
@@ -36,7 +80,7 @@ func coverAt(screen []Element, target Element, x, y int) (Element, bool) {
 		}
 	}
 	for _, element := range screen {
-		if !element.Blocks || element.Order <= target.End || !element.containsPoint(x, y) {
+		if !element.Blocks || element.Order <= target.End || !element.shows(x, y) {
 			continue
 		}
 		// Some trees list one control twice.
@@ -54,7 +98,7 @@ func coverAt(screen []Element, target Element, x, y int) (Element, bool) {
 func innerAt(screen []Element, target Element, x, y int) int {
 	inner := 0
 	for _, element := range screen {
-		if element.Blocks && element.Order > target.Order && element.within(target) && element.containsPoint(x, y) {
+		if element.Blocks && element.Order > target.Order && element.within(target) && element.shows(x, y) {
 			inner = max(inner, element.Order)
 		}
 	}
@@ -62,9 +106,14 @@ func innerAt(screen []Element, target Element, x, y int) int {
 }
 
 // aim picks the point to touch for the target: its middle, or if that is covered, another point
-// that is clear and reaches the same thing. With no such point it returns what covers the middle.
+// that is clear and reaches the same thing. With no such point it returns what covers the middle, or
+// nothing if the lists around the target leave too little of it.
 func aim(screen []Element, target Element, margin int) (x, y int, cover Element, ok bool) {
-	centerX, centerY := target.X+target.Width/2, target.Y+target.Height/2
+	part, ok := target.touchable(margin)
+	if !ok {
+		return 0, 0, Element{}, false
+	}
+	centerX, centerY := part.X+part.Width/2, part.Y+part.Height/2
 	if target.Order == 0 {
 		return centerX, centerY, Element{}, true
 	}
@@ -75,7 +124,7 @@ func aim(screen []Element, target Element, margin int) (x, y int, cover Element,
 	inner := innerAt(screen, target, centerX, centerY)
 	for _, fy := range aimFractions {
 		for _, fx := range aimFractions {
-			x, y := target.X+int(float64(target.Width)*fx), target.Y+int(float64(target.Height)*fy)
+			x, y := part.X+int(float64(part.Width)*fx), part.Y+int(float64(part.Height)*fy)
 			if clearAround(screen, target, x, y, margin) && innerAt(screen, target, x, y) == inner {
 				return x, y, Element{}, true
 			}
@@ -96,13 +145,14 @@ func swipePath(screen []Element, target Element, direction string, margin int) (
 	if !clear {
 		return point{}, point{}, cover, false
 	}
+	part, _ := target.touchable(margin)
 	for index, fractions := range swipeFractions {
 		start, end := fractions[0], fractions[1]
 		if direction == "right" {
 			start, end = 1-start, 1-end
 		}
-		from := point{target.X + int(float64(target.Width)*start), y}
-		to := point{target.X + int(float64(target.Width)*end), y}
+		from := point{part.X + int(float64(part.Width)*start), y}
+		to := point{part.X + int(float64(part.Width)*end), y}
 		blocking, blocked := Element{}, false
 		if target.Order > 0 {
 			blocking, blocked = coverAt(screen, target, from.x, from.y)
@@ -151,11 +201,12 @@ func verticalSwipePath(screen Result, target Element, direction string, limit in
 	if !clear {
 		return point{}, point{}, cover, false, false
 	}
+	part, _ := target.touchable(margin)
 	height := float64(screenHeight(screen))
 	top, bottom := int(height*verticalEdge), min(int(height*(1-verticalEdge)), limit)
 	for _, fy := range aimFractions {
 		for _, fx := range aimFractions {
-			start := point{target.X + int(float64(target.Width)*fx), target.Y + int(float64(target.Height)*fy)}
+			start := point{part.X + int(float64(part.Width)*fx), part.Y + int(float64(part.Height)*fy)}
 			if start.y < top || start.y > bottom {
 				continue
 			}
@@ -187,11 +238,28 @@ func clearAround(screen []Element, target Element, x, y, margin int) bool {
 	return true
 }
 
-func coveredFailure(screen []Element, target, cover Element) Response {
+func coveredFailure(screen Result, target, cover Element) Response {
+	if _, ok := target.touchable(aimMargins[screen.FrameUnit]); !ok {
+		return cutOffFailure(target)
+	}
 	if cover.Role == keyboardRole {
 		return failure("not_sent", "%s is under the keyboard, so nothing was sent. Scroll it above the keyboard, or close the keyboard with hide-keyboard.", target.Ref)
 	}
-	return failure("not_sent", "%s is under %s, so nothing was sent. Scroll until it is clear, then use its new ref.", target.Ref, describeCover(screen, cover))
+	return failure("not_sent", "%s is under %s, so nothing was sent. Scroll until it is clear, then use its new ref.", target.Ref, describeCover(screen.Elements, cover))
+}
+
+func cutOffFailure(target Element) Response {
+	towards := "scroll down"
+	switch {
+	case target.isCut("bottom"):
+	case target.isCut("top"):
+		towards = "scroll up"
+	case target.isCut("right"):
+		towards = "swipe left on something in that list"
+	case target.isCut("left"):
+		towards = "swipe right on something in that list"
+	}
+	return failure("not_sent", "%s is cut off by the list it is in, with too little of it showing to touch, so nothing was sent. Bring it into view with %s, then try again.", target.Ref, towards)
 }
 
 // describeCover names an element by its own label or the first label inside it.
@@ -211,9 +279,21 @@ func describeCover(screen []Element, cover Element) string {
 	return fmt.Sprintf("%s %q", roleName(cover.Role), label)
 }
 
-// visible returns the element without the fields that only backends and hit testing use.
+// visible returns the element as it is printed: with the part that shows as its frame, and without
+// the fields that only backends and hit testing use.
 func (e Element) visible() Element {
+	e = e.WithSeenFrame()
 	e.Order, e.End, e.Blocks, e.Secret = 0, 0, false, false
+	return e
+}
+
+// WithSeenFrame returns the element with the part that shows as its frame. An element that a list
+// hides whole keeps its own frame, as it has no such part.
+func (e Element) WithSeenFrame() Element {
+	if e.Seen.Width > 0 && e.Seen.Height > 0 {
+		e = e.seenPart()
+	}
+	e.Seen = Seen{}
 	return e
 }
 
