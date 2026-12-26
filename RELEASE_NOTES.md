@@ -30,7 +30,8 @@
 ### Tested
 
 - Automated tests with stand-in devices: two in line, calls at the moment a session ends, a call that takes longer than the limit, someone who stops waiting during the 30 seconds, recordings, and iPhone sessions that reuse a runner.
-- Not tested: on a real simulator, emulator or phone, and with a computer that really went to sleep. The tests only set the clock.
+- Android 16 emulator, once: a session with `--keep 30m`, dark mode on and a recording running went quiet while two others waited. After 3 minutes of recording and 2 minutes with no calls, the next in line got the emulator. Dark mode was put back, the recording was saved, and the old session's next call said why it had ended.
+- Not tested: on the iPhone simulator or a phone, and with a computer that really went to sleep. The tests only set the clock.
 
 ## 0.18.2
 
