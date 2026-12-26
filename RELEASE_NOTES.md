@@ -27,6 +27,15 @@
 - It stops at the first step that fails and prints the line, the reason and the screen. When all works it prints the time of each step and the last screen.
 - Ctrl-C and `done` stop a flow before its next step, never in the middle of one.
 
+### Also in this version
+
+This version includes 0.19.0 to 0.21.0, which were not published on their own. All the details: https://github.com/niduslabs-dev/device/blob/main/RELEASE_NOTES.md
+
+- **Idle sessions give way:** while someone waits with `use --wait`, a session with no call for 2 minutes ends, even with a longer `--keep`. Run `done` before long pauses.
+- **Fixed on iOS:** a tap on a row partly scrolled out of its list could hit the button above or below the list. Now it goes to the part that shows, or nothing is sent.
+- **`wait` can check more:** `--gone`, `--contains` and `--value`.
+- **Refs stay the same while you type** on iOS, and the software keyboard takes one line in the output.
+
 ### Good to know
 
 - **After an action that takes time, wait for something that only the new screen has.** If a slow app shows a spinner over the old form, a flow can't tell that the form is the old one. When the form and the next screen share a label, such as the amount or a Save button, the next step could then use the form's.
@@ -48,6 +57,8 @@
 - Not tested on a real phone.
 
 ## 0.21.0
+
+Not published on its own. It came out as part of 0.22.0.
 
 **Refs stay the same while you type, and the software keyboard takes one line instead of forty.**
 
@@ -81,6 +92,8 @@
 - Not tested: a real Android phone, iPad, and keyboards in other languages.
 
 ## 0.20.0
+
+Not published on its own. It came out as part of 0.22.0.
 
 **`wait` can now wait for something to go away, for a part of a text, or for an exact value.**
 
@@ -117,6 +130,8 @@
 
 ## 0.19.1
 
+Not published on its own. It came out as part of 0.22.0.
+
 **On the iPhone simulator, a tap on a row that is partly scrolled out of its list no longer hits the button above or below the list.**
 
 ### Fixed
@@ -142,6 +157,8 @@
 - Not tested: `type` into a cut field, web pages and React Native apps on iOS, Compose lists on Android, and phones.
 
 ## 0.19.0
+
+Not published on its own. It came out as part of 0.22.0.
 
 **A session that sits idle no longer blocks the others. When someone waits for its device, it goes to them after 2 minutes with no calls.**
 
