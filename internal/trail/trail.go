@@ -94,6 +94,10 @@ type Step struct {
 	Trace     string `json:"trace,omitempty"`
 	Setting   string `json:"setting,omitempty"`
 	Value     string `json:"value,omitempty"`
+	// Contains, Gone and HasValue are the options of a wait. HasValue is empty when the value isn't saved.
+	Contains bool    `json:"contains,omitempty"`
+	Gone     bool    `json:"gone,omitempty"`
+	HasValue *string `json:"has_value,omitempty"`
 	// Characters is the length of the text given to type. It is left out for a field that is or
 	// could be a password.
 	Characters *int `json:"characters,omitempty"`

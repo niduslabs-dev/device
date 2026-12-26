@@ -321,6 +321,19 @@ func commandText(step trail.Step) string {
 			words = append(words, "<left out>")
 		}
 		add(step.Label)
+		if step.Contains {
+			words = append(words, "--contains")
+		}
+		if step.Gone {
+			words = append(words, "--gone")
+		}
+		switch {
+		case step.HasValue == nil:
+		case *step.HasValue == "":
+			words = append(words, "--value", "<left out>")
+		default:
+			flag("--value", *step.HasValue)
+		}
 		if limit, err := time.ParseDuration(step.Timeout); err == nil && limit != protocol.DefaultWait {
 			flag("--timeout", strconv.FormatFloat(limit.Seconds(), 'f', -1, 64))
 		}

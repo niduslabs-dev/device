@@ -527,6 +527,7 @@ func TestTrailChanges(t *testing.T) {
 }
 
 func TestTrailCommandText(t *testing.T) {
+	value := "₹5 0"
 	for want, step := range map[string]trail.Step{
 		"tap e1 --expect 'Airplane mode' --frames --trace /t.pftrace": {Op: "tap", Ref: "e1", Expect: "Airplane mode", Frames: true, Trace: "/t.pftrace"},
 		"tap <a keyboard key>":  {Op: "tap", Keyboard: true},
@@ -534,8 +535,11 @@ func TestTrailCommandText(t *testing.T) {
 		"set appearance dark":   {Op: "set", Setting: "appearance", Value: "dark"},
 		"wait <left out>":       {Op: "wait", Timeout: "10s"},
 		`wait 'Don'\''t allow'`: {Op: "wait", Label: "Don't allow"},
-		"record stop /v.mp4":    {Op: "record-stop", Path: "/v.mp4"},
-		`relaunch "a\x1b\nb"`:   {Op: "relaunch", App: "a\x1b\nb"},
+		"wait 'Loading data' --contains --gone --timeout 3": {Op: "wait", Label: "Loading data", Contains: true, Gone: true, Timeout: "3s"},
+		"wait Total --value '₹5 0'":                         {Op: "wait", Label: "Total", HasValue: &value},
+		"wait Total --value <left out>":                     {Op: "wait", Label: "Total", HasValue: new(string)},
+		"record stop /v.mp4":                                {Op: "record-stop", Path: "/v.mp4"},
+		`relaunch "a\x1b\nb"`:                               {Op: "relaunch", App: "a\x1b\nb"},
 	} {
 		if got := commandText(step); got != want {
 			t.Errorf("got %s, want %s", got, want)

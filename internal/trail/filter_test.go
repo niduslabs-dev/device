@@ -235,3 +235,54 @@ func TestPointsAndArguments(t *testing.T) {
 		t.Fatal("a tap that wasn't sent has a point")
 	}
 }
+
+func TestWaitChecksAreSavedOnlyWhereTheScreenIs(t *testing.T) {
+	password, other := secureField("e1", "pw", "hunter2", 10), field("e2", "name", "Asha", 60)
+	held := protocol.Element{Ref: "e3", Role: "other", Label: "PIN code", X: 10, Y: 110, Width: 300, Height: 40}
+	for name, test := range map[string]struct {
+		request  protocol.Request
+		elements []protocol.Element
+		saved    bool
+	}{
+		"ordinary field":               {protocol.Request{Label: "Field name", HasValue: marker}, []protocol.Element{other}, true},
+		"password field":               {protocol.Request{Label: "Field pw", HasValue: marker}, []protocol.Element{password}, false},
+		"beside a password field":      {protocol.Request{Label: "Field name", HasValue: marker}, []protocol.Element{password, other}, true},
+		"value a backend held back":    {protocol.Request{Label: "PIN code", HasValue: marker}, []protocol.Element{held}, false},
+		"no such element":              {protocol.Request{Label: "Else", HasValue: marker}, []protocol.Element{other}, false},
+		"no screen":                    {protocol.Request{Label: "Field name", HasValue: marker}, nil, false},
+		"contained text not on it":     {protocol.Request{Label: marker, Contains: true}, []protocol.Element{other}, false},
+		"contained text on it":         {protocol.Request{Label: marker, Contains: true}, []protocol.Element{field("e2", "name", "a "+marker, 60)}, true},
+		"contained text in a password": {protocol.Request{Label: marker, Contains: true, Gone: true}, []protocol.Element{secureField("e1", "pw", "a "+marker, 10)}, false},
+		"a password in the value":      {protocol.Request{Label: "Field name", HasValue: marker + "hunter2"}, []protocol.Element{password, other}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			test.request.Op = "wait"
+			call := Call{Request: test.request, Response: protocol.Response{Failure: &protocol.Failure{Code: "wait_timeout", Message: "not " + marker}}}
+			if test.elements != nil {
+				call.Observed.After = viewOf(test.elements...)
+			}
+			step, text := written(t, newFilter(), call)
+			if strings.Contains(text, marker) != test.saved || (step.Message != "") != test.saved {
+				t.Fatalf("saved = %v, want %v: %s", !test.saved, test.saved, text)
+			}
+			if step.Code != "wait_timeout" || step.Contains != test.request.Contains || step.Gone != test.request.Gone ||
+				(step.HasValue != nil) != (test.request.HasValue != "") {
+				t.Fatalf("the check is not in the step: %+v", step)
+			}
+		})
+	}
+}
+
+func TestWaitValueOfAFieldThatCouldBeAShownPassword(t *testing.T) {
+	f := newFilter()
+	written(t, f, Call{Request: protocol.Request{Op: "see"}, Observed: protocol.Observed{After: viewOf(secureField("e1", "pw", "hunter2", 10))}})
+	step, text := written(t, f, Call{
+		Request:  protocol.Request{Op: "wait", Label: "Field new", HasValue: marker},
+		Response: protocol.Response{Failure: &protocol.Failure{Code: "wait_timeout", Message: "is " + marker}},
+		Observed: protocol.Observed{After: viewOf(field("e2", "new", "x"+marker, 10))},
+	})
+	mustLack(t, text, marker)
+	if step.HasValue == nil || step.Label != "Field new" {
+		t.Fatalf("got %+v", step)
+	}
+}
