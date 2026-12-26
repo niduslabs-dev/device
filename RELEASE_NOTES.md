@@ -25,9 +25,15 @@
 - A session that was started before the update refuses the new options. Run `done` and reserve again.
 - `--expect` on `tap` and `taps` works as before.
 
+### Known problem
+
+- **Android:** many switches have no label of their own, such as most in Settings. `see` prints them with an id and the row's name at the end. `--value` can't find those by the row's name and says that it has no value.
+
 ### Tested
 
-- Not run on a device yet.
+- iPhone simulator and Android 16 emulator, in Settings: `--gone`, `--contains` and `--value` on a screen where they were already true, and a timeout of each. A switch was turned over and back, and `--value` told `on` from `off`.
+- `--gone` while the screen changed by itself. On iOS, Settings was stopped and started again: not counted as gone while it was stopped. On Android, another Settings page opened (counted), and the home screen came in front (not counted).
+- Not tested on a device: password fields, no-break spaces, system dialogs, a session from an older version, and Android phones. Unit tests cover all but the phones.
 
 ## 0.18.2
 
