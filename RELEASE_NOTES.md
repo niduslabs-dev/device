@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.20.0
+
+**`wait` can now wait for something to go away, for a part of a text, or for an exact value.**
+
+### New
+
+- `wait "Loading" --gone` waits until nothing on screen has this label.
+- `wait "570" --contains` waits for a label or value with this text in it.
+- `wait "Expense amount" --value "₹570"` waits until the element with this label has exactly this value. A switch is `on` or `off`.
+- `--gone` and `--contains` work together. `--value` works with neither. `--timeout` works with all of them.
+
+### Changed
+
+- When `--value` runs out of time, the message says what was there instead: `"Expense amount" is "₹450", not "₹570", after 10s.` The screen is printed below it, as before.
+
+### Good to know
+
+- `--gone` passes at once if the label was never there. Check the spelling, and wait for what should appear when you can.
+- An empty screen, a screen that can't be read, a system dialog or another app in front never counts as gone.
+- Upper and lower case matter. A no-break space, common in amounts, counts as a space.
+- The value of a password field is never compared. `--value` on one fails with `password_field`, and `--contains` skips it.
+- `--contains` and `--value` don't look at the software keyboard.
+- A session that was started before the update refuses the new options. Run `done` and reserve again.
+- `--expect` on `tap` and `taps` works as before.
+
+### Tested
+
+- Not run on a device yet.
+
 ## 0.18.2
 
 **On the iPhone simulator, a text field goes by its own label, not by its placeholder.**

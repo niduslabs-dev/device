@@ -90,6 +90,11 @@ type Request struct {
 	// Gap is the time from the start of one tap to the start of the next.
 	Targets []string      `json:"targets,omitempty"`
 	Gap     time.Duration `json:"gap,omitempty"`
+	// Contains, Gone and HasValue are the options of a wait's Check. They are fields of their own because
+	// a runner that doesn't know them must refuse the request: one that knows only Value would ignore it.
+	Contains bool   `json:"contains,omitempty"`
+	Gone     bool   `json:"gone,omitempty"`
+	HasValue string `json:"has_value,omitempty"`
 }
 
 // onRef reports whether the request is about elements of the last printed screen.
@@ -298,8 +303,8 @@ func (r Request) Validate() error {
 			return errors.New("shot requires a path")
 		}
 	case "wait":
-		if strings.TrimSpace(r.Label) == "" {
-			return errors.New("wait requires a label")
+		if err := r.Check().validate(); err != nil {
+			return err
 		}
 		if r.Timeout <= 0 || r.Timeout > MaxWait {
 			return fmt.Errorf("wait takes a timeout of up to %s", MaxWait)
@@ -327,6 +332,9 @@ func (r Request) Validate() error {
 	case "see", "back", "home", "hide-keyboard", "relaunch", "stop", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
+	}
+	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
+		return errors.New("--gone, --contains and --value are only supported for wait")
 	}
 	if r.Expect != "" && r.Op != "tap" && r.Op != "taps" {
 		return errors.New("--expect is only supported for tap and taps")
@@ -461,8 +469,13 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	case "wait":
 		previous := e.last()
 		e.forget()
-		return e.awaitLabel(ctx, previous, request.Label, request.Timeout,
-			"wait_timeout", fmt.Sprintf("%q did not appear within %s. Nothing was sent.", request.Label, request.Timeout))
+		check := request.Check()
+		if check.Gone {
+			return e.awaitGone(ctx, previous, check, request.Timeout, "wait_timeout")
+		}
+		return e.await(ctx, previous, check, request.Timeout, "wait_timeout", func(last Result) string {
+			return check.missed(last, "", request.Timeout)
+		})
 	case "record-start", "record-stop":
 		return e.record(ctx, request)
 	case "install":
@@ -616,8 +629,9 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 				sent = fmt.Sprintf("The run stopped after %d of %s", stopped, plural(len(command.Taps), "tap", "taps"))
 			}
 		}
-		response := e.awaitLabel(ctx, previous, request.Expect, expectTimeout,
-			"expect_not_seen", fmt.Sprintf("%s, but %q did not appear.", sent, request.Expect))
+		response := e.await(ctx, previous, Check{Label: request.Expect}, expectTimeout, "expect_not_seen", func(Result) string {
+			return fmt.Sprintf("%s, but %q did not appear.", sent, request.Expect)
+		})
 		if request.Op == "taps" {
 			e.reportTaps(&response, acted.TapsSent, command.Taps, tapped, command.Gap)
 			response.Note = joinNotes(acted.Note, response.Note)
@@ -824,12 +838,14 @@ func (e *Executor) pause(ctx context.Context, limit time.Duration) {
 	}
 }
 
-// awaitLabel reads the screen until the expected label is in a fresh read. A Watcher's quick reads
-// can catch an animation halfway, so with one it also waits for the labelled element to hold still.
-func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected string, timeout time.Duration, code, message string) Response {
+// await reads the screen until what the check describes is in a fresh read. A Watcher's quick reads
+// can catch an animation halfway, so with one it also waits for the found elements to hold still.
+// missed makes the message of a timeout from the last screen. awaitGone is for a check with Gone.
+func (e *Executor) await(ctx context.Context, previous printed, check Check, timeout time.Duration, code string, missed func(Result) string) Response {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last, match Result
+	var matched []Element
 	var readErr error
 	var firstMatch, sameSince time.Time
 	read := false
@@ -838,17 +854,22 @@ func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected st
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
 		if err == nil {
 			last, read = screen, true
+			found, private := check.find(screen)
 			switch {
-			case !hasVisibleLabel(screen, expected):
+			case len(found) == 0 && private:
+				response := failure("password_field", "%q is or may be a password field, so its value can't be compared.", check.Label)
+				response.Result = full(e.publish(screen, previous, ""))
+				return response
+			case len(found) == 0:
 				match = Result{}
 			case !quick:
 				return Response{Result: e.publish(e.holdStill(ctx, screen), previous, "")}
-			case match.Elements != nil && sameElements(visibleLabels(screen, expected), visibleLabels(match, expected)):
+			case match.Elements != nil && sameElements(found, matched):
 				if time.Since(sameSince) >= expectQuiet {
 					return Response{Result: e.publish(e.holdStill(ctx, screen), previous, "")}
 				}
 			default:
-				match, sameSince = screen, time.Now()
+				match, matched, sameSince = screen, found, time.Now()
 				if firstMatch.IsZero() {
 					firstMatch = sameSince
 				}
@@ -871,13 +892,7 @@ func (e *Executor) awaitLabel(ctx context.Context, previous printed, expected st
 	if match.Elements != nil {
 		return Response{Result: e.publish(match, previous, "")}
 	}
-	response := failure(code, "%s", message)
-	if read {
-		response.Result = full(e.publish(last, previous, ""))
-	} else if readErr != nil {
-		response.Failure.Message += fmt.Sprintf(" The screen could not be read: %v", readErr)
-	}
-	return response
+	return e.unmet(previous, last, read, readErr, code, missed(last))
 }
 
 // appIsUp reports whether a screen read after open or relaunch is the app's own UI: not another

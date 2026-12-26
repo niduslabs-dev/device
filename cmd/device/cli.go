@@ -55,6 +55,11 @@ device <id> set appearance light|dark
 device <id> set text-size small|normal|large|accessibility
                                  for the whole device; done puts back what it was
 device <id> wait <label> [--timeout <seconds>]
+                                 until the label is on screen, 10 seconds by default. Or:
+                                   wait Loading --gone               until nothing has this label
+                                   wait 570 --contains               a label or value has this in it
+                                   wait "Wi-Fi" --value on           the element has exactly this value
+                                 --gone and --contains can go together
 device <id> see                  print the whole screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
@@ -101,7 +106,8 @@ func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
 	var expect, owner, timeout, last, port, trace, keep, wait, gap string
-	var frames bool
+	var frames, gone, contains bool
+	var hasValue, waitFlag string
 	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep, hasWait, hasGap bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
@@ -114,7 +120,11 @@ func parse(args []string) (command, error) {
 			parsed.json = true
 		case argument == "--frames":
 			frames = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait" || name == "--gap":
+		case argument == "--gone":
+			gone, waitFlag = true, name
+		case argument == "--contains":
+			contains, waitFlag = true, name
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait" || name == "--gap" || name == "--value":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -142,6 +152,8 @@ func parse(args []string) (command, error) {
 				wait, hasWait = value, true
 			case "--gap":
 				gap, hasGap = value, true
+			case "--value":
+				hasValue, waitFlag = value, name
 			default:
 				expect, hasExpect = value, true
 			}
@@ -158,6 +170,9 @@ func parse(args []string) (command, error) {
 	}
 	if hasGap && (len(words) < 2 || words[0] == "use" || words[1] != "taps") {
 		return parsed, usageError("--gap is only supported for taps")
+	}
+	if waitFlag != "" && (len(words) < 2 || words[1] != "wait" || slices.Contains([]string{"use", "update", trail.Name}, words[0])) {
+		return parsed, usageError(waitFlag + " is only supported for wait. Put -- before text that starts with --")
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
@@ -277,8 +292,12 @@ func parse(args []string) (command, error) {
 			request.Setting, request.Value = rest[0], rest[1]
 		}
 	case "wait":
-		if err = want(1, "wait <label> [--timeout <seconds>]"); err == nil {
+		if err = want(1, "wait <label> [--gone] [--contains] [--value <value>] [--timeout <seconds>]"); err == nil {
 			request.Label, request.Timeout = rest[0], protocol.DefaultWait
+			request.Gone, request.Contains, request.HasValue = gone, contains, hasValue
+			if invalid := request.Validate(); invalid != nil {
+				err = usageError(invalid.Error())
+			}
 		}
 		if err == nil && hasTimeout {
 			seconds, parseErr := strconv.ParseFloat(timeout, 64)
