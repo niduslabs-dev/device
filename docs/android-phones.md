@@ -85,6 +85,11 @@ Set the phone up as in [Setting a phone up](#setting-a-phone-up). Close any emul
     - `dp $id set appearance dark`, then `light`, then `dp $id set text-size accessibility`. Each should show on the phone.
     - Lock the phone. `dp $id set appearance dark` should say it's locked. `dp $id done` should still put back the schedule, its times and the font size.
 
+20. **Quick taps.** Open an app with a number field, such as a calculator or a timer, and focus the field if it has one.
+    - `dp $id taps 4 5 0 1 2 0`, then again with `--gap 30ms`. Every key should land once and in order, and the measured gap should be close to the one asked.
+    - On the phone's own keyboard the keys go by label. The output shouldn't say `sent as key presses` while the keyboard shows its keys.
+    - Lock the phone during a run of 50 taps. It should stop and say after which tap.
+
 ## Checked on a phone
 
 Pixel 7a, Android 17 beta (`lynx_beta`), over USB, 2026-12-18. Passed:
