@@ -611,11 +611,26 @@ func screenText(result protocol.Result) string {
 	if result.Note != "" {
 		fmt.Fprintln(&whole, result.Note)
 	}
-	if len(result.Elements) == 0 {
+	var keys []protocol.Element
+	readable := false
+	for _, element := range result.Elements {
+		switch element.Key {
+		case "":
+			readable = true
+			fmt.Fprintln(&whole, elementLine(element))
+		case protocol.KeyPlain:
+		default:
+			keys = append(keys, element)
+		}
+	}
+	if !readable {
 		fmt.Fprintln(&whole, "(nothing readable on screen)")
 	}
-	for _, element := range result.Elements {
-		fmt.Fprintln(&whole, elementLine(element))
+	if result.Keyboard != "" {
+		fmt.Fprintln(&whole, keyboardLine(result.Keyboard))
+	}
+	for _, key := range keys {
+		fmt.Fprintln(&whole, elementLine(key))
 	}
 	if result.Changes == nil {
 		return whole.String()
@@ -626,27 +641,47 @@ func screenText(result protocol.Result) string {
 		}
 		return diff
 	}
+	if result.Changes.Keyboard == protocol.KeyboardClosed {
+		fmt.Fprintln(&whole, keyboardLine(protocol.KeyboardClosed))
+	}
 	return whole.String()
 }
 
+func keyboardLine(shows string) string { return "keyboard: " + shows }
+
 func changeLines(result protocol.Result) string {
 	changes := result.Changes
-	if len(changes.Added)+len(changes.Changed)+len(changes.Removed) == 0 && !changes.Moved {
-		return "no change\n"
-	}
 	byRef := make(map[string]protocol.Element, len(result.Elements))
 	for _, element := range result.Elements {
 		byRef[element.Ref] = element
 	}
-	var out strings.Builder
+	var out, keys strings.Builder
 	for _, change := range changes.Changed {
-		fmt.Fprintln(&out, "~ "+changedLine(change, byRef[change.Ref]))
+		if element := byRef[change.Ref]; element.Key != protocol.KeyPlain {
+			fmt.Fprintln(&out, "~ "+changedLine(change, element))
+		}
 	}
 	for _, ref := range changes.Added {
-		fmt.Fprintln(&out, "+ "+elementLine(byRef[ref]))
+		switch element := byRef[ref]; element.Key {
+		case "":
+			fmt.Fprintln(&out, "+ "+elementLine(element))
+		case protocol.KeyPlain:
+		default:
+			fmt.Fprintln(&keys, "+ "+elementLine(element))
+		}
 	}
 	for _, element := range changes.Removed {
-		fmt.Fprintln(&out, "- "+elementLine(element))
+		// A keyboard that closed took its keys with it.
+		if element.Key == "" || element.Key != protocol.KeyPlain && changes.Keyboard != protocol.KeyboardClosed {
+			fmt.Fprintln(&out, "- "+elementLine(element))
+		}
+	}
+	if changes.Keyboard != "" {
+		fmt.Fprintln(&out, keyboardLine(changes.Keyboard))
+	}
+	out.WriteString(keys.String())
+	if out.Len() == 0 && !changes.Moved {
+		return "no change\n"
 	}
 	moved := ""
 	if changes.Moved {

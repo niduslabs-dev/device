@@ -97,3 +97,34 @@ func TestSelectionPrintsAfterTheValue(t *testing.T) {
 		}
 	}
 }
+
+func TestTheKeyboardIsOneLine(t *testing.T) {
+	name := protocol.Element{Ref: "e1", Role: "text-field", Label: "Name"}
+	letter := protocol.Element{Ref: "e2", Role: "other", Label: "q", Key: protocol.KeyPlain}
+	enter := protocol.Element{Ref: "e3", Role: "button", Label: "return", Key: protocol.KeyAction}
+	done := protocol.Element{Ref: "e4", Role: "button", Label: "Done", Key: protocol.KeyAction}
+	open, closed := []protocol.Element{name, letter, enter}, []protocol.Element{name}
+	whole := "e1  text-field  \"Name\"\nkeyboard: letters\ne3  button  \"return\"\n"
+	for _, test := range []struct {
+		name    string
+		result  protocol.Result
+		printed string
+	}{
+		{"the whole screen", protocol.Result{Elements: open, Keyboard: "letters"}, whole},
+		{"only a keyboard", protocol.Result{Elements: []protocol.Element{letter}, Keyboard: "letters"}, "(nothing readable on screen)\nkeyboard: letters\n"},
+		{"it came up on Android", protocol.Result{Elements: closed, Keyboard: "up", Changes: &protocol.Changes{Unchanged: 1, Keyboard: "up"}}, "keyboard: up\n  1 unchanged\n"},
+		{"it closed", protocol.Result{Elements: closed, Changes: &protocol.Changes{
+			Unchanged: 1, Removed: []protocol.Element{letter, enter}, Keyboard: protocol.KeyboardClosed,
+		}}, "e1  text-field  \"Name\"\nkeyboard: closed\n"},
+		{"only plain keys changed", protocol.Result{Elements: open, Keyboard: "letters", Changes: &protocol.Changes{
+			Unchanged: 1, Added: []string{"e2"}, Removed: []protocol.Element{letter},
+		}}, "no change\n"},
+		{"another key that acts", protocol.Result{Elements: []protocol.Element{name, letter, done}, Keyboard: "letters", Changes: &protocol.Changes{
+			Unchanged: 1, Added: []string{"e4"}, Removed: []protocol.Element{enter},
+		}}, "- e3  button  \"return\"\n+ e4  button  \"Done\"\n  1 unchanged\n"},
+	} {
+		if got := screenText(test.result); got != test.printed {
+			t.Errorf("%s:\n%s\nwant:\n%s", test.name, got, test.printed)
+		}
+	}
+}

@@ -25,7 +25,9 @@ func (e Element) lineKey() string {
 func addDetails(elements []Element, raw []Element) {
 	groups := map[string][]int{}
 	for index, element := range elements {
-		groups[element.lineKey()] = append(groups[element.lineKey()], index)
+		// A key with the name of a control of the app must not change what the control is called.
+		key := element.Key + "\x00" + element.lineKey()
+		groups[key] = append(groups[key], index)
 	}
 	for _, group := range groups {
 		if len(group) < 2 {
