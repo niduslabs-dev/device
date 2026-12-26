@@ -24,6 +24,9 @@ type Changes struct {
 	Unchanged int       `json:"unchanged"`
 	// Moved is set when an element that kept its ref has another frame.
 	Moved bool `json:"moved,omitempty"`
+	// Keyboard is what the software keyboard shows now, or KeyboardClosed, if that isn't what it showed
+	// before. Its keys are in Added and Removed, with their Key set, but don't count as unchanged or moved.
+	Keyboard string `json:"keyboard,omitempty"`
 }
 
 // Change is an element that kept its ref and reads differently, with what it read before.
@@ -57,6 +60,9 @@ func dialogLabel(elements []Element) string {
 // in doubt is left unpaired, because a paired element keeps its ref. raw and oldRaw are the screens
 // the elements were compacted from, and scrolled is the direction of the scroll or swipe between
 // the two, or empty.
+//
+// The software keyboard's keys are matched apart from the app's elements and say nothing about them:
+// they all change with a tap on shift or in another field.
 func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int {
 	matched := make([]int, len(elements))
 	for index := range matched {
@@ -65,6 +71,56 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 	if len(old) == 0 || len(elements) == 0 || dialogLabel(old) != dialogLabel(elements) {
 		return matched
 	}
+	oldApp, oldPlaces := appOnly(old)
+	app, places := appOnly(elements)
+	for index, from := range matchApp(oldApp, withoutKeys(oldRaw), app, withoutKeys(raw), scrolled) {
+		if from >= 0 {
+			matched[places[index]] = oldPlaces[from]
+		}
+	}
+	if !newScreen(matched, old, elements) {
+		matchKeys(matched, old, elements)
+	}
+	return matched
+}
+
+// appOnly lists the elements that aren't keys of the software keyboard, and where each one was.
+func appOnly(elements []Element) (app []Element, places []int) {
+	for index, element := range elements {
+		if element.Key == "" {
+			app = append(app, element)
+			places = append(places, index)
+		}
+	}
+	return app, places
+}
+
+// matchKeys pairs the software keyboard's keys by name. Only one key has it, so it is the same key
+// wherever the keyboard shows it.
+func matchKeys(matched []int, old, elements []Element) {
+	same := func(a, b Element) bool { return a.Key != "" && b.Key != "" && a.identity() == b.identity() }
+	for index, element := range elements {
+		if element.Key == "" {
+			continue
+		}
+		was, wasCount := only(old, element, same)
+		_, isCount := only(elements, element, same)
+		if wasCount == 1 && isCount == 1 {
+			matched[index] = was
+		}
+	}
+}
+
+// matchApp is matchElements for the app's own elements, on screens without the keyboard's keys.
+func matchApp(old, oldRaw, elements, raw []Element, scrolled string) []int {
+	matched := make([]int, len(elements))
+	for index := range matched {
+		matched[index] = -1
+	}
+	if len(old) == 0 || len(elements) == 0 {
+		return matched
+	}
+	sameTexts := textComparer(oldRaw, raw)
 
 	oldGroups, groups := map[identity][]int{}, map[identity][]int{}
 	for index, element := range old {
@@ -75,7 +131,7 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 	}
 	for index, element := range elements {
 		was, is := oldGroups[element.identity()], groups[element.identity()]
-		if len(was) == 1 && len(is) == 1 && slices.Equal(textsAlong(old[was[0]], oldRaw), textsAlong(element, raw)) {
+		if len(was) == 1 && len(is) == 1 && sameTexts(old[was[0]], element) {
 			matched[index] = was[0]
 		}
 	}
@@ -152,6 +208,10 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 			doubtful = append(doubtful, index)
 		}
 	}
+	if scrolled == "" && !slices.Equal(keyboardFrames(oldRaw), keyboardFrames(raw)) &&
+		(slices.Contains(gone, true) || slices.Contains(fresh, true)) {
+		doubtful = append(doubtful, movedAlone(matched, old, elements)...)
+	}
 	for _, index := range doubtful {
 		matched[index] = -1
 	}
@@ -165,7 +225,7 @@ func matchElements(old, oldRaw, elements, raw []Element, scrolled string) []int 
 
 	// A scroll is still the same screen however little of it is left. Anything else that keeps this
 	// little is another screen, where an element with the same name is another element.
-	if scrolled == "" && newScreen(matched, len(old)) {
+	if scrolled == "" && newScreen(matched, old, elements) {
 		for index := range matched {
 			matched[index] = -1
 		}
@@ -280,14 +340,71 @@ func matchChangedText(matched []int, old, oldRaw, elements, raw []Element) {
 	}
 }
 
-func newScreen(matched []int, oldCount int) bool {
-	kept := 0
-	for _, from := range matched {
-		if from >= 0 {
+// newScreen reports whether too few of the app's elements are paired for the screens to be the same one.
+func newScreen(matched []int, old, elements []Element) bool {
+	kept, before, now := 0, 0, 0
+	for _, element := range old {
+		if element.Key == "" {
+			before++
+		}
+	}
+	for index, element := range elements {
+		if element.Key != "" {
+			continue
+		}
+		now++
+		if matched[index] >= 0 {
 			kept++
 		}
 	}
-	return float64(kept) < newScreenShare*float64(max(oldCount, len(matched)))
+	return float64(kept) < newScreenShare*float64(max(before, now))
+}
+
+// movedAlone lists the paired elements that are in another place with no other one moved the same way.
+// A keyboard that comes or goes moves the app's content together, so one that moved alone can be
+// another row's. One that only got wider or narrower around its middle or from its corner didn't move.
+func movedAlone(matched []int, old, elements []Element) []int {
+	type offset struct{ x, y int }
+	moved := map[offset][]int{}
+	for index, from := range matched {
+		if from < 0 {
+			continue
+		}
+		was, is := old[from], elements[index]
+		by := offset{is.X - was.X, is.Y - was.Y}
+		if by == (offset{}) || by.y == 0 && was.X+was.Width/2 == is.X+is.Width/2 {
+			continue
+		}
+		moved[by] = append(moved[by], index)
+	}
+	var alone []int
+	for _, group := range moved {
+		if len(group) == 1 {
+			alone = append(alone, group...)
+		}
+	}
+	return alone
+}
+
+// textComparer returns a test for two elements having the same texts beside them. The placeholder of a
+// field that stayed in place doesn't count, because it leaves the field's label as text is typed.
+func textComparer(oldRaw, raw []Element) func(before, now Element) bool {
+	var placeholders []string
+	for _, was := range oldRaw {
+		if !isField(roleName(was.Role)) {
+			continue
+		}
+		for _, is := range raw {
+			if was.Role == is.Role && was.ID == is.ID && was.X == is.X && was.Y == is.Y && was.Height == is.Height &&
+				was.Label != is.Label && (placeholderWent(was, is) || placeholderWent(is, was)) {
+				placeholders = append(placeholders, oneLine(was.Label), oneLine(is.Label))
+			}
+		}
+	}
+	return func(before, now Element) bool {
+		isPlaceholder := func(text string) bool { return slices.Contains(placeholders, text) }
+		return slices.Equal(slices.DeleteFunc(textsAlong(before, oldRaw), isPlaceholder), slices.DeleteFunc(textsAlong(now, raw), isPlaceholder))
+	}
 }
 
 // matchDuplicates pairs elements that share their identity with others. They have only their place
@@ -358,6 +475,8 @@ func changesBetween(old, elements []Element, matched []int) *Changes {
 			changes.Changed = append(changes.Changed, Change{
 				Ref: element.Ref, Label: old[from].Label, Value: old[from].Value, Selected: old[from].Selected,
 			})
+		case element.Key != "":
+			continue
 		default:
 			changes.Unchanged++
 		}
