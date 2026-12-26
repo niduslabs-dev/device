@@ -20,6 +20,7 @@
 ### Good to know
 
 - A ref still changes when it isn't certain that it is the same element. That goes for buttons with the same name that the keyboard moved, for one that moved on its own while something else came or went, and for a search whose results replace most of the screen.
+- **Android:** when an open keyboard only changes its keys, such as from letters to numbers, the output still says `no change`.
 - With a session that an older version started, the keys print as before until you run `done` and `use` again.
 - **iOS:** in an app with a native table (`UITableView`), the whole screen can still get new refs when the table scrolls by itself as the keyboard comes up.
 
@@ -29,7 +30,8 @@
   - Buttons were tapped with refs from before typing, on the letters, capitals and numbers keyboards. Each tap hit its own button.
   - Refs of list rows were tapped after the keyboard came up, after it closed and after scrolling. Each hit its own row or was refused.
 - Settings' search on the same simulator: the keyboard is one line, and closing it keeps every ref.
-- Not tested: iPad, and keyboards in other languages.
+- Android emulator, on the same kind of app: old refs of buttons and list rows hit their own control or were refused. In Settings' search, closing the keyboard keeps every ref.
+- Not tested: a real Android phone, iPad, and keyboards in other languages.
 
 
 ## 0.18.2
