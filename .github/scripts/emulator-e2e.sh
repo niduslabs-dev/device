@@ -85,6 +85,11 @@ echo "$out"
 has "(on → off|off → on)" "$out"
 has "unchanged" "$out"
 
+step "quick taps"
+out=$(d taps "$switch:x4" --gap 300ms --json)
+echo "$out"
+jq -e '.taps.taps == 4 and (.taps | has("stopped_after") | not) and .taps.measured_gap_ms >= 290' <<< "$out" >/dev/null || fail "the switch did not get four taps 300 ms apart"
+
 step "type"
 # On a slow emulator the search screen can close again while it loads, and its field moves until
 # it has loaded. type replaces the field's text, so it is safe to try again.

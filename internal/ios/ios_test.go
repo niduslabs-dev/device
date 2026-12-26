@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -185,12 +186,12 @@ func TestAScrollWithPointsGoesToTheRunnerAsASwipe(t *testing.T) {
 		command.Op, command.Direction = test.op, test.direction
 		want := points
 		want.Op, want.Direction = test.wantOp, test.wantDirection
-		if got := forRunner(command); got != want {
+		if got := forRunner(command); !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	}
 	plain := protocol.Command{Op: "scroll", Direction: "down"}
-	if got := forRunner(plain); got != plain {
+	if got := forRunner(plain); !reflect.DeepEqual(got, plain) {
 		t.Fatalf("a scroll without points became %+v", got)
 	}
 	backend, sent := fakeRunner(t)

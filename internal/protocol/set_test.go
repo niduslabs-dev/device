@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestSetSaysWhatIsSetEvenWhenNothingElseChanged(t *testing.T) {
 	if response.Failure != nil || !strings.HasPrefix(response.Note, "Appearance is dark") || response.Changes == nil || response.Elements[0].Ref != ref {
 		t.Fatalf("%+v, %+v", response.Failure, response.Result)
 	}
-	if len(sent) != 1 || sent[0] != (Command{Op: "set", Setting: Appearance, Value: "dark"}) {
+	if len(sent) != 1 || !reflect.DeepEqual(sent[0], Command{Op: "set", Setting: Appearance, Value: "dark"}) {
 		t.Fatalf("sent %+v", sent)
 	}
 }

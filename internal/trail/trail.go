@@ -106,6 +106,13 @@ type Step struct {
 	// Points are where the action touched: one for a tap, two for a gesture.
 	Points [][2]int `json:"points,omitempty"`
 
+	// Taps are the targets of a run of taps, and Gap what was asked for. Taps is left out when a target
+	// was a key of the software keyboard, which sets Keyboard, or wasn't on the screen: such a word
+	// could be part of a text.
+	Taps      []Tap            `json:"taps,omitempty"`
+	Gap       string           `json:"gap,omitempty"`
+	TapResult *protocol.TapRun `json:"tap_result,omitempty"`
+
 	// Printed, Before and After are screen numbers, 0 for none.
 	Printed int `json:"printed,omitempty"`
 	Before  int `json:"before,omitempty"`
@@ -124,6 +131,15 @@ type Step struct {
 	// that isn't saved.
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+// Tap is one target of a run of taps. Target is the word as it was given, or as a ref if its label isn't
+// saved. The point is 0,0 when nothing was sent.
+type Tap struct {
+	Target  string  `json:"target"`
+	Element Element `json:"element"`
+	X       int     `json:"x,omitempty"`
+	Y       int     `json:"y,omitempty"`
 }
 
 // Stopped says that nothing is saved from step Next on, and why.

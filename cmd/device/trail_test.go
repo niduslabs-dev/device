@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -277,6 +278,27 @@ func TestTrailAsJSON(t *testing.T) {
 	}
 }
 
+func TestTrailShowsTaps(t *testing.T) {
+	trailFixture(t)
+	id := reserveApp(t, trailEmulator, "taps")
+	ok(t, id, "see")
+	contains(t, ok(t, id, "taps", "Nothing:x3", "e5", "--gap", "50ms"), "4 taps, gap 50 ms asked, not measured\n")
+	contains(t, ok(t, id, "taps", "Nothing:x3", "--json"), `"taps":{"taps":3,"gap_ms":100,"unmeasured":true}`)
+	fails(t, "nothing was sent", id, "taps", "Nothing", typedText)
+	fails(t, "at most 50 taps", id, "taps", "Nothing:x51")
+	ok(t, id, "done")
+
+	text := ok(t, "trail", "1")
+	matches(t, text,
+		`^  2   \d:\d\d  taps Nothing:x3 e5 --gap 50ms  button "Nothing", button "Nothing"  \(.*s\)\n      4 taps, gap 50 ms asked, not measured$`,
+		`^  3   \d:\d\d  taps Nothing:x3  button`,
+		`^  4   \d:\d\d  taps '<targets left out>'|^  4   \d:\d\d  taps <targets left out>  \(.*s\)\n      FAILED stale_ref$`,
+	)
+	lacks(t, text, typedText)
+	contains(t, ok(t, "trail", "1", "2"), `Element: e5  button  "Nothing"  at 110,230`, "Sent to the device: yes\n")
+	contains(t, ok(t, "trail", "1", "4"), "Elements: left out", "Sent to the device: no\n")
+}
+
 // Steps are lost here by spoiling their lines in the file, because a slow disk can't be had on demand.
 func TestTrailShowsGaps(t *testing.T) {
 	dir := trailFixture(t)
@@ -458,7 +480,7 @@ func TestParseTrail(t *testing.T) {
 		"trail on":                {verb: "trail on"},
 		"trail off android:1.2:3": {verb: "trail off", target: "android:1.2:3"},
 	} {
-		if got, err := parse(strings.Fields(line)); err != nil || got != want {
+		if got, err := parse(strings.Fields(line)); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %+v, %v", line, got, err)
 		}
 	}

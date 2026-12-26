@@ -181,6 +181,50 @@ func TestKeyboardIsNeverSaved(t *testing.T) {
 	}
 }
 
+// A run of taps is saved with its targets, unless one is a keyboard key or a word that isn't on the
+// screen. Those could be a text, so then neither the targets nor their number is saved.
+func TestTapsAreSavedWithoutKeys(t *testing.T) {
+	keyboard := protocol.Element{Role: "keyboard", X: 0, Y: 500, Width: 400, Height: 300, Order: 10, End: 13}
+	key := protocol.Element{Ref: "e5", Role: "other", Label: marker, X: 123, Y: 517, Width: 30, Height: 40, Order: 11, End: 11, Blocks: true}
+	save := protocol.Element{Ref: "e8", Role: "button", Label: "Save", X: 0, Y: 100, Width: 100, Height: 40, Order: 1, End: 1}
+	elements := []protocol.Element{save, keyboard, key}
+	view := &protocol.View{Unit: "point", Raw: elements, Shown: []protocol.Element{save, key}}
+	onSave, onKey := protocol.ObservedTap{Ref: "e8", X: 50, Y: 120}, protocol.ObservedTap{Ref: "e5", X: 138, Y: 537}
+	run := &protocol.TapRun{Taps: 47, GapMS: 100}
+	expect := "Saved"
+	call := func(targets []string, taps ...protocol.ObservedTap) Call {
+		response := protocol.Response{Result: protocol.Result{Note: marker, Taps: run}}
+		if taps == nil {
+			response = protocol.Response{Failure: &protocol.Failure{Code: "stale_ref", Message: marker}}
+		}
+		return Call{
+			Request:  protocol.Request{Op: "taps", Targets: targets, Gap: protocol.DefaultGap, Expect: expect},
+			Response: response,
+			Observed: protocol.Observed{Printed: view, Before: view, After: view, Sent: taps != nil, Taps: taps},
+		}
+	}
+	step, _ := written(t, newFilter(), call([]string{"Save:x46", "e8"}, onSave, onSave))
+	if len(step.Taps) != 2 || step.Taps[0].Target != "Save:x46" || step.Taps[1].X != 50 || step.TapResult != run || step.Keyboard || step.Expect != "Saved" {
+		t.Fatalf("got %+v", step)
+	}
+	expect = marker
+	for name, private := range map[string]Call{
+		"only keys":         call([]string{marker, "e5:x46"}, onKey, onKey),
+		"a key among them":  call([]string{"Save", marker}, onSave, onKey),
+		"unprinted keys":    call([]string{"Save", marker}, onSave, protocol.ObservedTap{X: 138, Y: 537, Key: true}),
+		"not on the screen": call([]string{"Save", marker}),
+	} {
+		step, text := written(t, newFilter(), private)
+		mustLack(t, text, marker)
+		for _, trace := range []string{"138", "537", `"e5"`, "46", "47", `"target"`} {
+			mustLack(t, text, trace)
+		}
+		if step.Keyboard != private.Observed.Sent || step.Code == "" == (private.Response.Failure != nil) {
+			t.Errorf("%s: got %+v", name, step)
+		}
+	}
+}
+
 func TestPointsAndArguments(t *testing.T) {
 	step, _ := written(t, newFilter(), Call{Request: protocol.Request{Op: "swipe", Direction: "up"}, Observed: protocol.Observed{Sent: true, X: 1, Y: 2, X2: 3, Y2: 4}})
 	if len(step.Points) != 2 || step.Points[1] != [2]int{3, 4} || step.Direction != "up" {

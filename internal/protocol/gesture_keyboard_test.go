@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -126,7 +127,7 @@ func TestAGestureWithoutRoomAboveTheKeyboardSendsNothing(t *testing.T) {
 func TestAClosedKeyboardDoesNotMoveAGesture(t *testing.T) {
 	for _, request := range []Request{{Op: "scroll", Direction: "down"}, {Op: "swipe", Direction: "up"}, {Op: "swipe", Direction: "left"}} {
 		response, sent := gestureAfter(t, keyboardScreen(1200), keyboardScreen(0), request, "")
-		if response.Failure != nil || len(sent) != 1 || sent[0] != (Command{Op: request.Op, Direction: request.Direction}) {
+		if response.Failure != nil || len(sent) != 1 || !reflect.DeepEqual(sent[0], Command{Op: request.Op, Direction: request.Direction}) {
 			t.Fatalf("response %+v, sent %+v", response.Failure, sent)
 		}
 	}

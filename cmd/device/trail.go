@@ -299,6 +299,20 @@ func commandText(step trail.Step) string {
 	case "record-stop":
 		words = []string{"record", "stop"}
 		add(step.Path)
+	case "taps":
+		switch {
+		case step.Keyboard:
+			words = append(words, "<keyboard keys>")
+		case len(step.Taps) == 0:
+			words = append(words, "<targets left out>")
+		}
+		for _, tap := range step.Taps {
+			add(tap.Target)
+		}
+		if step.Gap != protocol.DefaultGap.String() {
+			flag("--gap", step.Gap)
+		}
+		flag("--expect", step.Expect)
 	case "type":
 		ref()
 		words = append(words, "<text>")
@@ -332,6 +346,13 @@ func touchedText(step trail.Step) string {
 	var parts []string
 	if step.Element != nil {
 		parts = append(parts, elementName(*step.Element))
+	}
+	if len(step.Taps) > 0 {
+		var names []string
+		for _, tap := range step.Taps {
+			names = append(names, elementName(tap.Element))
+		}
+		parts = append(parts, strings.Join(names, ", "))
 	}
 	if where := pointsText(step.Points); where != "" {
 		parts = append(parts, where)
@@ -388,6 +409,9 @@ func resultLines(record trail.Record, step trail.Step) []string {
 	}
 	if step.FrameTimes != nil {
 		add(step.FrameTimes.Lines())
+	}
+	if step.TapResult != nil {
+		add(step.TapResult.Line())
 	}
 	if step.TraceResult != nil {
 		add(step.TraceResult.Line())
@@ -566,7 +590,18 @@ func stepText(record trail.Record, step trail.Step) string {
 	if _, link := protocol.Scheme(step.App); link {
 		fmt.Fprintln(&out, "  A link is saved without its query, fragment and login, so they may be missing here.")
 	}
+	for _, tap := range step.Taps {
+		line := listedElement(tap.Element)
+		if tap.X != 0 || tap.Y != 0 {
+			line += "  " + pointsText([][2]int{{tap.X, tap.Y}})
+		}
+		fmt.Fprintln(&out, "Element:", line)
+	}
 	switch {
+	case step.Op == "taps" && step.Keyboard:
+		fmt.Fprintln(&out, "Elements: keys of the software keyboard. Which ones, and how many, is never saved.")
+	case step.Op == "taps" && len(step.Taps) == 0:
+		fmt.Fprintln(&out, "Elements: left out, because a target wasn't found on the last printed screen and could be part of a text.")
 	case step.Keyboard:
 		fmt.Fprintln(&out, "Element: a key of the software keyboard. Which one is never saved.")
 	case step.Element != nil:

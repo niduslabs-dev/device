@@ -1,5 +1,48 @@
 # Release notes
 
+## 0.18.0
+
+**Tap several controls quickly in one call with `device <id> taps`.**
+
+### New
+
+- `taps` sends a run of taps with no read in between, for keypads and steppers:
+
+  ```sh
+  device <id> taps 4 5 0 + 1 2 0
+  device <id> taps Delete:x5              # tap it 5 times
+  device <id> taps 4 5 0 Delete:800ms 7   # hold it for 800 ms
+  ```
+
+- Targets are refs or exact labels. Capitals matter.
+- `--gap` sets the time from the start of one tap to the start of the next: 30 to 300 ms, 100 ms by default.
+- `--expect <label>` waits for that label after the last tap.
+- Every target is checked first. If one is wrong, nothing is sent.
+- The screen is printed once, at the end, with the gap that was really measured.
+
+### Fixed
+
+- **Android:** `see` right after an app opens no longer prints controls at the wrong places. It waits for the opening animation.
+
+### Good to know
+
+- One call sends at most 50 taps and takes at most 10 seconds. That counts one gap after each hold, on both platforms. A hold is 100 ms to 10 seconds.
+- **iOS:** `taps` works only in portrait. In landscape it sends nothing and says so. Use `tap` there.
+- **iOS:** a 30 ms gap comes out at about 33 ms. The tap after a hold comes at once.
+- **iOS:** a run can't be stopped once it is sent. If the keypad closes partway, the remaining taps press whatever is there, and a note says so.
+- **Android:** the tap after a hold comes one gap after the finger lifts.
+- **Android:** if the keys move, change or go away, the run stops and says after which tap. The last taps sent may have landed on what replaced the keys.
+- **Android:** the software keyboard's keys work by label, also mixed with an app's own buttons. `see` doesn't list them. A key that opens another page, such as `Symbol keyboard` in Gboard, ends the run. Tap the keys of the new page in the next call. Shift can be repeated.
+- **Android:** if the keyboard is up but hides its keys, as Gboard can on an emulator, they are sent as key presses. A line says "sent as key presses, not touches". This works for single characters and Delete, without holds. To get the full keyboard, turn off **Use stylus to write in text fields** in Gboard's settings, under **Write in text fields**.
+- **Android:** a keyboard that closes partway can take one or two wrong taps at a 30 ms gap before the run stops.
+
+### Tested
+
+- iPhone simulator: gaps of 99 to 101 ms at 100 ms, and 32 to 34 ms at 30 ms. Every key landed once and in order, with up to 50 taps in one run.
+- Android 16 emulator with Gboard: gaps of 100 to 103 ms at 100 ms, and 29 to 34 ms at 30 ms. Every key landed once and in order, on an app's keypad, on Gboard's decimal, PIN and letter keyboards, and as key presses.
+- Not tested: keyboards other than Gboard.
+- Not run on a real phone.
+
 ## 0.17.0
 
 **iPhone sessions no longer record the simulator's screen.**

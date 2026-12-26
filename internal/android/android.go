@@ -171,6 +171,8 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		return protocol.Result{}, a.set(ctx, r.Setting, r.Value)
 	case "stop":
 		return a.stop(ctx, r.App)
+	case "taps":
+		return a.taps(ctx, r.Taps, r.Gap)
 	case "hold":
 		if r.X < 0 || r.Y < 0 {
 			return protocol.Result{}, fmt.Errorf("%w: hold coordinates must be non-negative", protocol.ErrNotSent)

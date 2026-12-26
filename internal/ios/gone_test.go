@@ -134,7 +134,7 @@ func assertStopped(t *testing.T, backend *iosBackend, err, want error) {
 
 func TestRunnerDiesDuringACall(t *testing.T) {
 	for op, want := range map[string]error{
-		"tap": protocol.ErrStoppedDuringAction, "fill": protocol.ErrStoppedDuringAction,
+		"tap": protocol.ErrStoppedDuringAction, "taps": protocol.ErrStoppedDuringAction, "fill": protocol.ErrStoppedDuringAction,
 		"home": protocol.ErrStoppedDuringAction, "snapshot": protocol.ErrBackendStopped,
 	} {
 		t.Run(op, func(t *testing.T) {

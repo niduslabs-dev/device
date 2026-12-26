@@ -86,7 +86,14 @@ type Request struct {
 	// Setting is the device setting to change, and Value what to change it to.
 	Setting string `json:"setting,omitempty"`
 	Value   string `json:"value,omitempty"`
+	// Targets are what a run of taps touches, in order: refs or labels, each with an optional suffix.
+	// Gap is the time from the start of one tap to the start of the next.
+	Targets []string      `json:"targets,omitempty"`
+	Gap     time.Duration `json:"gap,omitempty"`
 }
+
+// onRef reports whether the request is about elements of the last printed screen.
+func (r Request) onRef() bool { return r.Ref != "" || r.Op == "taps" }
 
 // measured reports whether the backend is to leave the app alone for a while after the tap.
 func (r Request) measured() bool { return r.Frames || r.Trace != "" }
@@ -94,7 +101,7 @@ func (r Request) measured() bool { return r.Frames || r.Trace != "" }
 // noKeyboard is what a backend says, as ErrNotSent, when hide-keyboard finds no keyboard up.
 const noKeyboard = "no keyboard is up"
 
-// Command is one operation for a backend: open, relaunch, stop, tap, hold, fill, scroll, swipe, back, hide-keyboard, set,
+// Command is one operation for a backend: open, relaunch, stop, tap, taps, hold, fill, scroll, swipe, back, hide-keyboard, set,
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe or scroll with no points goes across the middle of the screen.
 // Its direction is the finger's, so a swipe up moves the content like a scroll down.
 // Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
@@ -128,6 +135,10 @@ type Command struct {
 	// Setting is a device setting for set to change, and Value one of its SettingValues.
 	Setting string `json:"-"`
 	Value   string `json:"-"`
+	// Taps is a run of taps to send with no read in between, and Gap the time from the start of one to
+	// the start of the next. The result's TapsSent says how it went.
+	Taps []TapPoint    `json:"-"`
+	Gap  time.Duration `json:"-"`
 }
 
 type Element struct {
@@ -172,6 +183,9 @@ type Result struct {
 	Frames *Frames `json:"frames,omitempty"`
 	// Trace is the trace of a tap that asked for one.
 	Trace *Trace `json:"trace,omitempty"`
+	// Taps is the report of a run of taps, made from the TapsSent that a backend returned.
+	Taps     *TapRun  `json:"taps,omitempty"`
+	TapsSent TapsSent `json:"-"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 	// Foreign is set by a snapshot that shows another app than the one opened.
@@ -213,6 +227,24 @@ type Watcher interface {
 	WaitChange(ctx context.Context, limit time.Duration)
 }
 
+// KeyReader is a Backend that leaves the software keyboard's keys out of its snapshots.
+type KeyReader interface {
+	// Keys reads the keyboard as it is now. An error that wraps ErrNoKeyboard means that none is up. It
+	// sends nothing.
+	Keys(context.Context) (Keyboard, error)
+}
+
+// Keyboard is the software keyboard as a KeyReader reads it.
+type Keyboard struct {
+	// Keys are the labelled keys that can be touched.
+	Keys []Element
+	// Editable is set while a text field has the focus, and Letters if that field takes letters.
+	Editable, Letters bool
+}
+
+// ErrNoKeyboard is what a KeyReader returns when no software keyboard is up.
+var ErrNoKeyboard = errors.New(noKeyboard)
+
 func DecodeRequest(reader io.Reader) (Request, error) {
 	var request Request
 	decoder := json.NewDecoder(reader)
@@ -247,6 +279,10 @@ func (r Request) Validate() error {
 	case "tap", "type", "hold":
 		if r.Ref == "" {
 			return fmt.Errorf("%s requires a ref", r.Op)
+		}
+	case "taps":
+		if err := validateTaps(r.Targets, r.Gap); err != nil {
+			return err
 		}
 	case "scroll":
 		if r.Direction != "up" && r.Direction != "down" {
@@ -291,8 +327,8 @@ func (r Request) Validate() error {
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
-	if r.Expect != "" && r.Op != "tap" {
-		return errors.New("--expect is only supported for tap")
+	if r.Expect != "" && r.Op != "tap" && r.Op != "taps" {
+		return errors.New("--expect is only supported for tap and taps")
 	}
 	if r.Frames && r.Op != "tap" {
 		return errors.New("--frames is only supported for tap")
@@ -408,6 +444,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames, Trace: request.Trace}
 	// gestureRef is the element a swipe starts on, if it has one.
 	var gestureRef Element
+	// tapped is the element of each tap of a run.
+	var tapped []Element
 	switch request.Op {
 	case "see":
 		previous := e.last()
@@ -483,8 +521,8 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if !ok {
 			return staleRef(request.Ref)
 		}
-		if request.Expect != "" && hasVisibleLabel(e.screen, request.Expect) {
-			return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect)
+		if refusal, refused := e.expectVisible(request); refused {
+			return refusal
 		}
 		if request.Op == "type" {
 			if field, inside := fieldAround(e.published, element); inside {
@@ -492,10 +530,11 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			}
 		}
 		if request.Op != "type" && showsDialog(e.screen) {
-			var refusal Response
-			if element, refusal, ok = e.inDialog(ctx, element); !ok {
+			found, refusal, ok := e.inDialog(ctx, []Element{element})
+			if !ok {
 				return refusal
 			}
+			element = found[0]
 		}
 		x, y, cover, clear := aim(e.screen.Elements, element, aimMargins[e.screen.FrameUnit])
 		if !clear {
@@ -505,6 +544,16 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		if request.Op == "type" {
 			command.Op = "fill"
 		}
+	case "taps":
+		if refusal, refused := e.expectVisible(request); refused {
+			return refusal
+		}
+		var refusal Response
+		var ok bool
+		if command.Taps, tapped, refusal, ok = e.prepareTaps(ctx, request); !ok {
+			return refusal
+		}
+		command.Gap = request.Gap
 	}
 
 	timeout := actionTimeout
@@ -514,6 +563,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	if request.measured() {
 		timeout = measuredTapTimeout
 	}
+	timeout += TapsLength(command.Taps, command.Gap)
 	previous := e.last()
 	if request.Op == "open" || request.Op == "relaunch" {
 		previous = printed{}
@@ -533,7 +583,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		// The screen may have changed by itself since it was printed. Settling compares with what
 		// is there now, or a slow action's unchanged screen would pass for its result.
 		if current, err := e.readBefore(ctx); err == nil {
-			if request.Ref != "" {
+			if request.onRef() {
 				if refusal, refused := dialogChanged(before, current); refused {
 					return refusal
 				}
@@ -558,8 +608,19 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 		return e.firstScreen(ctx, before, acted.Launch)
 	}
 	if request.Expect != "" {
+		sent := "The tap was sent"
+		if request.Op == "taps" {
+			sent = "The taps were sent"
+			if stopped := acted.TapsSent.StoppedAfter; stopped > 0 {
+				sent = fmt.Sprintf("The run stopped after %d of %s", stopped, plural(len(command.Taps), "tap", "taps"))
+			}
+		}
 		response := e.awaitLabel(ctx, previous, request.Expect, expectTimeout,
-			"expect_not_seen", fmt.Sprintf("The tap was sent, but %q did not appear.", request.Expect))
+			"expect_not_seen", fmt.Sprintf("%s, but %q did not appear.", sent, request.Expect))
+		if request.Op == "taps" {
+			e.reportTaps(&response, acted.TapsSent, command.Taps, tapped, command.Gap)
+			response.Note = joinNotes(acted.Note, response.Note)
+		}
 		response.Frames, response.Trace = acted.Frames, acted.Trace
 		return response
 	}
@@ -579,13 +640,26 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	response := e.settle(ctx, previous, scrolled, before, settleQuiet, wait)
 	response.Frames, response.Trace = acted.Frames, acted.Trace
-	if acted.Note != "" {
-		response.Note = strings.TrimSuffix(acted.Note+"\n"+response.Note, "\n")
+	if request.Op == "taps" {
+		e.reportTaps(&response, acted.TapsSent, command.Taps, tapped, command.Gap)
 	}
+	response.Note = joinNotes(acted.Note, response.Note)
 	if scrolled != "" && response.Failure == nil && openedWindow(before, e.screen) {
 		response.Note = strings.TrimPrefix(response.Note+"\n"+openedNote(request.Op, request.Direction), "\n")
 	}
 	return response
+}
+
+func joinNotes(first, second string) string {
+	return strings.Trim(first+"\n"+second, "\n")
+}
+
+// expectVisible refuses a tap that expects a label which is already there.
+func (e *Executor) expectVisible(request Request) (Response, bool) {
+	if request.Expect == "" || !hasVisibleLabel(e.screen, request.Expect) {
+		return Response{}, false
+	}
+	return failure("expect_already_visible", "%q is already on screen, so nothing was sent. Expect a label that appears after the tap.", request.Expect), true
 }
 
 // openedWindow reports whether a gesture left the same app on another window, such as a row it
@@ -677,27 +751,33 @@ func (e *Executor) holdStill(ctx context.Context, screen Result) Result {
 	return screen
 }
 
-// inDialog finds where a printed element of a system dialog is once the dialog holds still, because
-// a touch at its old place can land on another of the dialog's buttons. It refuses unless the same
-// dialog is up with exactly one element of that role, label and id.
-func (e *Executor) inDialog(ctx context.Context, element Element) (Element, Response, bool) {
+// inDialog finds where printed elements of a system dialog are once the dialog holds still, because
+// a touch at an old place can land on another of the dialog's buttons. It refuses unless the same
+// dialog is up with exactly one element of the role, label and id of each.
+func (e *Executor) inDialog(ctx context.Context, wanted []Element) ([]Element, Response, bool) {
 	screen, err := e.readBefore(ctx)
 	if err != nil {
-		return Element{}, failure("not_sent", "the system dialog could not be read again, so nothing was sent. Run see."), false
+		return nil, failure("not_sent", "the system dialog could not be read again, so nothing was sent. Run see."), false
 	}
 	screen = e.holdStill(ctx, screen)
 	e.observeBefore(screen)
 	elements := compact(screen.Elements)
 	var found []Element
-	for _, now := range elements {
-		if now.Role == element.Role && now.Label == element.Label && now.ID == element.ID {
-			found = append(found, now)
+	for _, element := range wanted {
+		var same []Element
+		for _, now := range elements {
+			if now.Role == element.Role && now.Label == element.Label && now.ID == element.ID {
+				same = append(same, now)
+			}
+		}
+		if len(same) == 1 {
+			same[0].Ref = element.Ref
+			found = append(found, same[0])
 		}
 	}
-	if len(found) == 1 && dialogLabel(elements) == dialogLabel(e.published) {
+	if len(found) == len(wanted) && dialogLabel(elements) == dialogLabel(e.published) {
 		e.screen = screen
-		found[0].Ref = element.Ref
-		return found[0], Response{}, true
+		return found, Response{}, true
 	}
 	message := "the system dialog changed after it was printed, so nothing was sent. This is it now."
 	if !showsDialog(screen) {
@@ -705,7 +785,7 @@ func (e *Executor) inDialog(ctx context.Context, element Element) (Element, Resp
 	}
 	response := failure("not_sent", "%s", message)
 	response.Result = full(e.publish(screen, e.last(), ""))
-	return Element{}, response, false
+	return nil, response, false
 }
 
 // dialogChanged refuses an action on a ref when a system dialog appeared or went away between the

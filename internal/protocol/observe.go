@@ -24,6 +24,16 @@ type Observed struct {
 	// picks them itself.
 	Sent         bool
 	X, Y, X2, Y2 int
+	// Taps is what each of the request's targets stood for, once all of them were found.
+	Taps []ObservedTap
+}
+
+// ObservedTap is an element that a run of taps is about, and the point on it.
+type ObservedTap struct {
+	Ref  string
+	X, Y int
+	// Key is set for a key of the software keyboard that isn't on the printed screen, so has no ref.
+	Key bool
 }
 
 func viewOf(screen Result, shown []Element) *View {

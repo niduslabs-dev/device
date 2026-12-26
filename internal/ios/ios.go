@@ -460,7 +460,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.gone() {
 		return protocol.Result{}, b.goneError(protocol.ErrBackendStopped)
 	}
-	if b.home && (request.Op == "tap" || request.Op == "hold" || request.Op == "fill") && !showsSystemDialog(b.screen) {
+	if b.home && (request.Op == "tap" || request.Op == "taps" || request.Op == "hold" || request.Op == "fill") && !showsSystemDialog(b.screen) {
 		return protocol.Result{}, fmt.Errorf("%w: this is the home screen. Use open <bundle id> to open an app.", protocol.ErrNotSent)
 	}
 	if request.Op == "stop" {
@@ -505,11 +505,13 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if err := ctx.Err(); err != nil {
 		return protocol.Result{}, err
 	}
+	started := time.Now()
 	b.sequence++
 	payload, err := json.Marshal(struct {
 		ID int `json:"id"`
 		protocol.Command
-	}{b.sequence, forRunner(request)})
+		Touches []touch `json:"touches,omitempty"`
+	}{b.sequence, forRunner(request), touches(request.Taps, request.Gap)})
 	if err != nil {
 		return protocol.Result{}, err
 	}
@@ -556,6 +558,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		b.screen = reply.Elements
 	case "tap":
 		reply.Inert = !mightReact(b.screen, request.X, request.Y)
+	case "taps":
+		reply.Inert = !slices.ContainsFunc(request.Taps, func(tap protocol.TapPoint) bool { return mightReact(b.screen, tap.X, tap.Y) })
+		reply.TapsSent = protocol.TapsSent{Unwatched: true, Downs: b.touchTimes(started, len(request.Taps))}
 	case "scroll":
 		reply.Inert = true
 	}

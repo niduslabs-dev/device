@@ -12,6 +12,8 @@ private struct Command: Decodable {
     let text: String?
     let direction: String?
     let idle: Bool?
+    /// The touches of taps, in order.
+    let touches: [BurstTouch]?
 }
 
 private struct Element: Encodable {
@@ -322,6 +324,105 @@ private struct RedactedTyping {
     }
 }
 
+/// One touch of a burst. Times are in seconds, and `at` counts from the start of the event.
+private struct BurstTouch: Decodable {
+    let x: Double
+    let y: Double
+    let at: Double
+    let hold: Double
+}
+
+@objc private protocol TouchPath {
+    @objc(liftUpAtOffset:)
+    func lift(atOffset offset: Double)
+}
+
+/// Sends many touches as one event of XCTest's own, one path for each touch.
+///
+/// The simulator skips the time when no finger is down and rounds a press to whole 60 Hz frames. So a
+/// gap is kept only by a press that lasts until just before the next touch. A press that ends exactly
+/// when the next one starts adds touches nobody asked for.
+private struct TouchBurst {
+    private typealias NamedInit =
+        @convention(c) (Unmanaged<AnyObject>, Selector, NSString, UInt32) -> Unmanaged<AnyObject>?
+    private typealias TouchInit =
+        @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
+
+    private let name = "Tap several"
+    private let app: XCUIApplication
+    private let pathClass: NSObject.Type
+    private let eventClass: NSObject.Type
+    private let initTouch = NSSelectorFromString("initForTouchAtPoint:offset:")
+    private let initEvent = NSSelectorFromString("initWithName:displayID:")
+    private static let signatures = [
+        "initForTouchAtPoint:offset:": "@40@0:8{CGPoint=dd}16d32",
+        "liftUpAtOffset:": "v24@0:8d16",
+    ]
+
+    /// Nil on an Xcode without one of the calls, or with another signature.
+    init?(_ app: XCUIApplication) {
+        guard let pathClass = NSClassFromString("XCPointerEventPath") as? NSObject.Type,
+              let eventClass = NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type,
+              app.responds(to: #selector(TypingTarget.dispatch(_:builder:))),
+              app.responds(to: #selector(TypingTarget.displayID(for:))),
+              eventClass.instancesRespond(to: initEvent),
+              eventClass.instancesRespond(to: #selector(TypingEvent.add(_:))) else { return nil }
+        for (selector, expected) in Self.signatures {
+            guard let method = class_getInstanceMethod(pathClass, NSSelectorFromString(selector)),
+                  let types = method_getTypeEncoding(method), String(cString: types) == expected else { return nil }
+        }
+        self.app = app
+        self.pathClass = pathClass
+        self.eventClass = eventClass
+    }
+
+    /// Returns false, with nothing sent, if the touches could not be made. Once sent, they all land, even
+    /// if this process is killed. Returns about half a second after the last one.
+    func send(_ touches: [BurstTouch]) -> Bool {
+        let paths = touches.compactMap(path)
+        guard paths.count == touches.count else { return false }
+        var sent = false
+        unsafeBitCast(app, to: TypingTarget.self).dispatch(name) { snapshot, _ in
+            let display = unsafeBitCast(app, to: TypingTarget.self).displayID(for: snapshot)
+            guard let event = event(of: paths, on: display) else { return nil }
+            sent = true
+            return event
+        }
+        return sent
+    }
+
+    /// Whether points of the app are also points of the upright screen, which a burst counts in. In
+    /// landscape its touches would land somewhere else.
+    var isUpright: Bool {
+        let key = "interfaceOrientation"
+        let turned: ClosedRange = 2...4
+        if app.responds(to: NSSelectorFromString(key)), let orientation = app.value(forKey: key) as? Int,
+           turned.contains(orientation) { return false }
+        return app.frame.width <= app.frame.height
+    }
+
+    // An init takes over the object from alloc and returns one that the caller owns.
+    private let allocate = NSSelectorFromString("alloc")
+
+    private func path(_ touch: BurstTouch) -> AnyObject? {
+        guard let blank = pathClass.perform(allocate),
+              let make = pathClass.instanceMethod(for: initTouch),
+              let path = unsafeBitCast(make, to: TouchInit.self)(
+                  blank, initTouch, CGPoint(x: touch.x, y: touch.y), touch.at)?.takeRetainedValue() else { return nil }
+        unsafeBitCast(path, to: TouchPath.self).lift(atOffset: touch.at + touch.hold)
+        return path
+    }
+
+    private func event(of paths: [AnyObject], on display: UInt32) -> AnyObject? {
+        guard let blank = eventClass.perform(allocate),
+              let make = eventClass.instanceMethod(for: initEvent),
+              let event = unsafeBitCast(make, to: NamedInit.self)(blank, initEvent, name as NSString, display)?
+                  .takeRetainedValue() else { return nil }
+        for path in paths { unsafeBitCast(event, to: TypingEvent.self).add(path) }
+        return event
+    }
+}
+
 private struct Lease {
     let root: URL
     let connection: Connection
@@ -385,6 +486,8 @@ private final class Session {
         that is or may be a password field, and with this Xcode the text would be written to the simulator's \
         logs, so nothing was typed
         """
+    private let burstTurned = "taps works only in portrait on iOS, and the app is in landscape. Use tap for each one."
+    private let noBurst = "this Xcode has no way to send several taps at once. Use tap for each one."
     private let typedTextLogged = "This Xcode writes typed text to the simulator's logs, this text too."
     /// A swipe up or down with no points covers the middle half of the screen, clear of the edges
     /// that open Notification Center, Control Center, Home or the app switcher.
@@ -445,14 +548,14 @@ private final class Session {
                     readDialog = true
                     return Reply(elements: elements)
                 }
-            case "tap", "hold":
+            case "tap", "taps", "hold":
                 guard readDialog else {
                     return .notSent("a system dialog appeared over the app. Run see, then tap one of its buttons.")
                 }
             default:
                 return .notSent("a system dialog is over the app. Tap one of its buttons first.")
             }
-        } else if readDialog, command.op == "tap" || command.op == "hold" {
+        } else if readDialog, ["tap", "taps", "hold"].contains(command.op) {
             return .notSent("the system dialog is gone. Run see for the screen.")
         }
         if command.op == "snapshot" { readDialog = false }
@@ -495,6 +598,17 @@ private final class Session {
                 place.tap()
             }
             return Reply()
+        case "taps":
+            guard let touches = command.touches, !touches.isEmpty else { return .notSent("taps requires touches") }
+            let target = dialog == nil ? app : springboard
+            let frame = target.frame
+            guard touches.allSatisfy({ frame.contains(CGPoint(x: $0.x, y: $0.y)) }) else {
+                return .notSent("an element is outside the app")
+            }
+            guard let burst = TouchBurst(target) else { return .notSent(noBurst) }
+            guard burst.isUpright else { return .notSent(burstTurned) }
+            try lease.check()
+            return burst.send(touches) ? Reply() : .notSent(noBurst)
         case "hide-keyboard":
             try lease.check()
             return keyboard.hide(in: app)

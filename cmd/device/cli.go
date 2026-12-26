@@ -33,6 +33,13 @@ device <id> open <app or link>   bundle id, package name, or a link such as myap
 device <id> tap <ref> [--expect <label>] [--frames] [--trace <file>]
                                  --frames: how long the app's frames took after the tap (Android)
                                  --trace: save a Perfetto trace of the tap (Android)
+device <id> taps <ref or label>... [--gap <duration>] [--expect <label>]
+                                 tap several controls quickly, with no read in between:
+                                   taps 4 5 0 + 1 2 0
+                                   taps Delete:x5              tap it 5 times
+                                   taps 4 5 0 Delete:800ms 7   hold it for 800 ms
+                                 --gap is from the start of a tap to the start of the next: 30ms to
+                                 300ms, 100ms by default. Up to 50 taps and 10s in one call
 device <id> type <ref> <text>    replace a field's text
 device <id> hold <ref>           long press
 device <id> scroll up|down       scroll and swipe stay above the keyboard
@@ -93,9 +100,9 @@ func usageError(message string) error {
 func parse(args []string) (command, error) {
 	var parsed command
 	var words []string
-	var expect, owner, timeout, last, port, trace, keep, wait string
+	var expect, owner, timeout, last, port, trace, keep, wait, gap string
 	var frames bool
-	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep, hasWait bool
+	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep, hasWait, hasGap bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		name, value, inline := strings.Cut(argument, "=")
@@ -107,7 +114,7 @@ func parse(args []string) (command, error) {
 			parsed.json = true
 		case argument == "--frames":
 			frames = true
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait" || name == "--gap":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -133,6 +140,8 @@ func parse(args []string) (command, error) {
 				keep, hasKeep = value, true
 			case "--wait":
 				wait, hasWait = value, true
+			case "--gap":
+				gap, hasGap = value, true
 			default:
 				expect, hasExpect = value, true
 			}
@@ -146,6 +155,9 @@ func parse(args []string) (command, error) {
 		default:
 			words = append(words, argument)
 		}
+	}
+	if hasGap && (len(words) < 2 || words[0] == "use" || words[1] != "taps") {
+		return parsed, usageError("--gap is only supported for taps")
 	}
 	if len(words) == 0 {
 		parsed.verb = "list"
@@ -217,6 +229,23 @@ func parse(args []string) (command, error) {
 	case "type":
 		if err = want(2, "type <ref> <text>"); err == nil {
 			request.Ref, request.Text = rest[0], rest[1]
+		}
+	case "taps":
+		request.Targets, request.Gap = rest, protocol.DefaultGap
+		if len(rest) == 0 {
+			err = usageError("usage: device <id> taps <ref or label>... [--gap <duration>] [--expect <label>]")
+		}
+		if err == nil && hasGap {
+			var parseErr error
+			// A gap of 0 is out of range, so the request's own check explains it.
+			if request.Gap, parseErr = time.ParseDuration(gap); parseErr != nil {
+				request.Gap = 0
+			}
+		}
+		if err == nil {
+			if invalid := request.Validate(); invalid != nil {
+				err = usageError(invalid.Error())
+			}
 		}
 	case "hold":
 		if err = want(1, "hold <ref>"); err == nil {
@@ -309,8 +338,8 @@ func parse(args []string) (command, error) {
 	default:
 		return parsed, usageError(usage)
 	}
-	if err == nil && hasExpect && parsed.verb != "tap" {
-		err = usageError("--expect is only supported for tap")
+	if err == nil && hasExpect && parsed.verb != "tap" && parsed.verb != "taps" {
+		err = usageError("--expect is only supported for tap and taps")
 	}
 	if err == nil && frames && parsed.verb != "tap" {
 		err = usageError("--frames is only supported for tap")
@@ -551,6 +580,9 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 	}
 	if response.Trace != nil {
 		io.WriteString(stdout, response.Trace.Line())
+	}
+	if response.Taps != nil {
+		io.WriteString(stdout, response.Taps.Line())
 	}
 	if response.Failure != nil {
 		if len(response.Elements) == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -54,7 +55,7 @@ func TestObserved(t *testing.T) {
 				e.Execute(context.Background(), test.request)
 				got := e.Observed()
 				if !observe {
-					if got != (Observed{}) {
+					if !reflect.DeepEqual(got, Observed{}) {
 						t.Fatalf("observed without being asked: %+v", got)
 					}
 					counts[false] = min(app.reads, 1)

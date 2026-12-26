@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,7 @@ func TestHoldAndSwipeGoToTheRef(t *testing.T) {
 		if response := executor.Execute(context.Background(), request); response.Failure != nil {
 			t.Fatal(response.Failure)
 		}
-		if len(backend.sent) != 1 || backend.sent[0] != test.want {
+		if len(backend.sent) != 1 || !reflect.DeepEqual(backend.sent[0], test.want) {
 			t.Fatalf("%s sent %+v, want %+v", request.Op, backend.sent, test.want)
 		}
 	}
@@ -36,7 +37,7 @@ func TestSwipeWithoutARefLeavesThePointsToTheBackend(t *testing.T) {
 	backend := &screenBackend{screen: []Element{{Role: "button", Label: "Row", X: 100, Y: 200, Width: 200, Height: 40}}}
 	executor := &Executor{Backend: backend}
 	executor.Execute(context.Background(), Request{Op: "swipe", Direction: "left"})
-	if len(backend.sent) != 1 || backend.sent[0] != (Command{Op: "swipe", Direction: "left"}) {
+	if len(backend.sent) != 1 || !reflect.DeepEqual(backend.sent[0], Command{Op: "swipe", Direction: "left"}) {
 		t.Fatalf("sent %+v", backend.sent)
 	}
 }

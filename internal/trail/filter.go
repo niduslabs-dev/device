@@ -223,7 +223,14 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 			step.Points = append(step.Points, [2]int{observed.X2, observed.Y2})
 		}
 	}
-	quiet := step.Keyboard || step.App != request.App
+	unsaved := false
+	if request.Op == "taps" {
+		if unsaved = !f.taps(&step, printed, call); unsaved {
+			// The label can hold what the keys typed.
+			step.Expect = ""
+		}
+	}
+	quiet := step.Keyboard || unsaved || step.App != request.App
 	switch request.Op {
 	case "type":
 		quiet = true
@@ -251,6 +258,38 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 		}
 	}
 	return step, printed, before, after
+}
+
+// taps saves the targets of a run of taps, and reports whether it could. How many there were isn't saved
+// either when they were keys of the software keyboard.
+func (f *filter) taps(step *Step, printed *Screen, call Call) bool {
+	request, observed := call.Request, call.Observed
+	step.Gap = request.Gap.String()
+	if printed == nil || len(observed.Taps) != len(request.Targets) {
+		return false
+	}
+	taps := make([]Tap, 0, len(observed.Taps))
+	for index, touched := range observed.Taps {
+		if touched.Key {
+			step.Keyboard = true
+			return false
+		}
+		found := slices.IndexFunc(printed.Elements, func(e Element) bool { return e.Ref == touched.Ref })
+		if found < 0 {
+			step.Keyboard = true
+			return false
+		}
+		tap := Tap{Target: request.Targets[index], Element: printed.Elements[found]}
+		if tap.Element.LeftOut || f.repeats(tap.Target) {
+			tap.Target = touched.Ref + protocol.TapSuffix(tap.Target)
+		}
+		if observed.Sent {
+			tap.X, tap.Y = touched.X, touched.Y
+		}
+		taps = append(taps, tap)
+	}
+	step.Taps, step.TapResult = taps, call.Response.Taps
+	return true
 }
 
 func pointer[T any](value T) *T { return &value }
