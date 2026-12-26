@@ -232,6 +232,9 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 	}
 	quiet := step.Keyboard || unsaved || step.App != request.App
 	switch request.Op {
+	case "wait":
+		// The message repeats what was asked for and the value that was there instead.
+		quiet = !f.check(&step, request, printed, after)
 	case "type":
 		quiet = true
 		// The field may have turned out to be a password field only on a later screen of this step.
@@ -258,6 +261,53 @@ func (f *filter) step(call Call) (step Step, printed, before, after *Screen) {
 		}
 	}
 	return step, printed, before, after
+}
+
+// check saves what a wait looked for, and reports whether it could save all of it. A label is saved
+// like any other. A text or value that was typed could be private, so it is saved only where the
+// screen shows that it isn't.
+func (f *filter) check(step *Step, request protocol.Request, printed, after *Screen) bool {
+	check := request.Check()
+	step.Contains, step.Gone = check.Contains, check.Gone
+	switch {
+	case check.Contains:
+		if !shows(printed, check) && !shows(after, check) {
+			step.Label = ""
+		}
+	case check.Value != "":
+		step.HasValue = pointer("")
+		if step.Label == "" || f.repeats(check.Value) || !ordinaryValue(after, check.Label) {
+			return false
+		}
+		step.HasValue = &check.Value
+	}
+	return step.Label != ""
+}
+
+// shows reports whether the saved part of a screen has the check's text in it.
+func shows(screen *Screen, check protocol.Check) bool {
+	return screen != nil && slices.ContainsFunc(screen.Elements, func(element Element) bool {
+		return check.In(element.Label) || check.In(element.Value)
+	})
+}
+
+// ordinaryValue reports whether the values of the elements with this label are all saved with the
+// screen. An element that isn't a field and has no value may be one whose value a backend held back.
+func ordinaryValue(screen *Screen, label string) bool {
+	if screen == nil {
+		return false
+	}
+	found := false
+	for _, element := range screen.Elements {
+		if element.Label != strings.Join(strings.Fields(label), " ") {
+			continue
+		}
+		if element.LeftOut || element.Value == "" && !protocol.IsField(element.Role) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // taps saves the targets of a run of taps, and reports whether it could. How many there were isn't saved

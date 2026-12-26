@@ -129,6 +129,45 @@ func TestParseWait(t *testing.T) {
 	}
 }
 
+func TestParseWaitChecks(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want protocol.Check
+	}{
+		{[]string{"Loading", "--gone"}, protocol.Check{Label: "Loading", Gone: true}},
+		{[]string{"--contains", "570"}, protocol.Check{Label: "570", Contains: true}},
+		{[]string{"570", "--gone", "--contains", "--timeout", "3"}, protocol.Check{Label: "570", Gone: true, Contains: true}},
+		{[]string{"Total", "--value", "₹570"}, protocol.Check{Label: "Total", Value: "₹570"}},
+		{[]string{"Total", "--value=--5"}, protocol.Check{Label: "Total", Value: "--5"}},
+		{[]string{"e12"}, protocol.Check{Label: "e12"}},
+	} {
+		parsed, err := parse(append([]string{"abc", "wait"}, test.args...))
+		if err != nil || parsed.request.Check() != test.want {
+			t.Errorf("%q: %+v, %v", test.args, parsed.request, err)
+		}
+	}
+	for want, args := range map[string][]string{
+		"--value can't be combined":                 {"abc", "wait", "Total", "--value", "5", "--gone"},
+		"--value can't be combined with --gone":     {"abc", "wait", "Total", "--contains", "--value", "5"},
+		"--value needs a value":                     {"abc", "wait", "Total", "--value"},
+		"--value needs":                             {"abc", "wait", "Total", "--value", ""},
+		"wait requires a label":                     {"abc", "wait", " ", "--gone"},
+		"usage: device <id> wait <label> [--gone]":  {"abc", "wait", "--gone"},
+		"--gone is only supported for wait. Put --": {"abc", "type", "e1", "--gone"},
+		"--value is only supported for wait":        {"abc", "tap", "e1", "--value", "secret"},
+		"--contains is only supported":              {"--contains"},
+		"--gone is only supported":                  {"update", "wait", "--gone"},
+		"--gone is only supported for wait":         {"use", "wait", "--gone", "--as", "x"},
+	} {
+		if _, err := parse(args); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: %v, want %q", args, err, want)
+		}
+	}
+	if parsed, err := parse([]string{"abc", "type", "e1", "--", "--gone"}); err != nil || parsed.request.Text != "--gone" {
+		t.Errorf("%+v, %v", parsed, err)
+	}
+}
+
 func TestIOSNeedsAMac(t *testing.T) {
 	for _, target := range []string{"ios", "IOS:ABC"} {
 		if err := checkHost("linux", target); err == nil || strings.Contains(err.Error(), "\n") {
