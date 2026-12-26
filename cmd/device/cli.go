@@ -61,6 +61,16 @@ device <id> wait <label> [--timeout <seconds>]
                                    wait 570 --contains               a label or value has this in it
                                    wait "Wi-Fi" --value on           the element has exactly this value
                                  --gone and --contains can go together
+device <id> run <file>           run a file of these commands in one call, one on a line without
+                                 "device <id>". A line that starts with # is a comment, and
+                                 run - reads standard input:
+                                   open myapp://home
+                                   tap "Add expense"
+                                   type "Description" "Dinner"
+                                   wait "Saved"
+                                   shot saved.png
+                                 tap, hold and type take a label there. It stops at the first step
+                                 that fails. Up to 200 steps and 10 minutes
 device <id> see                  print the whole screen again
 device <id> shot [path]
 device <id> logs [--last <duration>]   the opened app's logs, the last minute by default
@@ -349,6 +359,12 @@ func parse(args []string) (command, error) {
 		}
 	case "back", "home", "hide-keyboard", "see", "done", "perf":
 		err = want(0, parsed.verb)
+	case "run":
+		if len(rest) != 1 {
+			err = usageError(flowUsage)
+		} else {
+			parsed.target = rest[0]
+		}
 	case "shot":
 		if len(rest) > 1 {
 			err = usageError("usage: device <id> shot [path]")
@@ -467,6 +483,9 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	request := parsed.request
 	var err error
 	switch {
+	case request.Op == "run":
+		request.Steps, err = readFlow(parsed.target, os.Stdin, time.Now())
+		request.Settle = os.Getenv(flowSettle) != ""
 	case request.Op == "shot":
 		request.Path, err = outputPath(request.Path, "device-shot-", ".png", time.Now())
 	case request.Op == "record-start":
@@ -483,6 +502,7 @@ func execute(parsed command, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	finishFlow(&response, request.Steps)
 	if notice := session.WaitingNotice(parsed.id); notice != "" {
 		fmt.Fprintln(stderr, notice)
 	}
@@ -606,6 +626,9 @@ func printResponse(response protocol.Response, stdout, stderr io.Writer) {
 	}
 	if response.Taps != nil {
 		io.WriteString(stdout, response.Taps.Line())
+	}
+	if response.Flow != nil {
+		io.WriteString(stdout, flowLines(response.Flow))
 	}
 	if response.Failure != nil {
 		if len(response.Elements) == 0 {

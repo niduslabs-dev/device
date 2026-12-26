@@ -96,6 +96,10 @@ type Request struct {
 	Contains bool   `json:"contains,omitempty"`
 	Gone     bool   `json:"gone,omitempty"`
 	HasValue string `json:"has_value,omitempty"`
+	// Steps are the lines of a flow, for run. Settle is for measurements only: it makes a flow wait for the
+	// screen to settle after each step, as separate calls do.
+	Steps  []FlowStep `json:"steps,omitempty"`
+	Settle bool       `json:"settle,omitempty"`
 }
 
 // onRef reports whether the request is about elements of the last printed screen.
@@ -199,6 +203,8 @@ type Result struct {
 	// Taps is the report of a run of taps, made from the TapsSent that a backend returned.
 	Taps     *TapRun  `json:"taps,omitempty"`
 	TapsSent TapsSent `json:"-"`
+	// Flow is the report of a run of a flow.
+	Flow *Flow `json:"flow,omitempty"`
 	// Inert is set by an action that had nothing to react to it, so an unchanged screen is expected.
 	Inert bool `json:"-"`
 	// Foreign is set by a snapshot that shows another app than the one opened.
@@ -336,9 +342,16 @@ func (r Request) Validate() error {
 		if err := validateSetting(r.Setting, r.Value); err != nil {
 			return err
 		}
+	case "run":
+		if err := validateFlow(r.Steps); err != nil {
+			return err
+		}
 	case "see", "back", "home", "hide-keyboard", "relaunch", "stop", "record-stop", "perf":
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
+	}
+	if r.Op != "run" && (len(r.Steps) > 0 || r.Settle) {
+		return errors.New("steps are only supported for run")
 	}
 	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
 		return errors.New("--gone, --contains and --value are only supported for wait")
