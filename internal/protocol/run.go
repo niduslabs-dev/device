@@ -32,9 +32,10 @@ type lastAction struct {
 	gesture bool
 	// inert is set when the backend knows that nothing was there to react to it.
 	inert bool
-	// blank is how long a running app may show nothing readable after an open, before that counts as
-	// what the open led to. It is zero for the other actions.
-	blank time.Duration
+	// opened is what an open of a running app opened, and empty for the other actions. reloaded is set
+	// once the app has gone blank for so long that it has reloaded, as in firstScreen.
+	opened   string
+	reloaded bool
 }
 
 // flowRun is one run of a flow.
@@ -114,9 +115,10 @@ func (f *flowRun) lastScreen() Response {
 	if !seen.read {
 		return failure("screen_unread", "Every step was done, but the screen could not be read: %v\nRun see.", seen.err)
 	}
-	blank := f.pending != nil && f.pending.blank > 0 && !seen.screen.Foreign && isBlank(seen.screen)
-	result := full(f.publish(f.holdStill(f.ctx, seen.screen), f.last(), ""))
-	if blank {
+	screen, pending := seen.screen, f.pending
+	loading := pending != nil && pending.opened != "" && !screen.Foreign && !appIsUp(screen) && (pending.reloaded || isBlank(screen))
+	result := full(f.publish(f.holdStill(f.ctx, screen), f.last(), ""))
+	if loading {
 		result.Note = loadingNote
 	}
 	return Response{Result: result}
@@ -206,14 +208,14 @@ func (f *flowRun) untargeted(request Request) Response {
 		if acted.Launch > 0 {
 			// A starting app can show a screen of controls that it then replaces.
 			f.pending = nil
-			response := f.firstScreen(f.ctx, before, acted.Launch, f.blankWait(request.App))
+			response := f.firstScreen(f.ctx, before, acted.Launch, request.App)
 			response.Note = joinNotes(acted.Note, response.Note)
 			return response
 		}
 	}
 	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op), inert: acted.Inert}
 	if opens {
-		f.pending.blank = f.blankWait(request.App)
+		f.pending.opened = request.App
 	}
 	return Response{Result: Result{Note: acted.Note}}
 }
@@ -608,18 +610,26 @@ func (f *flowRun) settled(strict bool) sight {
 		old:  func(Result) bool { return true },
 		find: func(Result) ([]Element, bool) { return nil, true }}
 	pending := f.pending
-	if pending == nil || pending.blank == 0 {
+	if pending == nil || pending.opened == "" {
 		return f.look(want)
 	}
-	left := pending.blank - time.Since(pending.at)
-	want.timeout = max(settleTimeout, left)
+	blank, reloads := f.blankWait(pending.opened)
+	want.timeout = max(settleTimeout, blank-time.Since(pending.at))
 	shown := false
+	var blankSince time.Time
 	want.find = func(screen Result) ([]Element, bool) {
 		if screen.Foreign || !isBlank(screen) {
-			shown = true
+			shown, blankSince = true, time.Time{}
+			return nil, !pending.reloaded || appIsUp(screen) || time.Since(pending.at) >= blank
+		}
+		if !shown && pending.known && wasBlank(pending.before, screen) {
 			return nil, true
 		}
-		return nil, !shown && pending.known && wasBlank(pending.before, screen) || time.Since(pending.at) >= pending.blank
+		if blankSince.IsZero() {
+			blankSince = time.Now()
+		}
+		pending.reloaded = pending.reloaded || reloads && time.Since(blankSince) >= bareQuiet
+		return nil, time.Since(pending.at) >= blank
 	}
 	return f.look(want)
 }

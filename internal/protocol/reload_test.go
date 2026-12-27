@@ -10,7 +10,7 @@ func blankScreen() Result { return screenOf("other", "", false) }
 
 func TestOpenIntoARunningApp(t *testing.T) {
 	const ms = time.Millisecond
-	const limit = 2500 * ms
+	const limit = 5 * time.Second
 	friends := screenOf("button", "Friends", true)
 	splash := screenOf("text", "Welcome", false)
 	dialog := screenOf(systemDialogRole, "Allow notifications?", false)
@@ -22,21 +22,23 @@ func TestOpenIntoARunningApp(t *testing.T) {
 		note     string
 		min, max time.Duration
 	}{
-		{"a reload", friends, []stage{{300 * ms, friends}, {2100 * ms, blankScreen()}, {0, friends}}, "Friends", "", 2100 * ms, 2900 * ms},
-		{"a reload of an app that wasn't printed yet", Result{}, []stage{{2100 * ms, blankScreen()}, {0, friends}}, "Friends", "", 2100 * ms, 2900 * ms},
+		{"a reload", friends, []stage{{300 * ms, friends}, {2100 * ms, blankScreen()}, {0, friends}}, "Friends", "", 2100 * ms, 3300 * ms},
+		{"a reload of an app that wasn't printed yet", Result{}, []stage{{2100 * ms, blankScreen()}, {0, friends}}, "Friends", "", 2100 * ms, 3300 * ms},
 		{"a reload that never finishes", friends, []stage{{200 * ms, friends}, {0, blankScreen()}}, "", loadingNote, limit, limit + 900*ms},
 		{"a reload with a dialog in the middle", friends, []stage{{500 * ms, blankScreen()}, {0, dialog}}, "Allow notifications?", "", 500 * ms, 1800 * ms},
-		{"a blank screen that comes back in two parts", friends, []stage{{1500 * ms, blankScreen()}, {1800 * ms, splash}, {3300 * ms, blankScreen()}, {0, friends}}, "Friends", "", 3300 * ms, 4100 * ms},
-		{"an app that is always blank", blankScreen(), []stage{{0, blankScreen()}}, "", loadingNote, bareQuiet, limit - 300*ms},
-		{"a new screen with only text", friends, []stage{{0, splash}}, "Welcome", loadingNote, bareQuiet, limit - 300*ms},
-		{"the same screen with only text", splash, []stage{{0, splash}}, "Welcome", "", bareQuiet, limit - 300*ms},
+		{"a reload with a splash of text that holds still", friends, []stage{{2000 * ms, blankScreen()}, {4000 * ms, splash}, {0, friends}}, "Friends", "", 4000 * ms, limit},
+		{"a reload that stops at a text", friends, []stage{{2000 * ms, blankScreen()}, {0, splash}}, "Welcome", loadingNote, limit, limit + 900*ms},
+		{"a short blank moment and then only text", friends, []stage{{500 * ms, blankScreen()}, {0, splash}}, "Welcome", loadingNote, 2000 * ms, 2800 * ms},
+		{"an app that is always blank", blankScreen(), []stage{{0, blankScreen()}}, "", loadingNote, bareQuiet, 2200 * ms},
+		{"a new screen with only text", friends, []stage{{0, splash}}, "Welcome", loadingNote, bareQuiet, 2200 * ms},
+		{"the same screen with only text", splash, []stage{{0, splash}}, "Welcome", "", bareQuiet, 2200 * ms},
 		{"a link that changes nothing", friends, []stage{{0, friends}}, "Friends", "", unchangedWait, bareQuiet},
 		{"another screen", splash, []stage{{0, friends}}, "Friends", "", 0, unchangedWait},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			executor := &Executor{Backend: &startingBackend{stages: test.stages}, blankLimit: limit, screen: test.before}
+			executor := &Executor{Backend: &startingBackend{stages: test.stages}, loadLimit: limit, screen: test.before}
 			start := time.Now()
 			response := executor.Execute(t.Context(), Request{Op: "open", App: "app://friends"})
 			took := time.Since(start)
@@ -54,10 +56,12 @@ func TestOpenIntoARunningApp(t *testing.T) {
 	}
 }
 
-func TestABlankScreenIsWaitedForLongerAfterALink(t *testing.T) {
-	executor := &Executor{}
-	if link, app := executor.blankWait("app://friends"), executor.blankWait("com.example.app"); link != blankLinkWait || app != blankAppWait || link >= loadTimeout {
-		t.Fatalf("a link waits %s and an app %s", link, app)
+func TestABlankAppOpenedByNameIsNotWaitedForLong(t *testing.T) {
+	executor := &Executor{Backend: &startingBackend{stages: []stage{{0, blankScreen()}}}, screen: screenOf("button", "Friends", true)}
+	start := time.Now()
+	response := executor.Execute(t.Context(), Request{Op: "open", App: "com.example.game"})
+	if took := time.Since(start); response.Failure != nil || response.Note != loadingNote || took < blankAppWait || took > blankAppWait+time.Second {
+		t.Fatalf("after %s open printed %+v", took, response)
 	}
 }
 
@@ -68,7 +72,8 @@ func reloading(blank time.Duration) *flowApp {
 		if command.Op == "open" {
 			s.later(200*time.Millisecond, blankScreen().Elements...)
 			if blank > 0 {
-				s.later(blank, friends...)
+				s.later(blank, at("text", "Welcome", "", 100))
+				s.later(blank+time.Second, friends...)
 			}
 		}
 		return nil
@@ -93,7 +98,7 @@ func TestAFlowWaitsForAnAppThatReloads(t *testing.T) {
 			response := play(t, s, test.steps...)
 			mustWork(t, response)
 			mustLog(t, s, test.log...)
-			if len(response.Elements) != 2 || response.Note != "" || time.Since(start) < 2*time.Second {
+			if len(response.Elements) != 2 || response.Note != "" || time.Since(start) < 3*time.Second {
 				t.Fatalf("after %s the flow printed %+v", time.Since(start), response)
 			}
 		})
@@ -101,7 +106,7 @@ func TestAFlowWaitsForAnAppThatReloads(t *testing.T) {
 }
 
 func TestAFlowThatEndsOnABlankScreenSaysSo(t *testing.T) {
-	executor := &Executor{Backend: reloading(0), blankLimit: time.Second}
+	executor := &Executor{Backend: reloading(0), loadLimit: 2 * time.Second}
 	response := executor.Execute(t.Context(), steps(Request{Op: "open", App: "app://friends"}))
 	mustWork(t, response)
 	if len(response.Elements) != 0 || response.Note != loadingNote {
