@@ -1,5 +1,47 @@
 # Release notes
 
+## 0.26.0
+
+**A flow can now pick one of several controls with the same label by the text next to it.**
+
+### New
+
+- `--beside` in a flow, for `tap`, `hold` and `type`. If two boxes are both labelled "0", name the person next to the one you want:
+
+  ```
+  type "0" "250" --beside "Vikram"
+  tap "Edit" --beside "Rent"
+  ```
+
+- It takes the exact text of something in the same row as the control. When `see` prints a text in brackets after the label, such as `"0"  ("Vikram")`, that text works.
+- It goes together with `--contains` on `tap` and `hold`.
+- It is checked even when only one control has the label. So a flow never types into Jatin's box because Vikram's has gone from the list.
+
+### Changed
+
+- When a step in a flow stops because several controls have its label, the message now shows the texts beside each one, so you can copy one into `--beside`.
+
+### Fixed
+
+- **Android:** the text in brackets after a label could come from the screen behind an open sheet. It now comes from the control's own row on the sheet.
+
+### Good to know
+
+- Exactly one control may fit. Otherwise nothing is sent, and the message lists what is there.
+- Capital letters count, and part of the text isn't enough.
+- A text above or below the control doesn't count, only one in its row.
+- If two people are side by side in one row, a name fits both controls and the flow stops. If one of the two controls is gone, its name still fits the other one, so don't rely on `--beside` there.
+- It doesn't work for keys of the keyboard or buttons of system dialogs.
+- Outside a flow, use the control's ref. `taps` and `wait` don't take `--beside`.
+- A session started by an older version refuses a flow that uses it, with nothing sent. Run `done` and `use` again.
+
+### Tested
+
+- iPhone 18 Pro simulator and Android emulator, with a small test app that has three rows with the same labels and logs what was really touched. 14 runs on iPhone and 21 on Android, 3 of the iPhone ones and 10 of the Android ones with the final version. Every tap, hold and text reached the right row.
+- After Vikram's row was taken away, typing next to "Vikram" sent nothing in every run.
+- The two boxes for exact amounts in a real app's split sheet, once on each. Nothing was saved.
+- Not tested on a real phone.
+
 ## 0.24.0
 
 **Apps start faster on the iPhone simulator, and you can restart an app straight on the screen a link opens.**
