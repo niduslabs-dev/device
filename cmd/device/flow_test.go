@@ -32,13 +32,13 @@ func TestSplitWords(t *testing.T) {
 }
 
 func TestParseFlow(t *testing.T) {
-	steps, err := parseFlow("\ufeff# A check\r\nopen app://x\r\n\r\n  tap \"Add expense\" --expect Total\r\ntaps 4 5 Delete:x2 --gap 50ms\r\ntype Name \"a # b\"\r\nwait 570 --contains --timeout 20\r\nshot out.png\r\nshot\r\nshot\r\n", time.Now())
+	steps, err := parseFlow("\ufeff# A check\r\nrelaunch app://x\r\n\r\n  tap \"Add expense\" --expect Total\r\ntaps 4 5 Delete:x2 --gap 50ms\r\ntype Name \"a # b\"\r\nwait 570 --contains --timeout 20\r\nshot out.png\r\nshot\r\nshot\r\n", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	path, _ := filepath.Abs("out.png")
 	want := []protocol.FlowStep{
-		{Line: 2, Request: protocol.Request{Op: "open", App: "app://x"}},
+		{Line: 2, Request: protocol.Request{Op: "relaunch", App: "app://x", Link: true}},
 		{Line: 4, Request: protocol.Request{Op: "tap", Label: "Add expense", Expect: "Total"}},
 		{Line: 5, Request: protocol.Request{Op: "taps", Targets: []string{"4", "5", "Delete:x2"}, Gap: 50 * time.Millisecond}},
 		{Line: 6, Request: protocol.Request{Op: "type", Label: "Name", Text: "a # b"}},
@@ -117,6 +117,7 @@ func TestStepTextHidesWhatIsPrivate(t *testing.T) {
 	for text, request := range map[string]protocol.Request{
 		`type "Card number" …`:           {Op: "type", Label: "Card number", Text: "4242"},
 		`open app://x…`:                  {Op: "open", App: "app://x?token=4242"},
+		`relaunch app://x…`:              {Op: "relaunch", App: "app://x?token=4242", Link: true},
 		`wait Total --contains`:          {Op: "wait", Label: "Total", Contains: true},
 		`tap Krrish --contains`:          {Op: "tap", Label: "Krrish", Contains: true},
 		`set appearance dark`:            {Op: "set", Setting: "appearance", Value: "dark"},

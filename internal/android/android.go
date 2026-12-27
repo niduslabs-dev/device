@@ -53,15 +53,12 @@ type androidBackend struct {
 	restoreProblem error
 }
 
-// launchQuiet is how long the first screen of an app that was just started must hold still.
-const launchQuiet = 600 * time.Millisecond
-
 // launched is the result of an open that started the app if it wasn't running.
 func (a *androidBackend) launched(running bool) protocol.Result {
 	if running {
 		return protocol.Result{}
 	}
-	return protocol.Result{Launch: launchQuiet}
+	return protocol.Result{Launch: protocol.LaunchQuiet}
 }
 
 func (a *androidBackend) running(ctx context.Context, app string) bool {
@@ -166,6 +163,9 @@ func (a *androidBackend) call(ctx context.Context, r protocol.Command) (protocol
 		}
 		return a.launched(running), err
 	case "relaunch":
+		if _, isURL := protocol.Scheme(r.App); isURL {
+			return a.relaunchURL(ctx, r.App)
+		}
 		return a.launched(false), a.relaunch(ctx, r.App)
 	case "set":
 		return protocol.Result{}, a.set(ctx, r.Setting, r.Value)
@@ -381,9 +381,49 @@ func packageOf(resolved []byte) string {
 	return name
 }
 
+// viewIntent is the intent for a link. adb joins its arguments into one command line for the device's shell.
+func viewIntent(url string) string {
+	return "-a android.intent.action.VIEW -d '" + strings.ReplaceAll(url, "'", `'\''`) + "'"
+}
+
+// startLink sends an intent for a link and checks that Android took it.
+func (a *androidBackend) startLink(ctx context.Context, intent string) error {
+	started, err := a.run(ctx, "shell", "am start "+intent+" 2>&1")
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(started, []byte("Error")) {
+		return errors.New("Android did not confirm that the link was opened")
+	}
+	return nil
+}
+
+// relaunchURL stops the opened app and starts it with a link. The link goes to that app only, also
+// when others open such links.
+func (a *androidBackend) relaunchURL(ctx context.Context, url string) (protocol.Result, error) {
+	if a.app == "" {
+		return protocol.Result{}, fmt.Errorf("%w: %s", protocol.ErrNotSent, protocol.NoAppForLink)
+	}
+	app, err := a.appFor(ctx, "relaunch", "")
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	intent := viewIntent(url) + " -p " + app
+	resolved, err := a.run(ctx, "shell", "cmd package resolve-activity --brief "+intent)
+	if err != nil {
+		return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+	}
+	if packageOf(resolved) != app {
+		return protocol.Result{}, fmt.Errorf("%w: %s, the app opened in this session, does not open that link", protocol.ErrNotSent, app)
+	}
+	if err := a.forceStop(ctx, app); err != nil {
+		return protocol.Result{}, err
+	}
+	return a.launched(false), a.startLink(ctx, intent)
+}
+
 func (a *androidBackend) openURL(ctx context.Context, url string) (protocol.Result, error) {
-	// adb joins its arguments into one command line for the device's shell.
-	intent := "-a android.intent.action.VIEW -d '" + strings.ReplaceAll(url, "'", `'\''`) + "'"
+	intent := viewIntent(url)
 	resolved, err := a.run(ctx, "shell", "cmd package resolve-activity --brief "+intent)
 	if err != nil {
 		return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
@@ -393,12 +433,8 @@ func (a *androidBackend) openURL(ctx context.Context, url string) (protocol.Resu
 	}
 	app := packageOf(resolved)
 	running := app == "" || a.running(ctx, app)
-	started, err := a.run(ctx, "shell", "am start "+intent+" 2>&1")
-	if err != nil {
+	if err := a.startLink(ctx, intent); err != nil {
 		return protocol.Result{}, err
-	}
-	if bytes.Contains(started, []byte("Error")) {
-		return protocol.Result{}, errors.New("Android did not confirm that the link was opened")
 	}
 	a.app = app
 	return a.launched(running), nil
