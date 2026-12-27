@@ -18,6 +18,8 @@ type startingBackend struct {
 	launch time.Duration
 	stages []stage
 	opened time.Time
+	// before is the screen until the open. Without it the first stage is.
+	before *Result
 }
 
 func (b *startingBackend) Call(_ context.Context, command Command) (Result, error) {
@@ -26,6 +28,9 @@ func (b *startingBackend) Call(_ context.Context, command Command) (Result, erro
 		b.opened = time.Now()
 		return Result{Launch: b.launch}, nil
 	case "snapshot":
+		if b.opened.IsZero() && b.before != nil {
+			return *b.before, nil
+		}
 		for _, stage := range b.stages[:len(b.stages)-1] {
 			if time.Since(b.opened) < stage.until {
 				return stage.screen, nil

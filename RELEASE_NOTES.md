@@ -21,6 +21,14 @@
 - Expo's development launcher, the page where you pick a server, now counts as loading while an app starts. If it is still there after 10 seconds it is printed, with a line that says what it is.
 - When another app is in front after a start, the output now says so. On iOS it no longer says that nothing was sent.
 
+### Fixed
+
+- **Android:** `open` with a link that makes a running app reload returned an empty screen after about 2 seconds, and nothing said so. It now waits for the app's own screen, for up to 15 seconds.
+- An empty screen is never returned without a line that says the app may still be loading. After `open` with an app's name that takes 3 seconds. For an app that draws everything itself, such as a game, it takes 1.5 seconds when the screen was already empty.
+- A new screen with only text on it still comes back after 1.5 seconds, now with that line too.
+- When a link leaves the screen of a running app as it was, the output now says so. On the iPhone simulator an app can keep its old screen for some seconds before it reloads, so that screen may be from before the reload. Wait for a label of the new screen, or use `relaunch` with the link. In a flow this is on the link's own line.
+- That line is missing if the old screen changed by itself in the meantime, or if another app was in front before the link.
+
 ### Good to know
 
 - Use `relaunch <link>` when the app has to start fresh. When it can keep running, `open <link>` is faster.
@@ -38,6 +46,11 @@
 - `relaunch <link>` 10 times on each platform, against `relaunch` and then `open`. iPhone: 8.0 seconds against 8.9, always the right screen. Android emulator: 10.0 against 13.4. It returned the right screen 9 times, and once nothing readable after 15 seconds, with the line that the app may still be loading.
 - With no app opened and with links of another app, on both: nothing was sent and the app stayed open. In a flow, on both.
 - With a stand-in app only: a launcher that stays, a first screen that is soon replaced, a system dialog during the start, another app in front, and a session from an older version.
+- `open` with a link that reloads the same app while it runs, 10 times on each:
+  - Android: 10 of 10 returned the app's own screen, in 7.4 to 9 seconds. The version before returned an empty screen 5 of 5 times. In an earlier run on a busy Mac, 5 of 10 reloads took longer than 15 seconds and came back with the line about loading.
+  - iPhone: `open` returned the old screen each time, and 9 of 10 had the new line. The tenth had a list that changed by itself.
+  - `open` of Settings while it was running takes as long as before on both. A link into a running app takes about 0.2 seconds longer on the iPhone.
+  - Games, a reload that never finishes and a system dialog in the middle were tested with a stand-in app only.
 - Not tested on a real phone.
 
 ## 0.23.0

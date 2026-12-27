@@ -32,6 +32,14 @@ type lastAction struct {
 	gesture bool
 	// inert is set when the backend knows that nothing was there to react to it.
 	inert bool
+	// opened is what an open of a running app opened, and empty for the other actions. reloaded is set
+	// once the app has gone blank for so long that it has reloaded, as in firstScreen.
+	opened   string
+	reloaded bool
+	// reacted is set once a read after the action differs from before.
+	reacted bool
+	// step is the place of the action's step in the flow's report.
+	step int
 }
 
 // flowRun is one run of a flow.
@@ -46,6 +54,7 @@ type flowRun struct {
 	front string
 	// unreadable is set after a stop, which leaves no app to read.
 	unreadable bool
+	report     *Flow
 }
 
 // run runs a flow. ctx stops it before its next step, never in the middle of one.
@@ -58,6 +67,7 @@ func (e *Executor) run(ctx context.Context, request Request) Response {
 	e.inFlow = true
 	defer func() { e.inFlow = false }()
 	report := &Flow{}
+	f.report = report
 	var response Response
 	for _, step := range request.Steps {
 		stepStarted := time.Now()
@@ -111,7 +121,13 @@ func (f *flowRun) lastScreen() Response {
 	if !seen.read {
 		return failure("screen_unread", "Every step was done, but the screen could not be read: %v\nRun see.", seen.err)
 	}
-	return Response{Result: full(f.publish(f.holdStill(f.ctx, seen.screen), f.last(), ""))}
+	screen, pending := seen.screen, f.pending
+	loading := pending != nil && pending.opened != "" && !screen.Foreign && !appIsUp(screen) && (pending.reloaded || isBlank(screen))
+	result := full(f.publish(f.holdStill(f.ctx, screen), f.last(), ""))
+	if loading {
+		result.Note = loadingNote
+	}
+	return Response{Result: result}
 }
 
 // step runs one step. It returns the request as the trail is to have it, with the ref of its target.
@@ -198,12 +214,15 @@ func (f *flowRun) untargeted(request Request) Response {
 		if acted.Launch > 0 {
 			// A starting app can show a screen of controls that it then replaces.
 			f.pending = nil
-			response := f.firstScreen(f.ctx, before, acted.Launch)
+			response := f.firstScreen(f.ctx, before, acted.Launch, request.App)
 			response.Note = joinNotes(acted.Note, response.Note)
 			return response
 		}
 	}
 	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op), inert: acted.Inert}
+	if opens {
+		f.pending.opened, f.pending.step = request.App, len(f.report.Steps)
+	}
 	return Response{Result: Result{Note: acted.Note}}
 }
 
@@ -590,11 +609,35 @@ type sight struct {
 }
 
 // settled looks until the whole screen has settled after the last action, or for settleTimeout. strict asks
-// for more than any change on the screen.
+// for more than any change on the screen. After an open, a blank screen can be an app that reloads, so
+// it is looked at for longer.
 func (f *flowRun) settled(strict bool) sight {
-	return f.look(sought{timeout: settleTimeout, dialog: true, whole: true, loose: !strict,
+	want := sought{timeout: settleTimeout, dialog: true, whole: true, loose: !strict,
 		old:  func(Result) bool { return true },
-		find: func(Result) ([]Element, bool) { return nil, true }})
+		find: func(Result) ([]Element, bool) { return nil, true }}
+	pending := f.pending
+	if pending == nil || pending.opened == "" {
+		return f.look(want)
+	}
+	blank, reloads := f.blankWait(pending.opened)
+	want.timeout = max(settleTimeout, blank-time.Since(pending.at))
+	shown := false
+	var blankSince time.Time
+	want.find = func(screen Result) ([]Element, bool) {
+		if screen.Foreign || !isBlank(screen) {
+			shown, blankSince = true, time.Time{}
+			return nil, !pending.reloaded || appIsUp(screen) || time.Since(pending.at) >= blank
+		}
+		if !shown && pending.known && wasBlank(pending.before, screen) {
+			return nil, true
+		}
+		if blankSince.IsZero() {
+			blankSince = time.Now()
+		}
+		pending.reloaded = pending.reloaded || reloads && time.Since(blankSince) >= bareQuiet
+		return nil, time.Since(pending.at) >= blank
+	}
+	return f.look(want)
 }
 
 // look reads the screen until it has what is sought and that can't be from before the last action.
@@ -609,6 +652,7 @@ func (f *flowRun) look(want sought) sight {
 	var sameSince, heldSince, firstFound, awaySince time.Time
 	_, watcher := f.Backend.(Watcher)
 	had := false
+	defer func() { f.noteSameScreen(seen) }()
 	for {
 		if f.stop.Err() != nil {
 			seen.cancelled = true
@@ -636,6 +680,9 @@ func (f *flowRun) look(want sought) sight {
 				sameSince = readEnd
 			}
 			seen.screen, seen.read = screen, true
+			if f.pending != nil && f.pending.known && !sameElements(screen.Elements, f.pending.before.Elements) {
+				f.pending.reacted = true
+			}
 			still := readStart.Sub(sameSince)
 			now, has := want.find(screen)
 			dialog := showsDialog(screen)
@@ -679,6 +726,22 @@ func (f *flowRun) look(want sought) sight {
 			return seen
 		}
 		f.pause(f.ctx, f.nextLook(want, had, heldSince, sameSince))
+	}
+}
+
+// noteSameScreen says on the line of a link's step that the screen didn't change, once a later step or the
+// end of the flow has looked and still saw the old one.
+func (f *flowRun) noteSameScreen(seen sight) {
+	pending := f.pending
+	if seen.cancelled || !seen.read || pending == nil || pending.opened == "" || !pending.known || pending.reacted || isBlank(seen.screen) {
+		return
+	}
+	if _, link := Scheme(pending.opened); !link || pending.step >= len(f.report.Steps) {
+		return
+	}
+	step := &f.report.Steps[pending.step]
+	if !strings.Contains(step.Note, sameNote) {
+		step.Note = joinNotes(step.Note, sameNote)
 	}
 }
 

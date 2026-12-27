@@ -40,6 +40,9 @@ const (
 	// bareQuiet is how long the screen of an app that was already running must hold still to be
 	// printed when it has no controls.
 	bareQuiet = 1500 * time.Millisecond
+	// blankAppWait is how long an app that was already running may show nothing readable after an open
+	// by its name, which only brings it to the front. A link can make an app reload, so it gets loadTimeout.
+	blankAppWait = 3 * time.Second
 	// unchangedWait is how long a screen must look like it did before an action to count as settled.
 	unchangedWait = time.Second
 	// dialogQuiet is how long a system dialog must read the same before it is printed or touched. A
@@ -662,6 +665,16 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 			before = current
 		}
 	}
+	if _, link := Scheme(request.App); request.Op == "open" && link {
+		// The app may have changed by itself since it was printed, and then its old screen would pass for
+		// what the link led to. A screen that can't be read now, such as with no app open yet, is no reason
+		// to stop. The trail doesn't get this one: it can be another app's.
+		readCtx, cancel := context.WithTimeout(ctx, actionTimeout)
+		if current, err := e.Backend.Call(readCtx, Command{Op: "snapshot", Quick: true}); err == nil {
+			before = current
+		}
+		cancel()
+	}
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
 	acted, err := e.act(actionCtx, command)
 	cancel()
@@ -676,7 +689,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	e.forget()
 	if request.Op == "open" || request.Op == "relaunch" {
-		return e.firstScreen(ctx, before, acted.Launch)
+		return e.firstScreen(ctx, before, acted.Launch, request.App)
 	}
 	if request.Expect != "" {
 		sent := "The tap was sent"
@@ -976,9 +989,31 @@ func showsExpoLauncher(screen Result) bool {
 	})
 }
 
+// isBlank reports whether a screen has nothing to read or touch, as while an app reloads, or for good
+// in an app that draws everything itself.
+func isBlank(screen Result) bool { return len(compact(withoutKeys(screen.Elements))) == 0 }
+
+// blankWait is how long a running app may show a blank screen after an open of target, and reloads
+// whether the open can have made it reload.
+func (e *Executor) blankWait(target string) (wait time.Duration, reloads bool) {
+	if _, link := Scheme(target); link {
+		return cmp.Or(e.loadLimit, loadTimeout), true
+	}
+	return blankAppWait, false
+}
+
+// wasBlank reports whether the screen from before an open is known to have been as blank as this one,
+// so that the open changed nothing.
+func wasBlank(before, screen Result) bool {
+	read := len(before.Elements) > 0 || before.FrameUnit != ""
+	return read && !before.Foreign && isBlank(before) && before.App == screen.App
+}
+
 const (
 	loadingNote  = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
 	launcherNote = "This is Expo's development launcher. The app may still be loading, or its server may be down. Use wait for a label of the app, or see."
+	// sameNote is for a link into a running app. An app can take seconds to start on a reload.
+	sameNote = "The screen is the same as before the link. If the link reloads the app, wait for a label of the new screen, or use relaunch with the link."
 	// notInFront is what a backend says when it can't read the opened app because it isn't in front.
 	notInFront = "the app opened in this session is not in the foreground"
 )
@@ -1000,24 +1035,35 @@ func startNote(screen Result, started bool) string {
 // is how long it must hold still if the app was just started, because a starting app can show a
 // screen of controls that it then replaces. It is zero for an app that was already running. In an app
 // that was just started, Expo's launcher counts as loading until it has been there for launcherWait.
-func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.Duration) Response {
-	limit := loadTimeout
-	if e.loadLimit > 0 {
-		limit = e.loadLimit
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+// An app that was already running and goes blank for bareQuiet after a link has reloaded, so from then
+// on it counts as just started. target is what was opened.
+func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.Duration, target string) Response {
+	blank, reloads := e.blankWait(target)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(e.loadLimit, loadTimeout))
 	defer cancel()
 	launcherLimit := cmp.Or(e.launcherLimit, launcherWait)
 	start := time.Now()
-	quiet := max(launch, settleQuiet)
 	var last Result
-	var sameSince, launcherSince time.Time
+	var sameSince, launcherSince, blankSince time.Time
 	var readErr error
-	read := false
+	read, shown, reacted := false, false, false
 	for ctx.Err() == nil {
 		readStart := time.Now()
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
-		need := quiet
+		empty := err == nil && !screen.Foreign && isBlank(screen)
+		switch {
+		case err != nil:
+		case !empty:
+			blankSince, shown = time.Time{}, shown || !screen.Foreign
+		case blankSince.IsZero():
+			blankSince = readStart
+		}
+		loading := empty && (shown || !wasBlank(before, screen))
+		if loading && reloads && readStart.Sub(blankSince) >= bareQuiet {
+			launch = max(launch, LaunchQuiet)
+		}
+		reacted = reacted || err == nil && !sameElements(screen.Elements, before.Elements)
+		need := max(launch, settleQuiet)
 		launcher := err == nil && launch > 0 && showsExpoLauncher(screen)
 		if launcher && launcherSince.IsZero() {
 			launcherSince = readStart
@@ -1035,10 +1081,18 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
 			bare := launch == 0 && !screen.Foreign
+			if loading {
+				bare = bare && readStart.Sub(blankSince) >= blank
+			}
 			if (up || bare) && held >= need && (changed || time.Since(start) >= unchangedWait) {
 				result := e.publish(e.holdStill(ctx, screen), printed{}, "")
-				if launcher {
+				switch {
+				case launcher:
 					result.Note = launcherNote
+				case !up && (empty || changed):
+					result.Note = loadingNote
+				case reloads && launch == 0 && !reacted:
+					result.Note = sameNote
 				}
 				return Response{Result: result}
 			}
