@@ -132,7 +132,7 @@ func TestWaitChecks(t *testing.T) {
 				if response.Failure == nil || response.Failure.Message != test.want || response.Failure.Code != code {
 					t.Errorf("%s: got %+v, want %s: %s", kind, response.Failure, code, test.want)
 				}
-				if response.Changes != nil || len(response.Elements) != len(compact(test.screen.Elements)) {
+				if response.Changes != nil || len(response.Elements) != len(compact(hidePrivate(test.screen.Elements))) {
 					t.Errorf("%s: the whole screen was not returned: %+v", kind, response.Result)
 				}
 			}

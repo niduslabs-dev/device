@@ -123,6 +123,22 @@ func TestAndroidPasswordFields(t *testing.T) {
 	}
 }
 
+// A password field that can't be edited once had its text as its label.
+func TestAndroidPasswordTextIsNeverALabel(t *testing.T) {
+	for attrs, label := range map[string]string{
+		`password="true"`: "", `password="true" content-desc="PIN"`: "PIN", `editable="true" password="true" hint="PIN"`: "PIN", ``: "",
+	} {
+		elements, err := parseAndroidXML([]byte(`<node class="android.widget.EditText" text="plumvault" ` + attrs + ` bounds="[0,0][10,10]"/>`))
+		if err != nil || len(elements) != 1 || elements[0].Label != label || elements[0].Value != "plumvault" || !elements[0].Secret {
+			t.Errorf("%s: %+v, %v", attrs, elements, err)
+		}
+	}
+	elements, err := parseAndroidXML([]byte(`<node class="android.widget.EditText" text="Fixed" password="false" bounds="[0,0][10,10]"/>`))
+	if err != nil || elements[0].Label != "Fixed" {
+		t.Errorf("an ordinary field: %+v, %v", elements, err)
+	}
+}
+
 func TestAndroidOpensLinks(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "commands")

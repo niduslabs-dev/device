@@ -157,7 +157,7 @@ func (f *flowRun) step(request Request) (Request, Response) {
 		}
 		ctx, cancel := context.WithTimeout(f.ctx, actionTimeout)
 		defer cancel()
-		result, err := f.Backend.Call(ctx, Command{Op: "screenshot", Path: request.Path})
+		result, err := f.call(ctx, Command{Op: "screenshot", Path: request.Path})
 		if err != nil {
 			return request, readFailure(err)
 		}
@@ -678,7 +678,7 @@ func (f *flowRun) look(want sought) sight {
 		quick := watcher && !had
 		readStart := time.Now()
 		ctx, cancel := context.WithDeadline(f.ctx, end)
-		screen, err := f.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
+		screen, err := f.call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
 		cancel()
 		readEnd := time.Now()
 		if err != nil {

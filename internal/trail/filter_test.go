@@ -80,6 +80,20 @@ func TestPasswordFields(t *testing.T) {
 	}
 }
 
+// The executor has already put dots in a password field. What was there still has to go from other texts.
+func TestHiddenTextIsLookedForElsewhere(t *testing.T) {
+	password := secureField("e1", "pw", "•••••••", 10)
+	password.Hidden = protocol.HiddenText(marker)
+	inside := protocol.Element{Ref: "e2", Role: "other", Hidden: protocol.HiddenText("Inside" + marker), X: 20, Y: 15, Width: 50, Height: 20}
+	repeats := protocol.Element{Ref: "e3", Role: "text", Label: "You typed " + marker, X: 10, Y: 200, Width: 300, Height: 20}
+	_, text := written(t, newFilter(), Call{
+		Request:  protocol.Request{Op: "see"},
+		Response: protocol.Response{Result: protocol.Result{Note: "now " + marker}},
+		Observed: protocol.Observed{After: viewOf(password, inside, repeats)},
+	})
+	mustLack(t, text, marker)
+}
+
 func TestTypeWithoutAKnownFieldHasNoLength(t *testing.T) {
 	step, _ := written(t, newFilter(), Call{Request: protocol.Request{Op: "type", Ref: "e9", Text: marker}, Observed: protocol.Observed{Printed: viewOf(field("e1", "a", "", 10))}})
 	if step.Characters != nil {

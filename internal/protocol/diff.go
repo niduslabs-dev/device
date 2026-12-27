@@ -467,13 +467,14 @@ func changesBetween(old, elements []Element, matched []int) *Changes {
 	taken := usedOld(matched, len(old))
 	for index, from := range matched {
 		element := elements[index]
-		switch {
-		case from < 0:
+		if from < 0 {
 			changes.Added = append(changes.Added, element.Ref)
 			continue
+		}
+		switch was := hiddenSince(old[from], element); {
 		case element.Label != old[from].Label || element.Value != old[from].Value || element.Selected != old[from].Selected:
 			changes.Changed = append(changes.Changed, Change{
-				Ref: element.Ref, Label: old[from].Label, Value: old[from].Value, Selected: old[from].Selected,
+				Ref: element.Ref, Label: was.Label, Value: was.Value, Selected: was.Selected,
 			})
 		case element.Key != "":
 			continue
@@ -484,6 +485,12 @@ func changesBetween(old, elements []Element, matched []int) *Changes {
 	}
 	for index, element := range old {
 		if !taken[index] {
+			// A field that became private can have lost its ref.
+			for _, now := range elements {
+				if isField(element.Role) && (element.ID != "" && element.ID == now.ID || element.contains(now) || now.contains(element)) {
+					element = hiddenSince(element, now)
+				}
+			}
 			changes.Removed = append(changes.Removed, element.visible())
 		}
 	}

@@ -206,6 +206,9 @@ type Element struct {
 	// Secret is set by a backend on a password field, and on a field it can't tell from one. iOS says
 	// it with the role instead.
 	Secret bool `json:"-"`
+	// Hidden is what hidePrivate took out of the element, because it is or may be a password. Only the
+	// trail's filter reads it, to leave out repeats of it.
+	Hidden HiddenText `json:"-"`
 	// Seen is set by a backend on an element that a list around it hides in part or whole. The frame
 	// above stays whole, because refs and rows are matched by it and a cut one would change size
 	// with each scroll. Touches go by Seen, and published elements have it as their frame.
@@ -616,7 +619,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 		e.forget()
 		readCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 		defer cancel()
-		screen, err := e.Backend.Call(readCtx, Command{Op: "snapshot"})
+		screen, err := e.call(readCtx, Command{Op: "snapshot"})
 		if err != nil {
 			return readFailure(err)
 		}
@@ -642,7 +645,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 	case "logs":
 		logsCtx, cancel := context.WithTimeout(ctx, logsTimeout)
 		defer cancel()
-		result, err := e.Backend.Call(logsCtx, Command{Op: "logs", Last: request.Last})
+		result, err := e.call(logsCtx, Command{Op: "logs", Last: request.Last})
 		if err != nil {
 			return readFailure(err)
 		}
@@ -650,7 +653,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 	case "perf":
 		perfCtx, cancel := context.WithTimeout(ctx, actionTimeout)
 		defer cancel()
-		result, err := e.Backend.Call(perfCtx, Command{Op: "perf"})
+		result, err := e.call(perfCtx, Command{Op: "perf"})
 		if err != nil {
 			return readFailure(err)
 		}
@@ -658,7 +661,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 	case "react":
 		reactCtx, cancel := context.WithTimeout(ctx, actionTimeout)
 		defer cancel()
-		result, err := e.Backend.Call(reactCtx, Command{Op: "react", Filter: request.Filter, Port: request.Port})
+		result, err := e.call(reactCtx, Command{Op: "react", Filter: request.Filter, Port: request.Port})
 		if err != nil {
 			return readFailure(err)
 		}
@@ -667,7 +670,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 		command.Op = "screenshot"
 		shotCtx, cancel := context.WithTimeout(ctx, actionTimeout)
 		defer cancel()
-		result, err := e.Backend.Call(shotCtx, command)
+		result, err := e.call(shotCtx, command)
 		if err != nil {
 			return readFailure(err)
 		}
@@ -765,7 +768,7 @@ func (e *Executor) execute(ctx context.Context, request Request) Response {
 		// what the link led to. A screen that can't be read now, such as with no app open yet, is no reason
 		// to stop. The trail doesn't get this one: it can be another app's.
 		readCtx, cancel := context.WithTimeout(ctx, actionTimeout)
-		if current, err := e.Backend.Call(readCtx, Command{Op: "snapshot", Quick: true}); err == nil {
+		if current, err := e.call(readCtx, Command{Op: "snapshot", Quick: true}); err == nil {
 			before = current
 		}
 		cancel()
@@ -898,7 +901,7 @@ func staleRef(ref string) Response {
 func (e *Executor) readBefore(ctx context.Context) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
-	screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: true})
+	screen, err := e.call(ctx, Command{Op: "snapshot", Quick: true})
 	if err == nil {
 		e.observeBefore(screen)
 	}
@@ -920,7 +923,7 @@ func (e *Executor) holdStill(ctx context.Context, screen Result) Result {
 	since := time.Now()
 	for ctx.Err() == nil {
 		e.pause(ctx, max(dialogQuiet-time.Since(since), time.Millisecond))
-		next, err := e.Backend.Call(ctx, Command{Op: "snapshot"})
+		next, err := e.call(ctx, Command{Op: "snapshot"})
 		switch {
 		case errors.Is(err, ErrBackendStopped):
 			return screen
@@ -1019,7 +1022,7 @@ func (e *Executor) await(ctx context.Context, previous printed, check Check, tim
 	read := false
 	_, quick := e.Backend.(Watcher)
 	for ctx.Err() == nil {
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
+		screen, err := e.call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
 		if err == nil {
 			last, read = screen, true
 			found, private := check.find(screen)
@@ -1147,7 +1150,7 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	read, shown, reacted := false, false, false
 	for ctx.Err() == nil {
 		readStart := time.Now()
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
+		screen, err := e.call(ctx, Command{Op: "snapshot", Idle: true})
 		empty := err == nil && !screen.Foreign && isBlank(screen)
 		switch {
 		case err != nil:
@@ -1232,7 +1235,7 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 	read := false
 	for ctx.Err() == nil {
 		readStart := time.Now()
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
+		screen, err := e.call(ctx, Command{Op: "snapshot", Idle: true})
 		switch {
 		case err == nil:
 			if !read || !sameElements(screen.Elements, last.Elements) {

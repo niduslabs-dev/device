@@ -57,7 +57,7 @@ func (e *Executor) observeBefore(screen Result) {
 // act hands an action to the backend. An action that may have reached the device counts as sent.
 func (e *Executor) act(ctx context.Context, command Command) (Result, error) {
 	e.observed.X, e.observed.Y, e.observed.X2, e.observed.Y2 = command.X, command.Y, command.X2, command.Y2
-	result, err := e.Backend.Call(ctx, command)
+	result, err := e.call(ctx, command)
 	e.observed.Sent = !errors.Is(err, ErrNotSent) && !errors.Is(err, ErrUnsupported)
 	return result, err
 }

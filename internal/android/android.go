@@ -654,9 +654,15 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 		}
 		edges[index] = value
 	}
+	secret := attrs["password"] == "true"
+	if attrs["password"] == "" && (attrs["editable"] == "true" || strings.Contains(attrs["class"], "EditText")) {
+		// The helper always says it of a field, so this one could be a password.
+		secret = true
+	}
 	label, value := attrs["content-desc"], ""
 	switch {
-	case attrs["editable"] == "true":
+	case attrs["editable"] == "true" || secret && strings.Contains(attrs["class"], "EditText"):
+		// A password field that can't be edited still has its text here, never a name.
 		// A field is named like on iOS: by its description or placeholder, with its text as the value.
 		if label == "" {
 			label = attrs["hint"]
@@ -677,11 +683,6 @@ func androidElement(attrs map[string]string) (protocol.Element, bool) {
 		if selected {
 			value = "selected"
 		}
-	}
-	secret := attrs["password"] == "true"
-	if attrs["password"] == "" && (attrs["editable"] == "true" || strings.Contains(attrs["class"], "EditText")) {
-		// The helper always says it of a field, so this one could be a password.
-		secret = true
 	}
 	if label == "" && attrs["resource-id"] == "" && role == "" {
 		return protocol.Element{}, false

@@ -57,6 +57,7 @@ func (f *filter) screen(view *protocol.View) Screen {
 			f.sawSecret = true
 			remember(f.secretIDs, element.ID)
 			f.secret(element.Value)
+			f.secret(string(element.Hidden))
 		}
 	}
 	ids := map[string]int{}
@@ -80,6 +81,7 @@ func (f *filter) screen(view *protocol.View) Screen {
 		if inPrivate(element) {
 			f.secret(element.Label)
 			f.secret(element.Value)
+			f.secret(string(element.Hidden))
 		}
 	}
 	for _, element := range view.Shown {
@@ -88,7 +90,7 @@ func (f *filter) screen(view *protocol.View) Screen {
 			continue
 		}
 		kept := Element{Element: element.WithSeenFrame()}
-		kept.Order, kept.End, kept.Blocks = 0, 0, false
+		kept.Order, kept.End, kept.Blocks, kept.Hidden = 0, 0, false, ""
 		switch {
 		case inPrivate(element):
 			kept.Label, kept.LeftOut = "", true

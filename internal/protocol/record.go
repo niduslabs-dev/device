@@ -23,7 +23,7 @@ func (e *Executor) record(ctx context.Context, request Request) Response {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, err := e.Backend.Call(ctx, Command{Op: request.Op, Path: request.Path})
+	result, err := e.call(ctx, Command{Op: request.Op, Path: request.Path})
 	switch {
 	case errors.Is(err, ErrBackendStopped):
 		return failure("backend_stopped", "%v", err)

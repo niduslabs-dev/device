@@ -189,7 +189,7 @@ func (e *Executor) awaitGone(ctx context.Context, previous printed, check Check,
 	_, quick := e.Backend.(Watcher)
 	for ctx.Err() == nil {
 		readStart := time.Now()
-		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
+		screen, err := e.call(ctx, Command{Op: "snapshot", Quick: quick, Idle: true})
 		switch {
 		case err == nil:
 			same := read && sameElements(screen.Elements, last.Elements)
