@@ -32,6 +32,9 @@ type lastAction struct {
 	gesture bool
 	// inert is set when the backend knows that nothing was there to react to it.
 	inert bool
+	// blank is how long a running app may show nothing readable after an open, before that counts as
+	// what the open led to. It is zero for the other actions.
+	blank time.Duration
 }
 
 // flowRun is one run of a flow.
@@ -111,7 +114,12 @@ func (f *flowRun) lastScreen() Response {
 	if !seen.read {
 		return failure("screen_unread", "Every step was done, but the screen could not be read: %v\nRun see.", seen.err)
 	}
-	return Response{Result: full(f.publish(f.holdStill(f.ctx, seen.screen), f.last(), ""))}
+	blank := f.pending != nil && f.pending.blank > 0 && !seen.screen.Foreign && isBlank(seen.screen)
+	result := full(f.publish(f.holdStill(f.ctx, seen.screen), f.last(), ""))
+	if blank {
+		result.Note = loadingNote
+	}
+	return Response{Result: result}
 }
 
 // step runs one step. It returns the request as the trail is to have it, with the ref of its target.
@@ -198,12 +206,15 @@ func (f *flowRun) untargeted(request Request) Response {
 		if acted.Launch > 0 {
 			// A starting app can show a screen of controls that it then replaces.
 			f.pending = nil
-			response := f.firstScreen(f.ctx, before, acted.Launch)
+			response := f.firstScreen(f.ctx, before, acted.Launch, f.blankWait(request.App))
 			response.Note = joinNotes(acted.Note, response.Note)
 			return response
 		}
 	}
 	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op), inert: acted.Inert}
+	if opens {
+		f.pending.blank = f.blankWait(request.App)
+	}
 	return Response{Result: Result{Note: acted.Note}}
 }
 
@@ -590,11 +601,27 @@ type sight struct {
 }
 
 // settled looks until the whole screen has settled after the last action, or for settleTimeout. strict asks
-// for more than any change on the screen.
+// for more than any change on the screen. After an open, a blank screen can be an app that reloads, so
+// it is looked at for longer.
 func (f *flowRun) settled(strict bool) sight {
-	return f.look(sought{timeout: settleTimeout, dialog: true, whole: true, loose: !strict,
+	want := sought{timeout: settleTimeout, dialog: true, whole: true, loose: !strict,
 		old:  func(Result) bool { return true },
-		find: func(Result) ([]Element, bool) { return nil, true }})
+		find: func(Result) ([]Element, bool) { return nil, true }}
+	pending := f.pending
+	if pending == nil || pending.blank == 0 {
+		return f.look(want)
+	}
+	left := pending.blank - time.Since(pending.at)
+	want.timeout = max(settleTimeout, left)
+	shown := false
+	want.find = func(screen Result) ([]Element, bool) {
+		if screen.Foreign || !isBlank(screen) {
+			shown = true
+			return nil, true
+		}
+		return nil, !shown && pending.known && wasBlank(pending.before, screen) || time.Since(pending.at) >= pending.blank
+	}
+	return f.look(want)
 }
 
 // look reads the screen until it has what is sought and that can't be from before the last action.

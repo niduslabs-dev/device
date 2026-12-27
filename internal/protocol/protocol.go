@@ -40,6 +40,11 @@ const (
 	// bareQuiet is how long the screen of an app that was already running must hold still to be
 	// printed when it has no controls.
 	bareQuiet = 1500 * time.Millisecond
+	// A running app with nothing readable on screen may be reloading. blankLinkWait is how long that
+	// may last after a link, which can make an app reload, and blankAppWait after an app's name, which
+	// only brings the app to the front.
+	blankLinkWait = 12 * time.Second
+	blankAppWait  = 3 * time.Second
 	// unchangedWait is how long a screen must look like it did before an action to count as settled.
 	unchangedWait = time.Second
 	// dialogQuiet is how long a system dialog must read the same before it is printed or touched. A
@@ -434,6 +439,8 @@ type Executor struct {
 	inFlow bool
 	// loadLimit replaces loadTimeout in tests, and launcherLimit launcherWait.
 	loadLimit, launcherLimit time.Duration
+	// blankLimit replaces blankLinkWait and blankAppWait in tests.
+	blankLimit time.Duration
 }
 
 // printed is a published screen: as the backend read it, and the elements shown with refs.
@@ -676,7 +683,7 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	e.forget()
 	if request.Op == "open" || request.Op == "relaunch" {
-		return e.firstScreen(ctx, before, acted.Launch)
+		return e.firstScreen(ctx, before, acted.Launch, e.blankWait(request.App))
 	}
 	if request.Expect != "" {
 		sent := "The tap was sent"
@@ -976,6 +983,28 @@ func showsExpoLauncher(screen Result) bool {
 	})
 }
 
+// isBlank reports whether a screen has nothing to read or touch, as while an app reloads, or for good
+// in an app that draws everything itself.
+func isBlank(screen Result) bool { return len(compact(withoutKeys(screen.Elements))) == 0 }
+
+// blankWait is how long a running app may show a blank screen after an open of target.
+func (e *Executor) blankWait(target string) time.Duration {
+	if e.blankLimit > 0 {
+		return e.blankLimit
+	}
+	if _, link := Scheme(target); link {
+		return blankLinkWait
+	}
+	return blankAppWait
+}
+
+// wasBlank reports whether the screen from before an open is known to have been as blank as this one,
+// so that the open changed nothing.
+func wasBlank(before, screen Result) bool {
+	read := len(before.Elements) > 0 || before.FrameUnit != ""
+	return read && !before.Foreign && isBlank(before) && before.App == screen.App
+}
+
 const (
 	loadingNote  = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
 	launcherNote = "This is Expo's development launcher. The app may still be loading, or its server may be down. Use wait for a label of the app, or see."
@@ -1000,7 +1029,8 @@ func startNote(screen Result, started bool) string {
 // is how long it must hold still if the app was just started, because a starting app can show a
 // screen of controls that it then replaces. It is zero for an app that was already running. In an app
 // that was just started, Expo's launcher counts as loading until it has been there for launcherWait.
-func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.Duration) Response {
+// blank is how long an app that was already running may show nothing readable before that is printed.
+func (e *Executor) firstScreen(ctx context.Context, before Result, launch, blank time.Duration) Response {
 	limit := loadTimeout
 	if e.loadLimit > 0 {
 		limit = e.loadLimit
@@ -1011,9 +1041,9 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	start := time.Now()
 	quiet := max(launch, settleQuiet)
 	var last Result
-	var sameSince, launcherSince time.Time
+	var sameSince, launcherSince, blankSince time.Time
 	var readErr error
-	read := false
+	read, shown := false, false
 	for ctx.Err() == nil {
 		readStart := time.Now()
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
@@ -1021,6 +1051,14 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 		launcher := err == nil && launch > 0 && showsExpoLauncher(screen)
 		if launcher && launcherSince.IsZero() {
 			launcherSince = readStart
+		}
+		empty := err == nil && !screen.Foreign && isBlank(screen)
+		switch {
+		case err != nil:
+		case !empty:
+			blankSince, shown = time.Time{}, shown || !screen.Foreign
+		case blankSince.IsZero():
+			blankSince = readStart
 		}
 		switch {
 		case err == nil:
@@ -1035,10 +1073,16 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
 			bare := launch == 0 && !screen.Foreign
+			if empty && (shown || !wasBlank(before, screen)) {
+				bare = bare && readStart.Sub(blankSince) >= blank
+			}
 			if (up || bare) && held >= need && (changed || time.Since(start) >= unchangedWait) {
 				result := e.publish(e.holdStill(ctx, screen), printed{}, "")
-				if launcher {
+				switch {
+				case launcher:
 					result.Note = launcherNote
+				case !up && (empty || changed):
+					result.Note = loadingNote
 				}
 				return Response{Result: result}
 			}
