@@ -408,6 +408,22 @@ func TestAnUnansweredTapStopsAFlow(t *testing.T) {
 	}
 }
 
+// The runner answers with an error, and without not_sent, when it sent a touch and doesn't know how it ended.
+func TestATapWithAnErrorIsNotSentAgain(t *testing.T) {
+	backend, runner, _ := stuckBackend(t, "tap")
+	runner.reply = map[string]any{"error": "the simulator did not confirm the tap"}
+	close(runner.free)
+	executor := &protocol.Executor{Backend: backend}
+	step := protocol.FlowStep{Request: protocol.Request{Op: "tap", Label: "Save"}}
+	response := executor.Execute(context.Background(), protocol.Request{Op: "run", Steps: []protocol.FlowStep{step, step}})
+	if response.Failure == nil || response.Failure.Code != "outcome_unknown" {
+		t.Fatalf("%+v", response.Failure)
+	}
+	if taps := slices.DeleteFunc(runner.ops(), func(op string) bool { return op != "tap" }); len(taps) != 1 {
+		t.Fatalf("the runner got %q", runner.ops())
+	}
+}
+
 // slowTaps gives a tap less time than the executor does.
 type slowTaps struct{ *iosBackend }
 

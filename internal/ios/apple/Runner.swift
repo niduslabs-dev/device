@@ -402,6 +402,27 @@ private struct BurstTouch: Decodable {
     func lift(atOffset offset: Double)
 }
 
+/// XCTest's connection to the process that makes the touches.
+@objc private protocol EventSender {
+    @objc(synthesizeEvent:completion:)
+    func synthesize(
+        _ event: AnyObject, completion: @escaping @Sendable @convention(block) (Bool, NSError?) -> Void
+    ) -> AnyObject?
+}
+
+@objc private protocol IdleTarget {
+    @objc(_waitForQuiescenceAsPreEvent:)
+    func waitUntilIdle(beforeEvent: Bool)
+}
+
+/// How an event ended. The answer comes on another thread.
+private nonisolated final class Confirmation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failure: String?
+    func fail(_ reason: String) { lock.withLock { failure = reason } }
+    var reason: String? { lock.withLock { failure } }
+}
+
 /// Sends many touches as one event of XCTest's own, one path for each touch.
 ///
 /// The simulator skips the time when no finger is down and rounds a press to whole 60 Hz frames. So a
@@ -413,7 +434,6 @@ private struct TouchBurst {
     private typealias TouchInit =
         @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
 
-    private let name = "Tap several"
     private let app: XCUIApplication
     private let pathClass: NSObject.Type
     private let eventClass: NSObject.Type
@@ -441,15 +461,69 @@ private struct TouchBurst {
         self.eventClass = eventClass
     }
 
+    /// Whether `sendNow` can be used. False on an Xcode without one of its calls, or with another signature.
+    var canSendNow: Bool {
+        Self.has("XCTRunnerDaemonSession", "sharedSession", "@16@0:8", ofClass: true) &&
+            Self.has("XCTRunnerDaemonSession", "synthesizeEvent:completion:", "@32@0:8@16@?24") &&
+            Self.has("XCUIApplication", "_waitForQuiescenceAsPreEvent:", "v20@0:8B16") &&
+            Self.has("XCUIApplication", "interfaceOrientation", "q16@0:8") &&
+            Self.has("XCUIScreen", "displayID", "q16@0:8")
+    }
+
+    private static func has(_ type: String, _ selector: String, _ expected: String, ofClass: Bool = false) -> Bool {
+        let find = ofClass ? class_getClassMethod : class_getInstanceMethod
+        guard let type = NSClassFromString(type), let method = find(type, NSSelectorFromString(selector)),
+              let types = method_getTypeEncoding(method) else { return false }
+        return String(cString: types) == expected
+    }
+
+    enum Sent {
+        /// Nothing was sent, and nothing will be.
+        case no
+        case yes
+        /// The touch went out, but how it ended is not known. It must not be sent again.
+        case unknown(String)
+    }
+
+    /// Sends one tap without the snapshot of the app that XCTest takes before each of its own events. The
+    /// caller waits until the app is idle before and after it, and knows that the app is upright.
+    func sendNow(at point: CGPoint) -> Sent {
+        guard canSendNow, let touch = path(BurstTouch(x: point.x, y: point.y, at: 0, hold: Self.tapLength)),
+              let display = XCUIScreen.main.value(forKey: "displayID") as? NSNumber,
+              let event = event("Tap", of: [touch], on: display.uint32Value),
+              let connection = NSClassFromString("XCTRunnerDaemonSession") as? NSObject.Type,
+              let sender = connection.perform(NSSelectorFromString("sharedSession"))?.takeUnretainedValue()
+        else { return .no }
+        let ended = XCTestExpectation(description: "the tap ended")
+        let confirmation = Confirmation()
+        _ = unsafeBitCast(sender, to: EventSender.self).synthesize(event) { landed, error in
+            if !landed { confirmation.fail(error?.localizedDescription ?? "no reason given") }
+            ended.fulfill()
+        }
+        guard XCTWaiter().wait(for: [ended], timeout: Self.confirmationLimit) == .completed else {
+            return .unknown("the simulator did not confirm the tap")
+        }
+        return confirmation.reason.map { .unknown("the simulator reported a problem with the tap: \($0)") } ?? .yes
+    }
+
+    /// How long XCTest's own tap presses.
+    private static let tapLength: TimeInterval = 0.05
+    private static let confirmationLimit: TimeInterval = 10
+
+    func waitUntilIdle(beforeEvent: Bool) {
+        unsafeBitCast(app, to: IdleTarget.self).waitUntilIdle(beforeEvent: beforeEvent)
+    }
+
     /// Returns false, with nothing sent, if the touches could not be made. Once sent, they all land, even
     /// if this process is killed. Returns about half a second after the last one.
     func send(_ touches: [BurstTouch]) -> Bool {
         let paths = touches.compactMap(path)
         guard paths.count == touches.count else { return false }
+        let name = "Tap several"
         var sent = false
         unsafeBitCast(app, to: TypingTarget.self).dispatch(name) { snapshot, _ in
             let display = unsafeBitCast(app, to: TypingTarget.self).displayID(for: snapshot)
-            guard let event = event(of: paths, on: display) else { return nil }
+            guard let event = event(name, of: paths, on: display) else { return nil }
             sent = true
             return event
         }
@@ -459,11 +533,17 @@ private struct TouchBurst {
     /// Whether points of the app are also points of the upright screen, which a burst counts in. In
     /// landscape its touches would land somewhere else.
     var isUpright: Bool {
-        let key = "interfaceOrientation"
         let turned: ClosedRange = 2...4
-        if app.responds(to: NSSelectorFromString(key)), let orientation = app.value(forKey: key) as? Int,
-           turned.contains(orientation) { return false }
+        if let orientation, turned.contains(orientation) { return false }
         return app.frame.width <= app.frame.height
+    }
+
+    /// Whether the screen is upright now. It asks the simulator each time, and an unknown answer is a no.
+    var isPortrait: Bool { orientation == UIInterfaceOrientation.portrait.rawValue }
+
+    private var orientation: Int? {
+        let key = "interfaceOrientation"
+        return app.responds(to: NSSelectorFromString(key)) ? app.value(forKey: key) as? Int : nil
     }
 
     // An init takes over the object from alloc and returns one that the caller owns.
@@ -478,7 +558,7 @@ private struct TouchBurst {
         return path
     }
 
-    private func event(of paths: [AnyObject], on display: UInt32) -> AnyObject? {
+    private func event(_ name: String, of paths: [AnyObject], on display: UInt32) -> AnyObject? {
         guard let blank = eventClass.perform(allocate),
               let make = eventClass.instanceMethod(for: initEvent),
               let event = unsafeBitCast(make, to: NamedInit.self)(blank, initEvent, name as NSString, display)?
@@ -595,6 +675,9 @@ private final class Session {
         that is or may be a password field, and with this Xcode the text would be written to the simulator's \
         logs, so nothing was typed
         """
+    private let notInFront = "the app opened in this session is not in the foreground"
+    private let dialogAppeared = "a system dialog appeared over the app. Run see, then tap one of its buttons."
+    private let dialogGone = "the system dialog is gone. Run see for the screen."
     private let burstTurned = "taps works only in portrait on iOS, and the app is in landscape. Use tap for each one."
     private let noBurst = "this Xcode has no way to send several taps at once. Use tap for each one."
     private let typedTextLogged = "This Xcode writes typed text to the simulator's logs, this text too."
@@ -610,6 +693,10 @@ private final class Session {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// Whether the last snapshot was of a system dialog, which is what a tap's point refers to.
     private var readDialog = false
+    /// The app or SpringBoard as the last snapshot showed it, which is what a tap's point refers to.
+    private var lastRead: (target: XCUIApplication, frame: CGRect)?
+    /// The frame of the whole upright screen, once it is known.
+    private var uprightScreen: CGRect?
     /// Where the last tap landed in the app, until something else moves the screen.
     private var lastTap: CGPoint?
     /// How long the keyboard may take to come back.
@@ -624,6 +711,7 @@ private final class Session {
         if command.op == "reset" {
             keyboard.show()
             app = nil
+            lastRead = nil
             readDialog = false
             lastTap = nil
             IdleWait.isRestless = false
@@ -640,6 +728,7 @@ private final class Session {
             guard let bundle = command.app, !bundle.isEmpty else { return .notSent("attach requires an app bundle identifier") }
             let target = XCUIApplication(bundleIdentifier: bundle)
             app = target
+            lastRead = nil
             return Reply(foreground: target.state == .runningForeground)
         }
         if command.op == "open" {
@@ -653,6 +742,7 @@ private final class Session {
             IdleWait.isRestless = false
             target.activate()
             app = target
+            lastRead = nil
             lastTap = nil
             return Reply(cold: cold)
         }
@@ -661,13 +751,14 @@ private final class Session {
             XCUIDevice.shared.press(.home)
             // The home screen belongs to SpringBoard, so the next reads are of it until an app is opened.
             app = springboard
+            lastRead = nil
             readDialog = false
             return Reply()
         }
         guard let app else { return .notSent("open an app first") }
         let dialog = systemDialog()
         guard dialog != nil || app.state == .runningForeground else {
-            return .notSent("the app opened in this session is not in the foreground")
+            return .notSent(notInFront)
         }
         if let dialog {
             switch command.op {
@@ -678,13 +769,13 @@ private final class Session {
                 }
             case "tap", "taps", "hold":
                 guard readDialog else {
-                    return .notSent("a system dialog appeared over the app. Run see, then tap one of its buttons.")
+                    return .notSent(dialogAppeared)
                 }
             default:
                 return .notSent("a system dialog is over the app. Tap one of its buttons first.")
             }
         } else if readDialog, ["tap", "taps", "hold"].contains(command.op) {
-            return .notSent("the system dialog is gone. Run see for the screen.")
+            return .notSent(dialogGone)
         }
         if command.op == "snapshot" { readDialog = false }
         if ["swipe", "scroll", "back", "fill"].contains(command.op) { lastTap = nil }
@@ -713,6 +804,7 @@ private final class Session {
                 return try fill(command.text ?? "", at: point, in: app)
             }
             let target = dialog == nil ? app : springboard
+            if command.op == "tap", let reply = try quickTap(at: point, in: target, dialog: dialog != nil) { return reply }
             let frame = target.frame
             guard frame.contains(point) else {
                 return .notSent("the element is outside the app")
@@ -790,6 +882,42 @@ private final class Session {
         }
     }
 
+    /// Taps without XCTest's own snapshot, which is most of a tap's time in an app with a large screen. Nil
+    /// means that nothing was sent and XCTest has to make the tap: it works out where a point is on a screen
+    /// that isn't upright, or in an app that doesn't fill it.
+    private func quickTap(at point: CGPoint, in target: XCUIApplication, dialog: Bool) throws -> Reply? {
+        guard let lastRead, lastRead.target === target, lastRead.frame.contains(point),
+              let burst = TouchBurst(target), burst.canSendNow else { return nil }
+        try lease.check()
+        let start = Date()
+        burst.waitUntilIdle(beforeEvent: true)
+        if Date().timeIntervalSince(start) > idleThreshold {
+            // The screen may have changed meanwhile.
+            guard (systemDialog() != nil) == dialog else { return .notSent(dialog ? dialogGone : dialogAppeared) }
+        }
+        guard dialog || target.state == .runningForeground else { return .notSent(notInFront) }
+        if !dialog { noteTap(at: point, in: target) }
+        try lease.check()
+        // Asked last, because the screen can turn between the read and the tap.
+        guard lastRead.frame == upright(), burst.isPortrait else { return nil }
+        switch burst.sendNow(at: point) {
+        case .no: return nil
+        case .unknown(let reason): return Reply(error: reason)
+        case .yes:
+            burst.waitUntilIdle(beforeEvent: false)
+            return Reply()
+        }
+    }
+
+    /// The frame of the whole screen, or nil if it was never seen upright.
+    private func upright() -> CGRect? {
+        if uprightScreen == nil {
+            let frame = springboard.frame
+            if frame.width <= frame.height { uprightScreen = frame }
+        }
+        return uprightScreen
+    }
+
     /// Brings a hidden keyboard back once another field has the focus, or none. XCTest lists the hidden
     /// keyboard, below the screen, for as long as any field has the focus.
     private func showKeyboardIfFocusMoved(in app: XCUIApplication) throws {
@@ -863,6 +991,7 @@ private final class Session {
             return nil
         }
         let screen = springboard.frame
+        lastRead = (springboard, screen)
         var elements = [Element(systemDialog: snapshot.label, frame: snapshot.frame.intersection(screen).integral)]
         var order = 0
         appendChildren(of: snapshot, on: screen, in: Window(area: screen), order: &order, to: &elements)
@@ -985,6 +1114,7 @@ private final class Session {
 
     private func read(_ app: XCUIApplication) throws -> Reply {
         let snapshot = try app.snapshot()
+        lastRead = (app, snapshot.frame)
         var elements: [Element] = []
         var order = 0
         appendChildren(of: snapshot, on: snapshot.frame, in: Window(area: snapshot.frame), order: &order, to: &elements)
