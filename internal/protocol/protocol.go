@@ -667,10 +667,13 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	if _, link := Scheme(request.App); request.Op == "open" && link {
 		// The app may have changed by itself since it was printed, and then its old screen would pass for
-		// what the link led to. A screen that can't be read now, such as with no app open yet, is no reason to stop.
-		if current, err := e.readBefore(ctx); err == nil {
+		// what the link led to. A screen that can't be read now, such as with no app open yet, is no reason
+		// to stop. The trail doesn't get this one: it can be another app's.
+		readCtx, cancel := context.WithTimeout(ctx, actionTimeout)
+		if current, err := e.Backend.Call(readCtx, Command{Op: "snapshot", Quick: true}); err == nil {
 			before = current
 		}
+		cancel()
 	}
 	actionCtx, cancel := context.WithTimeout(ctx, timeout)
 	acted, err := e.act(actionCtx, command)

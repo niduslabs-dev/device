@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.24.0
+
+### Fixed
+
+- **Android:** `open` with a link that makes a running app reload returned an empty screen after about 2 seconds, and nothing said so. It now waits for the app's own screen, for up to 15 seconds.
+- An empty screen is never returned without a line that says the app may still be loading. After `open` with an app's name that takes 3 seconds. For an app that draws everything itself, such as a game, it takes 1.5 seconds when the screen was already empty.
+- A new screen with only text on it still comes back after 1.5 seconds, now with that line too.
+- When a link leaves the screen of a running app as it was, the output now says so. On the iPhone simulator an app can keep its old screen for some seconds before it reloads, so that screen may be from before the reload. Wait for a label of the new screen, or use `relaunch` with the link. In a flow this is on the link's own line.
+- That line is missing if the old screen changed by itself in the meantime, or if another app was in front before the link.
+
+### Tested
+
+- One real app in development, on an iPhone 18 Pro simulator and an Android emulator, with a link that reloads it, 10 times each.
+- Android: 10 of 10 returned the app's own screen, in 7.4 to 9 seconds. The version before returned an empty screen 5 of 5 times. In an earlier run on a busy Mac, 5 of 10 reloads took longer than 15 seconds and came back with the line about loading.
+- iPhone: `open` returned the old screen each time, and 9 of 10 had the new line. The tenth had a list that changed by itself.
+- `open` of Settings while it was running takes as long as before on both. A link into a running app takes about 0.2 seconds longer on the iPhone.
+- Games, a reload that never finishes and a system dialog in the middle were tested with a stand-in app only.
+- Not tested on a real phone.
+
 ## 0.23.0
 
 **A flow can now tap a row by part of its label, so it still works when an amount in the label changes.**
