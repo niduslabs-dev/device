@@ -142,6 +142,34 @@ out=$(d see)
 echo "$out"
 has '= "battery"' "$out"
 
+step "the focus after type"
+touch_mode() { adb -s "$serial" shell dumpsys window | grep -q 'mInTouchMode=true'; }
+"$(dirname "$0")/../fixtures/focus/build.sh" "$work/focus" >/dev/null
+d install "$work/focus/focus.apk" >/dev/null
+form=dev.niduslabs.focusform
+# A new screen after each type: out of touch mode, Android would give its first field the focus by itself.
+for run in 1 2 3; do
+    d relaunch "$form" >/dev/null
+    out=$(d see)
+    has '"Focus: none"' "$out"
+    d type "$(ref '.label == "First"')" "a$run" >/dev/null
+    has '"Focus: First"' "$(d see)"
+    d type "$(ref '.label == "Second"')" "b$run" >/dev/null
+    out=$(d see)
+    has '"Focus: Second"' "$out"
+    has '= "b'"$run"'"' "$out"
+    touch_mode || fail "the device is not in touch mode after type"
+done
+# Focusing Second here would give First the focus for a moment, so it only gets its text.
+d relaunch "$form" >/dev/null
+d type "$(ref '.label == "Second"')" "alone" >/dev/null
+out=$(d see)
+echo "$out"
+has '= "alone"' "$out"
+has '"No problem"' "$out"
+d stop "$form" >/dev/null
+adb -s "$serial" uninstall "$form" >/dev/null
+
 step "scroll and swipe with the keyboard up"
 hard_keyboard=$(adb -s "$serial" shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')
 adb -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1

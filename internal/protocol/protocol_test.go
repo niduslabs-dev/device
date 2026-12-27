@@ -95,6 +95,7 @@ func TestMutationsDispatchOnce(t *testing.T) {
 	}{
 		{name: "tap lost", request: Request{Op: "tap"}, err: errors.New("lost response"), code: "outcome_unknown"},
 		{name: "type lost", request: Request{Op: "type", Text: "secret"}, err: errors.New("lost response"), code: "outcome_unknown"},
+		{name: "type into a field that was replaced", request: Request{Op: "type", Text: "secret"}, err: fmt.Errorf("%w: the field went away", ErrNotTyped), code: "not_typed"},
 		{name: "scroll lost", request: Request{Op: "scroll", Direction: "down"}, err: errors.New("lost response"), code: "outcome_unknown"},
 		{name: "back withheld", request: Request{Op: "back"}, err: fmt.Errorf("%w: no Back button", ErrNotSent), code: "not_sent", keepsRefs: true},
 		{name: "type unsupported", request: Request{Op: "type"}, err: ErrUnsupported, code: "unsupported", keepsRefs: true},

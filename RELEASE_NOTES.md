@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.27.0
+
+**On Android, `type` now focuses the field first, so search suggestions and anything else an app shows on focus appear.**
+
+### Changed
+
+- **Android:** `type` gives the field the focus and then sets its text. You no longer have to tap a search field first to see its suggestions.
+- **Android:** the field you were in before loses the focus, as it does when a person moves on. That can start a check of that field, or save it.
+- **Android:** if the app opens its keyboard when the field gets the focus, the printed screen says `keyboard: up`.
+
+### New
+
+- **Android:** the error `not_typed`. The field got the focus, but then it was replaced or became another field, or the app stopped answering. No text was typed. Run `see`, then type again.
+
+### Good to know
+
+- When no field has the focus yet and another text field comes before yours on the screen, `type` sets the text without the focus, as before. Android would otherwise focus that first field for a moment, and a form could say that it is required. If you need what the app shows on focus, tap the field first.
+- `type` doesn't open the keyboard by itself. Web pages and Compose apps often open it when a field gets the focus.
+- A field that can't take the focus gets its text as before.
+- If an app replaces the field a moment after it got the focus, the text goes with the old field. The printed screen shows the new, empty one. Type again.
+- The iPhone simulator works as before.
+
+### Tested
+
+- Android 16 emulator, with small test apps: ordinary, password, search and Compose fields, a web page, and fields that move, are replaced, refuse the focus or freeze the app.
+- 20 times in a row, two new screens opened after a `type`. None of the 40 had a field with the focus or a keyboard up.
+- A real app's search field showed its suggestions without a tap before.
+- Not tested yet on Android 13 or on a real phone.
+
 ## 0.25.0
 
 **A flow can now pick one of several controls with the same label by the text next to it.**

@@ -1,7 +1,9 @@
 package dev.niduslabs.device;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Instrumentation;
 import android.app.UiAutomation;
+import android.content.pm.PackageManager;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -42,7 +44,9 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Reads the screen and sends input for the Device CLI. Run with app_process as the shell user.
@@ -66,15 +70,16 @@ import java.util.concurrent.TimeoutException;
  *       run stopped early, why
  *   <li>refresh-rate: the display's current rate in Hz
  *   <li>hold X Y: a long press
- *   <li>text X Y TEXT: replaces the text of the field at that point. TEXT is base64 of UTF-8, or -
- *       for none
+ *   <li>text X Y TEXT: gives the field at that point the focus, if it doesn't have it, and replaces
+ *       its text. TEXT is base64 of UTF-8, or - for none
  *   <li>back
  *   <li>hide-keyboard: Back, only while a keyboard is up
  *   <li>swipe X1 Y1 X2 Y2 MS
  * </ul>
  *
  * <p>The answer is "ok ID LENGTH", "err ID LENGTH" or, for input that was never sent, "unsent ID
- * LENGTH", then a newline and LENGTH bytes. The process exits when stdin closes.
+ * LENGTH", then a newline and LENGTH bytes. For text it can also be "untyped ID LENGTH": the field was
+ * given the focus and no text. The process exits when stdin closes.
  *
  * <p>With "phone" as the second argument, reads and input are refused while the screen is off or
  * locked, and the request "check" answers whether they would be.
@@ -102,6 +107,23 @@ public final class Helper {
     /** A run stops once the app has held it up for this long in all. */
     private static final long BEHIND_CAP_MS = 3000;
 
+    /** An action that fails after this long had no answer. Android gives up on one after 5 s. */
+    private static final long FROZEN_MS = 4000;
+
+    private static final String TOUCH_MODE_PERMISSION = "android.permission.MODIFY_TOUCH_MODE_STATE";
+
+    /** How long the end of the session waits for a field that is being typed into. */
+    private static final long EXIT_CAP_MS = 2000;
+
+    /** Held while a field is given the focus and its text, and until touch mode is back. */
+    private static final ReentrantLock typing = new ReentrantLock();
+
+    /** Whether giving a field the focus may have ended touch mode, or still may once a frozen app goes on. */
+    private static volatile boolean touchModeOwed;
+
+    /** Whether the app answered after it was asked to focus a field, so it is done with that. */
+    private boolean appAnswered;
+
     /** Counts accessibility events. Guarded by eventLock. */
     private long events;
 
@@ -120,6 +142,13 @@ public final class Helper {
     /** Thrown when a request fails before any input was sent. */
     private static final class Unsent extends Exception {
         Unsent(String message) {
+            super(message);
+        }
+    }
+
+    /** Thrown when a field was given the focus and its text was then not set. */
+    private static final class Untyped extends Exception {
+        Untyped(String message) {
             super(message);
         }
     }
@@ -180,6 +209,13 @@ public final class Helper {
                         }
                     }
                 } catch (IOException ignored) {
+                }
+                try {
+                    typing.tryLock(EXIT_CAP_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                if (touchModeOwed) {
+                    touchModeOn();
                 }
                 Runtime.getRuntime().halt(0);
             }
@@ -256,6 +292,9 @@ public final class Helper {
         } catch (Unsent error) {
             status = "unsent";
             body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
+        } catch (Untyped error) {
+            status = "untyped";
+            body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
         } catch (Refused error) {
             status = "refused";
             body = String.valueOf(error.getMessage()).getBytes(StandardCharsets.UTF_8);
@@ -271,6 +310,9 @@ public final class Helper {
 
     private String perform(String[] fields) throws Exception {
         String op = fields.length > 1 ? fields[1] : "";
+        if (touchModeOwed) {
+            touchModeOn();
+        }
         switch (op) {
             case "check":
                 usableForInput();
@@ -1052,6 +1094,7 @@ public final class Helper {
 
     private void setText(int x, int y, String encoded) throws Exception {
         AccessibilityNodeInfo field;
+        boolean focus;
         Bundle arguments = new Bundle();
         try {
             String text = "";
@@ -1060,11 +1103,15 @@ public final class Helper {
             }
             arguments.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            usableForInput();
+            // Before the wait, so that a change of touch mode is over when the screen is read.
+            boolean canRestore = touchModeOn();
             idle();
             usableForInput();
             AccessibilityNodeInfo root = root();
             sameDialog(root);
             field = editableAt(root, x, y, 0);
+            focus = canRestore && field != null && !field.isFocused() && field.isFocusable() && !focusesAnotherFirst(root, field);
         } catch (Unsent error) {
             throw error;
         } catch (Exception error) {
@@ -1073,9 +1120,133 @@ public final class Helper {
         if (field == null || !field.isEnabled()) {
             throw new Unsent("that ref is not one editable field");
         }
+        if (!focus) {
+            setText(field, arguments);
+            return;
+        }
+        typing.lock();
+        try {
+            touchModeOwed = true;
+            appAnswered = false;
+            focus(field);
+            setText(field, arguments);
+        } finally {
+            if (touchModeOn() && appAnswered) {
+                touchModeOwed = false;
+            }
+            typing.unlock();
+        }
+    }
+
+    private static void setText(AccessibilityNodeInfo field, Bundle arguments) {
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
             throw new IllegalStateException("the field did not confirm the new text");
         }
+    }
+
+    /**
+     * Whether asking for the focus would give it to another text field for a moment. ACTION_FOCUS ends touch
+     * mode, and if nothing has the focus then, Android first gives it to the first control that takes it. A
+     * form can answer the blur that follows with an error about a field that nobody touched.
+     */
+    private static boolean focusesAnotherFirst(AccessibilityNodeInfo root, AccessibilityNodeInfo field) {
+        if (root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null) {
+            return false;
+        }
+        AccessibilityNodeInfo first = firstFocusable(root, 0);
+        return first != null && first.isEditable() && !first.equals(field);
+    }
+
+    /**
+     * The first control in the tree that takes the focus and has none inside it that does. One that is
+     * scrolled out of sight counts, because Android gives it the focus too.
+     */
+    private static AccessibilityNodeInfo firstFocusable(AccessibilityNodeInfo node, int depth) {
+        int count = depth < MAX_DEPTH ? node.getChildCount() : 0;
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            AccessibilityNodeInfo found = child == null ? null : firstFocusable(child, depth + 1);
+            if (found != null) {
+                return found;
+            }
+        }
+        return node.isFocusable() && node.isEnabled() ? node : null;
+    }
+
+    /**
+     * Puts the device in touch mode, its normal state, which ACTION_FOCUS ends. Out of it, the next screen that
+     * opens gives its first field the focus by itself. False if this Android doesn't let the helper do that.
+     */
+    private static boolean touchModeOn() {
+        try {
+            // Without the permission the call below does nothing and doesn't say so.
+            Object binder =
+                    Class.forName("android.os.ServiceManager")
+                            .getMethod("getService", String.class)
+                            .invoke(null, "activity");
+            Object activities =
+                    Class.forName("android.app.IActivityManager$Stub")
+                            .getMethod("asInterface", android.os.IBinder.class)
+                            .invoke(null, binder);
+            Object permission =
+                    Class.forName("android.app.IActivityManager")
+                            .getMethod("checkPermission", String.class, int.class, int.class)
+                            .invoke(activities, TOUCH_MODE_PERMISSION, Process.myPid(), Process.myUid());
+            if (!permission.equals(PackageManager.PERMISSION_GRANTED)) {
+                return false;
+            }
+            new Instrumentation().setInTouchMode(true);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            return false;
+        }
+    }
+
+    /**
+     * Gives a field the input focus, as a tap on it would, so the app shows what it shows on focus. A field
+     * that refuses is left as it is. The app can move, change or replace the field meanwhile, so this
+     * returns only if the node still stands for the field that was picked.
+     */
+    private void focus(AccessibilityNodeInfo field) throws Untyped {
+        String identity = fieldIdentity(field);
+        String text = String.valueOf(field.getText());
+        Rect place = new Rect();
+        field.getBoundsInScreen(place);
+        long asked = SystemClock.uptimeMillis();
+        boolean accepted = field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        if (!accepted && SystemClock.uptimeMillis() - asked >= FROZEN_MS) {
+            throw new Untyped("the app stopped answering");
+        }
+        boolean there;
+        try {
+            clearCache();
+            there = field.refresh();
+        } catch (Exception error) {
+            throw new Untyped("the field could not be read again");
+        }
+        if (!there) {
+            // The app may be frozen, with the focus still to come, so touch mode stays owed.
+            throw new Untyped("the field went away or was replaced");
+        }
+        appAnswered = true;
+        Rect now = new Rect();
+        field.getBoundsInScreen(now);
+        // A field may change its text or move. When it did both, it can be another row's by now.
+        boolean another = !now.equals(place) && !text.equals(String.valueOf(field.getText()));
+        if (another || !field.isEnabled() || !field.isEditable() || !identity.equals(fieldIdentity(field))) {
+            throw new Untyped("the field turned into another one");
+        }
+    }
+
+    /** What stays the same about a field while it moves or its text changes. */
+    private static String fieldIdentity(AccessibilityNodeInfo field) {
+        return field.getWindowId()
+                + "\n" + field.getPackageName()
+                + "\n" + field.getClassName()
+                + "\n" + field.getViewIdResourceName()
+                + "\n" + field.getContentDescription()
+                + "\n" + field.getHintText()
+                + "\n" + field.isPassword();
     }
 
     /** Permission prompts, installer prompts and the system's own dialogs, such as "keeps stopping". */

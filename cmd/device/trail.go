@@ -418,11 +418,11 @@ func resultLines(record trail.Record, step trail.Step) []string {
 	}
 	if step.Op == "type" {
 		switch {
-		case step.Characters != nil && step.Sent:
+		case step.Characters != nil && step.Sent && step.Code != protocol.NotTyped:
 			add("typed " + count(*step.Characters, "character", "characters"))
 		case step.Characters != nil:
 			add(count(*step.Characters, "character", "characters") + " to type")
-		case step.Sent:
+		case step.Sent && step.Code != protocol.NotTyped:
 			add("typed text, its length is left out")
 		}
 	}

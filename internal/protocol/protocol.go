@@ -61,10 +61,16 @@ var (
 	ErrUnsupported    = errors.New("not supported yet")
 	ErrNotSent        = errors.New("nothing was sent")
 	ErrBackendStopped = errors.New("end this session with done and reserve again")
+	// ErrNotTyped is for a field that was given the focus and then no text. The app may have reacted to
+	// the focus, so something was sent.
+	ErrNotTyped = errors.New("nothing was typed")
 	// ErrStoppedDuringAction is for a backend that stopped after an action was handed to it, so the
 	// outcome is unknown and this session can't read the screen to find out.
 	ErrStoppedDuringAction = errors.New("end this session with done and reserve again")
 )
+
+// NotTyped is the failure code for ErrNotTyped.
+const NotTyped = "not_typed"
 
 type Failure struct {
 	Code    string `json:"code"`
@@ -125,7 +131,8 @@ const noKeyboard = "no keyboard is up"
 // Command is one operation for a backend: open, relaunch, stop, tap, taps, hold, fill, scroll, swipe, back, hide-keyboard, set,
 // snapshot, screenshot, logs, perf, react, record-start or record-stop. A swipe or scroll with no points goes across the middle of the screen.
 // Its direction is the finger's, so a swipe up moves the content like a scroll down.
-// Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrUnsupported or ErrBackendStopped.
+// Its errors mean the outcome is unknown unless they wrap ErrNotSent, ErrNotTyped, ErrUnsupported or
+// ErrBackendStopped.
 // ErrStoppedDuringAction is an unknown outcome too.
 type Command struct {
 	Op string `json:"op"`
@@ -780,6 +787,9 @@ func (e *Executor) actionFailure(op string, err error) Response {
 		return failure("not_sent", "%v", err)
 	}
 	e.forget()
+	if errors.Is(err, ErrNotTyped) {
+		return failure(NotTyped, "%v when it got the focus. The focus was sent. Run see, then type again.", err)
+	}
 	if errors.Is(err, ErrStoppedDuringAction) {
 		return failure("outcome_unknown", "%s may or may not have reached the device: %v", op, err)
 	}

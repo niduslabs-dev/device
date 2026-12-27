@@ -147,10 +147,12 @@ func TestAndroidInputOutcomes(t *testing.T) {
 		unknown bool
 		notSent bool
 		inert   bool
+		untyped bool
 	}{
 		{name: "sent", answer: `printf 'ok %s 0\n' "$id"`},
 		{name: "inert", answer: `printf 'ok %s 5\ninert' "$id"`, inert: true},
 		{name: "refused", answer: `printf 'unsent %s 9\nno window' "$id"`, notSent: true},
+		{name: "focused, not typed", answer: `printf 'untyped %s 19\nthe field went away' "$id"`, untyped: true},
 		{name: "failed", answer: `printf 'err %s 9\nno window' "$id"`, unknown: true},
 		{name: "helper died with it", answer: `exit 7`, unknown: true},
 		{name: "no answer in time", answer: `:`, unknown: true},
@@ -171,8 +173,8 @@ done`
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			result, err := a.Call(ctx, protocol.Command{Op: "tap", X: 1, Y: 2})
-			unknown := err != nil && !errors.Is(err, protocol.ErrNotSent) && !errors.Is(err, protocol.ErrBackendStopped) && !errors.Is(err, protocol.ErrUnsupported)
-			if unknown != test.unknown || errors.Is(err, protocol.ErrNotSent) != test.notSent || result.Inert != test.inert {
+			unknown := err != nil && !errors.Is(err, protocol.ErrNotSent) && !errors.Is(err, protocol.ErrNotTyped) && !errors.Is(err, protocol.ErrBackendStopped) && !errors.Is(err, protocol.ErrUnsupported)
+			if unknown != test.unknown || errors.Is(err, protocol.ErrNotSent) != test.notSent || errors.Is(err, protocol.ErrNotTyped) != test.untyped || result.Inert != test.inert {
 				t.Fatalf("got %+v, %v", result, err)
 			}
 			requests, _ := os.ReadFile(filepath.Join(directory, "requests"))

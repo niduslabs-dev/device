@@ -193,7 +193,7 @@ func readHelperResponse(reader *bufio.Reader) (helperResponse, error) {
 		return helperResponse{}, err
 	}
 	fields := strings.Fields(string(header))
-	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err" && fields[0] != "unsent" && fields[0] != "refused") {
+	if len(fields) != 3 || (fields[0] != "ok" && fields[0] != "err" && fields[0] != "unsent" && fields[0] != "untyped" && fields[0] != "refused") {
 		return helperResponse{}, errors.New("invalid helper response header")
 	}
 	id, idErr := strconv.Atoi(fields[1])
@@ -273,7 +273,7 @@ func (h *androidHelper) query(ctx context.Context, request string) ([]byte, erro
 }
 
 // input makes a request that sends input. Once the helper has the request, any failure except
-// its own "unsent" answer leaves the outcome unknown.
+// its own "unsent" and "untyped" answers leaves the outcome unknown.
 func (h *androidHelper) input(ctx context.Context, request string) ([]byte, error) {
 	id, err := h.send(request)
 	if err != nil {
@@ -292,6 +292,8 @@ func (h *androidHelper) input(ctx context.Context, request string) ([]byte, erro
 		return response.body, nil
 	case "unsent":
 		return nil, fmt.Errorf("%w: %s", protocol.ErrNotSent, response.body)
+	case "untyped":
+		return nil, fmt.Errorf("%w: %s", protocol.ErrNotTyped, response.body)
 	}
 	return nil, fmt.Errorf("Android input failed: %s", response.body)
 }

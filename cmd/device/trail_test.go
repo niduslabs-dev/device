@@ -548,3 +548,13 @@ func TestTrailCommandText(t *testing.T) {
 		}
 	}
 }
+
+func TestTrailDoesNotSayTypedWhenNothingWas(t *testing.T) {
+	length := 3
+	for code, want := range map[string]string{"": "typed 3 characters", protocol.NotTyped: "3 characters to type"} {
+		step := trail.Step{Op: "type", Sent: true, Code: code, Characters: &length}
+		if text := strings.Join(resultLines(trail.Record{}, step), "\n"); !strings.Contains(text, want) {
+			t.Errorf("with code %q got %q", code, text)
+		}
+	}
+}
