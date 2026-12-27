@@ -194,6 +194,21 @@ Where the time goes, from a temporarily instrumented build:
 - The idle wait is the push animation. A version that waits for the animation some other way waits just as long.
 - The ordinary benchmark, which pauses between trials, passed 20/20 with the skip. Test changes to tap timing back to back.
 
+## Limiting XCTest's idle wait
+
+2026-12-27, iPhone 18 Pro simulator, 0.24.0 against a 3 s limit on each wait (1 s after one that ran out). Medians, CLI process time included, n=20 each, no failures and no half-pushed screens.
+
+| Command | 0.24.0 | With the limit |
+| --- | ---: | ---: |
+| `tap` that changes a label | 0.94 s | 0.96 s |
+| `tap` that pushes a page | 1.17 s | 1.17 s |
+| `tap --expect` on the same push | 0.73 s | 0.74 s |
+| `tap` General in Settings, `--expect About` | 0.96 s | 0.96 s |
+
+- One tap in Settings took 1.94 s with the limit. The slowest without it took 1.00 s.
+- A normal wait ends long before the limit, so this makes nothing faster in a healthy app.
+- In an app with an endless animation: 10 s and a lost session before, 2.7 to 4.5 s after.
+
 ## After the speed work
 
 2026-12-16, same Mac, devices, app and commands as the profile above, at 2c16509. Medians, CLI process time included, 1 s between trials.
