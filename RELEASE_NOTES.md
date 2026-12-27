@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.26.0
+## 0.25.0
 
 **A flow can now pick one of several controls with the same label by the text next to it.**
 
