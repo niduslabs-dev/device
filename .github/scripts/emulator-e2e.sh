@@ -22,7 +22,23 @@ restore_hard_keyboard() {
 # Whether the trail was on or off, while the check needs it on or changes it.
 trail_was=
 
+# What a failed run needs to be explained: the step, what is in front, what was sent and what the
+# system did with its screens.
+explain() {
+    printf '::error::the step "%s" ended with exit code %s\n' "$step" "$1"
+    echo "::group::The device and the session at the failure"
+    in_front || true
+    if [ -n "$id" ]; then
+        local number
+        number=$("$device" trail --json | jq -er '.sessions[0].number') && "$device" trail "$number" | tail -n 25 || true
+    fi
+    adb -s "$serial" logcat -d -v time -b events | grep -E 'wm_(create|finish|restart|new_intent|on_top|set_resumed|relaunch|task_moved)|am_(crash|anr|kill|proc_died|low_memory)' | tail -n 40 || true
+    echo "::endgroup::"
+}
+
 finish() {
+    local code=$?
+    [ "$code" -eq 0 ] || explain "$code" || true
     restore_hard_keyboard || true
     [ -z "$waiter" ] || kill "$waiter" 2>/dev/null || true
     [ -z "$id" ] || timeout 60 "$device" "$id" done >/dev/null 2>&1 || true
@@ -31,6 +47,8 @@ finish() {
 }
 trap finish EXIT
 
+# Only the displays: the full dump can also hold the windows from an app's last freeze.
+in_front() { adb -s "$serial" shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'; }
 night_mode() { adb -s "$serial" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p'; }
 # No font scale means 1.0, and Android can write that itself.
 font_scale() { adb -s "$serial" shell settings get system font_scale | tr -d '\r' | sed 's/^null$/1.0/'; }
@@ -39,9 +57,18 @@ settings_are() {
     [ "$(night_mode)" = "$1" ] && [ "$(font_scale)" = "$2" ] || fail "$3: night mode $(night_mode) and font scale $(font_scale), want $1 and $2"
 }
 
-step() { printf '\n==> %s  (%ss)\n' "$1" "$SECONDS"; }
+step=start
+step() { step=$1; printf '\n==> %s  (%ss)\n' "$1" "$SECONDS"; }
 fail() { printf '::error::%s\n' "$1"; exit 1; }
-d() { timeout 90 "$device" "$id" "$@"; }
+# d <command> runs it in the session. A failure is also printed on stderr, because most callers
+# capture the output. Only the command's name is, since the rest can hold typed text.
+d() {
+    local code=0 text
+    text=$(timeout 90 "$device" "$id" "$@") || code=$?
+    [ -z "$text" ] || printf '%s\n' "$text"
+    [ "$code" -eq 0 ] || printf 'device %s exited with %s: %s\n' "$1" "$code" "$text" >&2
+    return "$code"
+}
 # ref <jq filter on an element> prints the ref of the first element on screen that matches.
 ref() { d see --json | jq -er "[.elements[] | select($1)][0].ref"; }
 has() { grep -qiE -- "$1" <<< "$2" || fail "expected /$1/ in:
@@ -138,19 +165,50 @@ search_with_keyboard() {
     done
     fail "the software keyboard did not come up before $1, so it was not checked: $(d see)"
 }
-for gesture in "scroll down" "scroll up" "swipe up" "swipe down"; do
-    search_with_keyboard "$gesture"
-    # shellcheck disable=SC2086
-    if ! out=$(d $gesture 2>&1); then fail "$gesture with the keyboard up: $out"; fi
-    # Read at once: only the text matters, and the screen may close later.
-    text=$(field_text) || fail "the search field is gone after $gesture: $(d see)"
-    echo "$gesture: the field has \"$text\""
-    [ "$text" = "ho" ] || fail "$gesture changed the field's text from \"ho\" to \"$text\""
+# Android ends the search app about twice in the first minutes after a boot, when the app turns its own
+# parts on or off, and the screen under it comes to the front. Only the system's own record of that,
+# for the process that was there before the command, excuses a lost search screen.
+search_app=com.google.android.settings.intelligence
+search_pid() { adb -s "$serial" shell pidof "$search_app" | tr -d '\r' || true; }
+# ended_by_android <process id>
+ended_by_android() {
+    local events
+    [ -n "$1" ] || return 1
+    events=$(adb -s "$serial" logcat -d -b events) || return 1
+    grep -qE "am_kill *: \[[0-9]+,$1,$search_app,-?[0-9]+,change $search_app\]" <<< "$events"
+}
+# over_keyboard <command> runs it with the keyboard up over a search and sets out to its output. It
+# starts over only when Android ended the search app meanwhile, so each command is really checked.
+over_keyboard() {
+    local command=$1 pid problem text
+    for _ in 1 2 3; do
+        search_with_keyboard "$command"
+        pid=$(search_pid)
+        problem=
+        # shellcheck disable=SC2086
+        if ! out=$(d $command 2>&1); then
+            problem="$command with the keyboard up: $out"
+        elif [ "$command" = hide-keyboard ]; then
+            # It looks for the keyboard the way gestures do, so this shows that they could see it.
+            if grep -q "No keyboard is up" <<< "$out"; then problem="device did not see the keyboard that was up"; fi
+        # Read at once: only the text matters, and the screen may close later.
+        elif ! text=$(field_text); then
+            problem="the search field is gone after $command, which printed: $out"
+        elif [ "$text" != "ho" ]; then
+            fail "$command changed the field's text from \"ho\" to \"$text\""
+        fi
+        if [ -z "$problem" ]; then
+            echo "$command: checked with the keyboard up"
+            return
+        fi
+        ended_by_android "$pid" || fail "$problem"
+        echo "$command: Android ended the search app meanwhile, so it is checked again"
+    done
+    fail "Android ended the search app three times during $command, so it was not checked"
+}
+for command in "scroll down" "scroll up" "swipe up" "swipe down" hide-keyboard; do
+    over_keyboard "$command"
 done
-# hide-keyboard looks for the keyboard the way gestures do, so this shows that they could see it.
-search_with_keyboard "hide-keyboard"
-out=$(d hide-keyboard)
-if grep -q "No keyboard is up" <<< "$out"; then fail "device did not see the keyboard that was up"; fi
 restore_hard_keyboard
 out=$(d see)
 
@@ -185,8 +243,6 @@ for _ in 1 2 3 4 5; do
 done
 [ -n "$row" ] || fail "swipe down did not bring the top of the list back"
 d swipe down "$row" >/dev/null
-# Only the displays: the full dump can also hold the windows from an app's last freeze.
-in_front() { adb -s "$serial" shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'; }
 has "com.android.settings" "$(in_front)"
 if grep -q "NotificationShade" <<< "$(in_front)"; then fail "a swipe down opened the notification shade"; fi
 

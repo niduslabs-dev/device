@@ -195,6 +195,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 
 - Run `gofmt`, `go test -race ./...`, `go vet ./...` and `CGO_ENABLED=0 go build ./...`. `GOOS=linux go vet ./...` catches most Linux-only breaks on a Mac.
 - CI runs the tests on macOS, Ubuntu amd64 and Ubuntu arm64. `.github/workflows/emulator.yml` drives a real emulator on Linux with `.github/scripts/emulator-e2e.sh`, on Android 13 and 16, nightly and by hand (`gh workflow run emulator.yml`), not on every push.
+- In the first minutes after a boot, Android ends the Settings search app about twice (`am_kill … change com.google.android.settings.intelligence`), which leaves the screen under it in front. The emulator check starts a gesture over again only when the event log has that for the search's own process. Any other lost search screen is a failure: never widen that to a plain retry. A failed run prints the screen in front, the session's last steps and Android's activity events.
 - Use local fixtures when testing actions and snapshots.
 - One agent drives a simulator or emulator at a time. Release your session with `done` after live checks.
 - Tests redirect state with `NIDUS_DEVICE_STATE_DIR` and shorten idle expiry with `NIDUS_DEVICE_TEST_IDLE`, and with `NIDUS_DEVICE_TEST_WAITED_IDLE` for a session that someone waits for (Go durations; the grace is a quarter of the second). None of them is part of the CLI.

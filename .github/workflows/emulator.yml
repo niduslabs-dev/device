@@ -20,7 +20,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     # The oldest Android that Device supports and the one it is mostly used on.
     strategy:
       fail-fast: false
@@ -58,7 +58,7 @@ jobs:
           echo "ANDROID_AVD_HOME=$(dirname "$(find "$HOME" -name ci.avd -type d 2>/dev/null | head -1)")" >> "$GITHUB_ENV"
 
       - name: Boot
-        timeout-minutes: 6
+        timeout-minutes: 9
         run: |
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -memory 4096 -camera-back none -camera-front none \
@@ -71,6 +71,9 @@ jobs:
           # The first start of an app after boot is much slower than the rest.
           timeout 90 adb -s emulator-5554 shell am start -W -a android.settings.SETTINGS
           adb -s emulator-5554 shell am force-stop com.android.settings
+          # Apps still start and change for a while after boot_completed, and windows come and go.
+          timeout 180 adb -s emulator-5554 shell am wait-for-broadcast-idle > /dev/null ||
+            echo "::warning::Android was still busy with its start after 3 minutes"
 
       - name: End to end
         timeout-minutes: 6
