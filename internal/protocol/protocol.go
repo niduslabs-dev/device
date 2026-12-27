@@ -35,8 +35,8 @@ const (
 	// LaunchQuiet is how long the first screen of an app that was just started must hold still.
 	LaunchQuiet = 600 * time.Millisecond
 	// launcherWait is how long Expo's development launcher may show in an app that was just started
-	// before it is printed. It usually makes way for the app within 3 s.
-	launcherWait = 5 * time.Second
+	// before it is printed. It usually makes way for the app within 3 s, on a busy Mac in 5 to 10.
+	launcherWait = 10 * time.Second
 	// bareQuiet is how long the screen of an app that was already running must hold still to be
 	// printed when it has no controls.
 	bareQuiet = 1500 * time.Millisecond
