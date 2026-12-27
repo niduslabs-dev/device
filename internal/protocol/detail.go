@@ -51,6 +51,17 @@ func addDetails(elements []Element, raw []Element) {
 
 // textsAlong lists the labels of elements whose middle is level with the row, from left to right.
 func textsAlong(row Element, raw []Element) []string {
+	var texts []string
+	for _, element := range labelsAlong(row, raw) {
+		if !slices.Contains(texts, element.Label) {
+			texts = append(texts, element.Label)
+		}
+	}
+	return texts
+}
+
+// labelsAlong returns the elements that textsAlong goes by, with their labels on one line.
+func labelsAlong(row Element, raw []Element) []Element {
 	var along []Element
 	for _, element := range raw {
 		middle := element.Y + element.Height/2
@@ -65,11 +76,5 @@ func textsAlong(row Element, raw []Element) []string {
 		along = append(along, element)
 	}
 	slices.SortStableFunc(along, func(a, b Element) int { return a.X - b.X })
-	var texts []string
-	for _, element := range along {
-		if !slices.Contains(texts, element.Label) {
-			texts = append(texts, element.Label)
-		}
-	}
-	return texts
+	return along
 }

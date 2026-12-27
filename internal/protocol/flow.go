@@ -19,7 +19,8 @@ const (
 var FlowOps = []string{"open", "relaunch", "stop", "tap", "taps", "hold", "type", "scroll", "swipe", "back", "home", "hide-keyboard", "wait", "shot", "set"}
 
 // FlowStep is one line of a flow. Its tap, hold and type have a Label in place of a Ref. With Contains a
-// tap or hold is for the one control that has the Label somewhere in its own.
+// tap or hold is for the one control that has the Label somewhere in its own, and with Beside a tap, hold
+// or type is for the one that also has this text in its row.
 type FlowStep struct {
 	Line    int     `json:"line"`
 	Request Request `json:"request"`
@@ -66,6 +67,16 @@ func (r Request) ValidateStep() error {
 		default:
 			return fmt.Errorf("in a flow --contains works for tap, hold and wait, not for %s", r.Op)
 		}
+	}
+	if r.Beside != "" {
+		if r.Op != "tap" && r.Op != "hold" && r.Op != "type" {
+			return fmt.Errorf("in a flow --beside works for tap, hold and type, not for %s", r.Op)
+		}
+		if strings.TrimSpace(r.Beside) == "" {
+			return errors.New("--beside needs a text")
+		}
+		// The request's own check refuses it, because it is only for a flow.
+		r.Beside = ""
 	}
 	names := []string{r.Ref}
 	switch r.Op {
