@@ -115,7 +115,9 @@ has "unchanged" "$out"
 step "quick taps"
 out=$(d taps "$switch:x4" --gap 300ms --json)
 echo "$out"
-jq -e '.taps.taps == 4 and (.taps | has("stopped_after") | not) and .taps.measured_gap_ms >= 290' <<< "$out" >/dev/null || fail "the switch did not get four taps 300 ms apart"
+# After a late tap the next ones catch up, but stay two thirds of the gap apart. No tap comes before its
+# time, so four taps take at least three gaps and the longest one is at least what was asked.
+jq -e '.taps | .taps == 4 and (has("stopped_after") | not) and .measured_gap_ms >= 195 and .longest_gap_ms >= 295' <<< "$out" >/dev/null || fail "the switch did not get four taps 300 ms apart: $(jq -c '[.taps, .note]' <<< "$out")"
 
 step "type"
 # On a slow emulator the search screen can close again while it loads, and its field moves until
