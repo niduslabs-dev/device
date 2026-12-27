@@ -27,7 +27,44 @@
 - Android 16 emulator, with small test apps: ordinary, password, search and Compose fields, a web page, and fields that move, are replaced, refuse the focus or freeze the app.
 - 20 times in a row, two new screens opened after a `type`. None of the 40 had a field with the focus or a keyboard up.
 - A real app's search field showed its suggestions without a tap before.
-- Not tested yet on Android 13 or on a real phone.
+- Android 13 and 16 emulators, in an automated check that runs before every release: the right field gets the focus and the text, and the device is back to normal after each `type`.
+- Not tested on a real phone.
+
+## 0.26.0
+
+**A slow action on the iPhone simulator no longer costs you the session.**
+
+### Changed
+
+- **iOS:** a tap in an app that never stops animating now returns in 3 to 5 seconds. Before, it gave up after 10 seconds and the session could not be used any more.
+- **iOS:** when an action gets no answer in time, the session goes on. Run `see`. It first waits up to 15 seconds for the late answer and says how the action ended.
+- If no answer comes, `see` starts Device's own runner on the simulator again. That takes about 3 more seconds. The session, its id, your place on the device, changed settings and a running recording stay, and the app is not started again. A line above the screen says that this happened.
+- An action is still never sent twice, and nothing new is sent while an earlier one could still land.
+- If a recovery took so long that a slow command, such as `open`, might not finish in time, that command is refused with nothing sent. Run it again.
+
+### Fixed
+
+- **iOS:** the message after such a timeout said to run `see`, which then always failed. `see` now works. Only if the runner can't be started again are you told to use `done` and reserve again.
+- **iOS:** `done` after an action that got no answer takes about 3 seconds instead of 30 or more, and the next session doesn't have to wait for the cleanup.
+- **iOS:** `open` of an app that animates from its first screen now returns that screen. Before, it could fail without showing it.
+- **iOS:** the keyboard comes back in the next session if a session was cut off while `hide-keyboard` was on.
+
+### Good to know
+
+- The cause: Apple's test tool waits until an app is idle, for up to a minute. An animation that never ends, or an app that is busy, keeps it waiting although the tap landed at once. Device now limits each of these waits to 3 seconds.
+- When the app itself hangs, its screen can't be read. A tap then says that it was sent but that the new screen could not be read. If the app stays that way, `see` says so and suggests `relaunch`.
+
+### Tested
+
+- iPhone 18 Pro simulator, with a small test app that keeps its own list of taps. No tap was ever done twice.
+  - A tap that starts an endless animation: 5 of 5 returned the new screen in 3.7 seconds. A second tap while it runs: 5 of 5 in 2.7. A Save button in a sheet with the keyboard up: 5 of 5 in 4.5.
+  - An app that hangs for 12 seconds after a tap: 5 of 5 times the next `see` returned the screen. When it hangs for 60 seconds, the first two `see` failed and said why, and the third worked, 5 of 5.
+  - `open` of an app that animates from the start: 5 of 5 in 6.4 seconds. 0.24.0 failed 2 of 2, after 18 seconds.
+- With the new limit switched off, so that the runner really hangs: 5 of 5 late answers were matched, and 5 of 5 restarts gave the session back, in about 18.5 seconds with the wait. `done` took 3 seconds, 6 of 6.
+- A changed setting and a recording went on over a restart. A hidden keyboard was back in the next session.
+- Normal taps take as long as before, 20 each: 0.96 seconds against 0.94, and 1.17 against 1.17 for one that opens a page.
+- With a stand-in runner only: a connection that closes, a restart that fails, and a second command in the meantime.
+- Not tested: the app where this was first seen, other Xcode versions, and a restart while a system dialog is up. Nothing changed on Android.
 
 ## 0.25.0
 

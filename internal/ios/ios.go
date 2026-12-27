@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,9 +47,22 @@ type iosBackend struct {
 	conn         net.Conn
 	replies      chan iosReply
 	sequence     int
-	aborted      bool
-	recording    *recorder.Recording
-	recordPath   string
+	// disconnectedMu guards disconnected, which another goroutine reads through Stopped while a
+	// restart replaces it.
+	disconnectedMu sync.Mutex
+	// owed is the request whose answer didn't come in time. The runner may still be working on it, so
+	// nothing else is sent before that answer, or before that runner has ended.
+	owed *sentRequest
+	// failed is why the runner could not be started again. There is none any more then.
+	failed error
+	// stuckApp is set by a restart because of a read, until the next screen that is read.
+	stuckApp bool
+	// launch starts a runner the way that worked for the first one.
+	launch func(readyTimeout time.Duration) error
+	// restarting makes a start that fails return at once, and leaves the cleanup to Close.
+	restarting bool
+	recording  *recorder.Recording
+	recordPath string
 	// app is the bundle id of the app opened in this session.
 	app string
 	// home is set from a Home press until the next open, while the runner reads SpringBoard.
@@ -68,6 +82,8 @@ type iosReply struct {
 	Height  int    `json:"height"`
 	Error   string `json:"error"`
 	NotSent bool   `json:"not_sent"`
+	// Foreground is set by attach when the app is in front.
+	Foreground bool `json:"foreground"`
 }
 
 func New(device string, lock *os.File) (protocol.Backend, error) {
@@ -100,7 +116,21 @@ func (b *iosBackend) start() error {
 	if archive, ok := prebuiltRunner(); ok {
 		embedded = func(directory string) error { return unpackRunner(archive, directory) }
 	}
-	return startRunner(embedded, cachedRunner, b.attempt)
+	attempt := func(install func(string) error, fallbackPaths bool) (bool, error) {
+		rewritten, err := b.attempt(install, fallbackPaths, iosReadyTimeout)
+		if err == nil {
+			b.launch = func(readyTimeout time.Duration) error {
+				_, err := b.attempt(install, fallbackPaths, readyTimeout)
+				return err
+			}
+		}
+		return rewritten, err
+	}
+	if err := startRunner(embedded, cachedRunner, attempt); err != nil {
+		return err
+	}
+	b.showKeyboard()
+	return nil
 }
 
 // startRunner tries the embedded runner if there is one, then one built on this Mac, both with
@@ -136,13 +166,20 @@ var errAttemptAlive = errors.New("the failed iOS runner could not be stopped and
 
 // attempt starts test-without-building on the products that install writes. When it returns an
 // error other than errAttemptAlive, the runner has exited and is uninstalled.
-func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths bool) (rewritten bool, err error) {
+func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths bool, readyTimeout time.Duration) (rewritten bool, err error) {
 	dir, err := os.MkdirTemp(b.reservation, "session-")
 	if err != nil {
 		return false, err
 	}
 	b.dir = dir
 	b.stopped, b.stopHeartbeat = make(chan struct{}), make(chan struct{})
+	started := false
+	defer func() {
+		// close waits for stopped, also when there was nothing to stop.
+		if !started {
+			close(b.stopped)
+		}
+	}()
 	products := filepath.Join(dir, "products")
 	if err := os.Mkdir(products, 0700); err != nil {
 		return rewritten, err
@@ -190,6 +227,7 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 	if err != nil {
 		return rewritten, fmt.Errorf("start iOS XCTest runner: %w", err)
 	}
+	started = true
 	stopped, stopHeartbeat := b.stopped, b.stopHeartbeat
 	b.kill = func() { command.Process.Kill() }
 	go func() {
@@ -213,20 +251,23 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 			}
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), iosReadyTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), readyTimeout)
 	defer cancel()
 	readyErr := b.accept(ctx, listener)
 	if readyErr == nil {
 		return rewritten, nil
 	}
 	if errors.Is(readyErr, context.DeadlineExceeded) {
-		readyErr = fmt.Errorf("iOS XCTest runner was not ready after %s", iosReadyTimeout)
+		readyErr = fmt.Errorf("iOS XCTest runner was not ready after %s", readyTimeout)
 	}
 	if detail := logTail(filepath.Join(dir, "xcodebuild.log")); detail != "" {
 		readyErr = fmt.Errorf("%w\n%s", readyErr, detail)
 	}
-	close(stopHeartbeat)
+	b.endHeartbeat()
 	os.WriteFile(filepath.Join(dir, "stop"), nil, 0600)
+	if b.restarting {
+		return rewritten, errors.Join(readyErr, errAttemptAlive)
+	}
 	select {
 	case <-stopped:
 	case <-time.After(iosStopTimeout):
@@ -296,8 +337,11 @@ func (b *iosBackend) accept(ctx context.Context, listener net.Listener) error {
 }
 
 func (b *iosBackend) serve(conn net.Conn) {
-	replies, disconnected := make(chan iosReply), make(chan struct{})
-	b.conn, b.replies, b.disconnected = conn, replies, disconnected
+	replies, disconnected, stopped := make(chan iosReply), make(chan struct{}), b.stopped
+	b.conn, b.replies = conn, replies
+	b.disconnectedMu.Lock()
+	b.disconnected = disconnected
+	b.disconnectedMu.Unlock()
 	go func() {
 		// Whoever sees replies closed also sees disconnected closed.
 		defer close(replies)
@@ -311,7 +355,7 @@ func (b *iosBackend) serve(conn net.Conn) {
 			}
 			select {
 			case replies <- reply:
-			case <-b.stopped:
+			case <-stopped:
 				return
 			}
 		}
@@ -455,8 +499,8 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if request.Op == "logs" {
 		return b.logs(ctx, request.Last)
 	}
-	if b.aborted {
-		return protocol.Result{}, fmt.Errorf("the iOS runner timed out on an earlier action; %w", protocol.ErrBackendStopped)
+	if b.failed != nil {
+		return protocol.Result{}, b.failed
 	}
 	if b.gone() {
 		return protocol.Result{}, b.goneError(protocol.ErrBackendStopped)
@@ -470,8 +514,9 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	if b.appStopped && request.Op != "open" && request.Op != "relaunch" && request.Op != "home" {
 		return protocol.Result{}, fmt.Errorf("%w: %s was stopped. Use open to start an app.", protocol.ErrNotSent, b.app)
 	}
-	// launching is set when the app is started by this call before the runner sees it.
-	launching := false
+	// launching is set when the app is started by this call before the runner sees it, and begun once this
+	// call has done something to an app.
+	launching, begun := false, false
 	if scheme, isURL := protocol.Scheme(request.App); request.Op == "relaunch" && isURL {
 		launching = true
 		bundle, err := b.stopForLink(ctx, scheme)
@@ -481,6 +526,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		if err := b.openLink(ctx, request.App); err != nil {
 			return protocol.Result{}, err
 		}
+		begun = true
 		request.Op, request.App = "open", bundle
 	} else if request.Op == "relaunch" {
 		launching = true
@@ -488,6 +534,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		if err != nil {
 			return protocol.Result{}, err
 		}
+		begun = true
 		// The runner starts it again.
 		request.Op, request.App = "open", bundle
 	} else if request.Op == "open" && isURL {
@@ -499,6 +546,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		if err := b.openLink(ctx, request.App); err != nil {
 			return protocol.Result{}, err
 		}
+		begun = true
 		// The runner reads the app that took the link.
 		request.App = bundle
 	} else if request.Op == "open" {
@@ -515,6 +563,19 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	}
 	if err := ctx.Err(); err != nil {
 		return protocol.Result{}, err
+	}
+	if _, err := b.lateAnswer(ctx); errors.Is(err, errRunnerGone) {
+		return protocol.Result{}, b.goneError(protocol.ErrBackendStopped)
+	} else if err != nil {
+		if request.Op == "snapshot" || begun {
+			return protocol.Result{}, errNoAnswer
+		}
+		return protocol.Result{}, fmt.Errorf("%w: the app has not answered an earlier step yet", protocol.ErrNotSent)
+	}
+	if request.Op == "hide-keyboard" {
+		if err := os.WriteFile(b.keyboardMark(), nil, 0600); err != nil {
+			return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+		}
 	}
 	started := time.Now()
 	b.sequence++
@@ -539,12 +600,8 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		return protocol.Result{}, b.goneError(protocol.ErrStoppedDuringAction)
 	}
 	if err != nil {
-		if ctx.Err() != nil && request.Op != "snapshot" {
-			// Stop accepting actions after a mutation times out. It might already be in progress.
-			b.aborted = true
-			os.WriteFile(filepath.Join(b.dir, "stop"), nil, 0600)
-		}
-		return protocol.Result{}, err
+		b.owed = &sentRequest{id: b.sequence, command: request}
+		return protocol.Result{}, errNoAnswer
 	}
 	if reply.Error != "" {
 		if reply.NotSent {
@@ -552,21 +609,19 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		}
 		return protocol.Result{}, errors.New(reply.Error)
 	}
+	b.moved(request)
 	switch request.Op {
 	case "open":
-		b.app, b.home, b.appStopped = request.App, false, false
 		if reply.Cold || launching {
 			reply.Launch = protocol.LaunchQuiet
 		}
-	case "home":
-		b.home, b.appStopped = true, false
 	case "swipe":
 		// What a pull starts, such as a refresh, can take a moment to show.
 		reply.Inert = request.Direction != "down"
 	case "snapshot":
 		reply.Result.Height = reply.Height
 		reply.Elements = mergeSwitches(customValues(reply.Elements))
-		b.screen = reply.Elements
+		b.screen, b.stuckApp = reply.Elements, false
 	case "tap":
 		reply.Inert = !mightReact(b.screen, request.X, request.Y)
 	case "taps":
@@ -910,11 +965,17 @@ func (b *iosBackend) Park(ctx context.Context) error {
 	if err := b.restoreSettings(ctx); err != nil {
 		return err
 	}
-	if b.aborted {
-		return errors.New("the iOS runner timed out on an earlier action")
+	if b.failed != nil {
+		return b.failed
 	}
 	if b.gone() {
 		return errRunnerGone
+	}
+	lateCtx, cancel := context.WithTimeout(ctx, parkLateWait)
+	_, err := b.lateAnswer(lateCtx)
+	cancel()
+	if err != nil {
+		return err
 	}
 	b.app, b.screen, b.home, b.appStopped = "", nil, false, false
 	b.sequence++
@@ -922,15 +983,25 @@ func (b *iosBackend) Park(ctx context.Context) error {
 		return fmt.Errorf("send to the iOS XCTest runner: %w", err)
 	}
 	reply, err := b.receive(ctx, b.sequence)
-	if err == nil && reply.Error != "" {
-		err = errors.New(reply.Error)
+	if err != nil {
+		b.owed = &sentRequest{id: b.sequence, command: protocol.Command{Op: "reset"}}
+		return err
 	}
-	return err
+	if reply.Error != "" {
+		return errors.New(reply.Error)
+	}
+	b.stuckApp = false
+	b.keyboardShown()
+	return nil
 }
 
 // Stopped is closed once the XCTest runner is gone. xcodebuild can outlive it: when the simulator
 // is shut down it boots it again and waits.
-func (b *iosBackend) Stopped() <-chan struct{} { return b.disconnected }
+func (b *iosBackend) Stopped() <-chan struct{} {
+	b.disconnectedMu.Lock()
+	defer b.disconnectedMu.Unlock()
+	return b.disconnected
+}
 
 func (b *iosBackend) Close() error {
 	var recordErr error
@@ -941,7 +1012,14 @@ func (b *iosBackend) Close() error {
 }
 
 func (b *iosBackend) close() error {
-	close(b.stopHeartbeat)
+	if b.owed != nil || b.failed != nil {
+		// A runner that doesn't answer doesn't look at the stop file either.
+		if err := b.endRunner(); err != nil {
+			return err
+		}
+		return os.RemoveAll(b.reservation)
+	}
+	b.endHeartbeat()
 	stopErr := os.WriteFile(filepath.Join(b.dir, "stop"), nil, 0600)
 	select {
 	case <-b.disconnected:
@@ -953,6 +1031,10 @@ func (b *iosBackend) close() error {
 	defer timer.Stop()
 	select {
 	case <-b.stopped:
+		if b.exitErr == nil {
+			// A runner that ends in order brings the keyboard back.
+			b.keyboardShown()
+		}
 		return errors.Join(stopErr, b.removeRunner())
 	case <-timer.C:
 	}

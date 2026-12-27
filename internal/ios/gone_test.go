@@ -172,26 +172,6 @@ func TestExecutorReportsADeadRunner(t *testing.T) {
 	}
 }
 
-func TestTimeoutWithALiveRunner(t *testing.T) {
-	backend, die := mortalRunner(t, "", "")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := backend.Call(ctx, protocol.Command{Op: "silent"}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errRunnerGone) {
-		t.Fatalf("got %v", err)
-	}
-	assertTimedOut := func() {
-		t.Helper()
-		err := promptCall(t, backend, "tap")
-		if !errors.Is(err, protocol.ErrBackendStopped) || !strings.Contains(err.Error(), "timed out on an earlier action") {
-			t.Fatalf("got %v", err)
-		}
-	}
-	assertTimedOut()
-	// The runner ends by itself after a timeout, which doesn't change what happened.
-	die()
-	assertTimedOut()
-}
-
 func TestDeadRunnerIsNotParkedAndCloseWaitsForXcodebuild(t *testing.T) {
 	calls := fakeSimctl(t, "exit 0")
 	backend, _ := mortalRunner(t, "tap", "")

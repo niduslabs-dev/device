@@ -17,7 +17,7 @@ import (
 const (
 	maxRequestBytes = 1 << 20
 	readTimeout     = 3 * time.Second
-	responseTimeout = protocol.OpenTimeout + 30*time.Second
+	responseTimeout = protocol.CallLimit
 	// flowTimeout leaves the last step of a flow, started just inside its limit, and the read after it
 	// their whole time.
 	flowTimeout     = protocol.MaxFlowLength + responseTimeout

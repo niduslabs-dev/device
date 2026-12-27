@@ -159,6 +159,8 @@ private struct Reply: Encodable {
     var note: String?
     /// Set by open when the app was not running.
     var cold = false
+    /// Set by attach when the app is in front.
+    var foreground = false
 
     static func notSent(_ error: String) -> Reply { Reply(error: error, not_sent: true) }
 }
@@ -298,6 +300,11 @@ private final class SoftwareKeyboard {
         while item.exists, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }
+    }
+
+    /// Undoes a hide by an earlier runner that was ended before it could.
+    func reset() {
+        setAttached?(false, 0)
     }
 
     func show() {
@@ -481,6 +488,49 @@ private struct TouchBurst {
     }
 }
 
+/// Limits how long XCTest waits for an app to be idle, before and after every event and when an app is
+/// opened. An app that never stops animating, or whose main thread is busy, is never idle, and XCTest
+/// would wait for a minute each time. It goes on after its own limit in the same way.
+private enum IdleWait {
+    private typealias Wait = @convention(c) (AnyObject, Selector, Bool, Bool, Bool) -> Void
+    private typealias SetTimeout = @convention(c) (Double) -> Void
+    private typealias GetTimeout = @convention(c) () -> Double
+
+    private static let limit: TimeInterval = 3
+    /// The limit for an app that was not idle by the end of the last wait.
+    private static let restlessLimit: TimeInterval = 1
+    nonisolated(unsafe) static var isRestless = false
+
+    /// Does nothing on an Xcode without one of the private calls, or with another signature.
+    static func install() {
+        let wait = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:usingActivity:isPreEvent:")
+        guard let process = NSClassFromString("XCUIApplicationProcess"),
+              let method = class_getInstanceMethod(process, wait),
+              let types = method_getTypeEncoding(method), String(cString: types) == "v28@0:8B16B20B24",
+              let library = dlopen(nil, RTLD_NOW),
+              let set = dlsym(library, "_XCTSetApplicationStateTimeout").map({ unsafeBitCast($0, to: SetTimeout.self) }),
+              let get = dlsym(library, "_XCTApplicationStateTimeout").map({ unsafeBitCast($0, to: GetTimeout.self) })
+        else { return }
+        let original = unsafeBitCast(method_getImplementation(method), to: Wait.self)
+        let limited: @convention(block) (AnyObject, Bool, Bool, Bool) -> Void = { process, animations, activity, before in
+            let usual = get()
+            let allowed = min(usual, isRestless ? restlessLimit : limit)
+            set(allowed)
+            defer { set(usual) }
+            let start = Date()
+            original(process, wait, animations, activity, before)
+            isRestless = Date().timeIntervalSince(start) >= allowed
+        }
+        method_setImplementation(method, imp_implementationWithBlock(limited))
+        // XCTest samples an app that isn't idle for its report, which takes seconds and which nobody reads.
+        let sample = NSSelectorFromString("shouldSkipSpindumpInQuiescence")
+        if let method = class_getInstanceMethod(process, sample) {
+            let skip: @convention(block) (AnyObject) -> Bool = { _ in true }
+            method_setImplementation(method, imp_implementationWithBlock(skip))
+        }
+    }
+}
+
 private struct Lease {
     let root: URL
     let connection: Connection
@@ -513,6 +563,7 @@ nonisolated final class NidusDeviceRunner: XCTestCase {
         let connection = try XCTUnwrap(Connection(path: socket))
         let lease = Lease(root: root, connection: connection)
         let session = Session(lease: lease)
+        if environment["NIDUS_DEVICE_TEST_PATIENT"] == nil { IdleWait.install() }
         defer { session.keyboard.show() }
         while lease.isActive {
             guard let line = connection.readLine(timeout: leaseCheckInterval) else {
@@ -575,9 +626,21 @@ private final class Session {
             app = nil
             readDialog = false
             lastTap = nil
+            IdleWait.isRestless = false
             // The answer has to come from a runner that can still reach the simulator's UI.
             guard springboard.state != .unknown else { return Reply(error: "the simulator's UI is not reachable") }
             return Reply()
+        }
+        if command.op == "show-keyboard" {
+            keyboard.reset()
+            return Reply()
+        }
+        if command.op == "attach" {
+            // Reads an app that is running already, without starting it or bringing it to the front.
+            guard let bundle = command.app, !bundle.isEmpty else { return .notSent("attach requires an app bundle identifier") }
+            let target = XCUIApplication(bundleIdentifier: bundle)
+            app = target
+            return Reply(foreground: target.state == .runningForeground)
         }
         if command.op == "open" {
             guard let bundle = command.app, !bundle.isEmpty else {
@@ -587,6 +650,7 @@ private final class Session {
             try lease.check()
             keyboard.show()
             let cold = target.state == .notRunning
+            IdleWait.isRestless = false
             target.activate()
             app = target
             lastTap = nil
@@ -928,8 +992,10 @@ private final class Session {
     }
 
     /// Waits as XCTest does after an event, until the app is idle with no animations running.
-    /// Does nothing on an Xcode without the private method.
+    /// Does nothing on an Xcode without the private method, or when the wait after the last event already
+    /// ran out: an app that never stops animating would hold up every read.
     private func waitUntilIdle(_ app: XCUIApplication) {
+        if IdleWait.isRestless { return }
         let selector = NSSelectorFromString("_waitForQuiescence")
         guard app.responds(to: selector) else { return }
         app.perform(selector)
