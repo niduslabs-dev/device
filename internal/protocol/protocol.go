@@ -112,6 +112,8 @@ type Request struct {
 	Contains bool   `json:"contains,omitempty"`
 	Gone     bool   `json:"gone,omitempty"`
 	HasValue string `json:"has_value,omitempty"`
+	// Beside is a text in the row of the control that a tap, hold or type in a flow is for.
+	Beside string `json:"beside,omitempty"`
 	// Link says that the App of a relaunch is a link for the opened app. It is a field of its own so
 	// that a runner that doesn't know it refuses the request, and a flow with it, before anything is sent.
 	Link bool `json:"link,omitempty"`
@@ -401,6 +403,9 @@ func (r Request) Validate() error {
 	}
 	if r.Op != "wait" && (r.Contains || r.Gone || r.HasValue != "") {
 		return errors.New("--gone, --contains and --value are only supported for wait, and --contains also for tap and hold in a flow")
+	}
+	if r.Beside != "" {
+		return errors.New("--beside is only supported for tap, hold and type in a flow")
 	}
 	if r.Expect != "" && r.Op != "tap" && r.Op != "taps" {
 		return errors.New("--expect is only supported for tap and taps")

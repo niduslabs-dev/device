@@ -26,9 +26,9 @@ var flowForms = map[string]struct {
 	words int
 	form  string
 }{
-	"tap":  {2, "tap <label> [--contains] [--expect <label>]"},
-	"hold": {2, "hold <label> [--contains]"},
-	"type": {3, "type <label> <text>"},
+	"tap":  {2, "tap <label> [--contains] [--beside <text>] [--expect <label>]"},
+	"hold": {2, "hold <label> [--contains] [--beside <text>]"},
+	"type": {3, "type <label> <text> [--beside <text>]"},
 }
 
 // readFlow reads and checks a whole flow. The error lists every mistake with its line, and never the
@@ -197,6 +197,9 @@ func flowStepText(request protocol.Request) string {
 	}
 	if request.Contains {
 		words = append(words, "--contains")
+	}
+	if request.Beside != "" {
+		add("--beside", request.Beside)
 	}
 	if request.HasValue != "" {
 		add("--value", request.HasValue)

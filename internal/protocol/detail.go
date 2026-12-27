@@ -50,7 +50,19 @@ func addDetails(elements []Element, raw []Element) {
 }
 
 // textsAlong lists the labels of elements whose middle is level with the row, from left to right.
+// What is on a screen behind the row's doesn't count.
 func textsAlong(row Element, raw []Element) []string {
+	var texts []string
+	for _, element := range labelsAlong(row, raw) {
+		if !slices.Contains(texts, element.Label) {
+			texts = append(texts, element.Label)
+		}
+	}
+	return texts
+}
+
+// labelsAlong returns the elements that textsAlong goes by, with their labels on one line.
+func labelsAlong(row Element, raw []Element) []Element {
 	var along []Element
 	for _, element := range raw {
 		middle := element.Y + element.Height/2
@@ -59,17 +71,20 @@ func textsAlong(row Element, raw []Element) []string {
 			continue
 		}
 		element.Label = strings.Join(strings.Fields(element.Label), " ")
-		if element.Label == "" || element.Label == row.Label || strings.Contains(element.Label, "scroll bar") {
+		if element.Label == "" || element.Label == row.Label || strings.Contains(element.Label, "scroll bar") || behind(element, row, raw) {
 			continue
 		}
 		along = append(along, element)
 	}
 	slices.SortStableFunc(along, func(a, b Element) int { return a.X - b.X })
-	var texts []string
-	for _, element := range along {
-		if !slices.Contains(texts, element.Label) {
-			texts = append(texts, element.Label)
-		}
-	}
-	return texts
+	return along
+}
+
+// behind reports whether the text is on a screen under the row's, such as the list that a sheet lies over:
+// something that takes a touch is painted over the text and under the row.
+func behind(text, row Element, raw []Element) bool {
+	x, y := text.X+text.Width/2, text.Y+text.Height/2
+	return slices.ContainsFunc(raw, func(sheet Element) bool {
+		return sheet.Blocks && sheet.Order > text.End && sheet.Order < row.Order && sheet.shows(x, y)
+	})
 }

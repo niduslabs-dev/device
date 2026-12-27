@@ -150,20 +150,23 @@ func TestParseWaitChecks(t *testing.T) {
 		}
 	}
 	for want, args := range map[string][]string{
-		"--value can't be combined":                 {"abc", "wait", "Total", "--value", "5", "--gone"},
-		"--value can't be combined with --gone":     {"abc", "wait", "Total", "--contains", "--value", "5"},
-		"--value needs a value":                     {"abc", "wait", "Total", "--value"},
-		"--value needs":                             {"abc", "wait", "Total", "--value", ""},
-		"wait requires a label":                     {"abc", "wait", " ", "--gone"},
-		"usage: device <id> wait <label> [--gone]":  {"abc", "wait", "--gone"},
-		"--gone is only supported for wait. Put --": {"abc", "type", "e1", "--gone"},
-		"--value is only supported for wait":        {"abc", "tap", "e1", "--value", "secret"},
-		"--contains is only supported":              {"--contains"},
-		"only in a flow: device <id> run <file>":    {"abc", "tap", "Krrish", "--contains"},
-		"hold takes a ref here":                     {"abc", "hold", "e5", "--contains"},
-		"and for tap and hold in a flow":            {"abc", "taps", "4", "--contains"},
-		"--gone is only supported":                  {"update", "wait", "--gone"},
-		"--gone is only supported for wait":         {"use", "wait", "--gone", "--as", "x"},
+		"--value can't be combined":                  {"abc", "wait", "Total", "--value", "5", "--gone"},
+		"--value can't be combined with --gone":      {"abc", "wait", "Total", "--contains", "--value", "5"},
+		"--value needs a value":                      {"abc", "wait", "Total", "--value"},
+		"--value needs":                              {"abc", "wait", "Total", "--value", ""},
+		"wait requires a label":                      {"abc", "wait", " ", "--gone"},
+		"usage: device <id> wait <label> [--gone]":   {"abc", "wait", "--gone"},
+		"--gone is only supported for wait. Put --":  {"abc", "type", "e1", "--gone"},
+		"--value is only supported for wait":         {"abc", "tap", "e1", "--value", "secret"},
+		"--contains is only supported":               {"--contains"},
+		"only in a flow: device <id> run <file>":     {"abc", "tap", "Krrish", "--contains"},
+		"type takes a ref here. --beside works only": {"abc", "type", "e5", "secret", "--beside", "secret"},
+		"--beside is only supported for tap, hold":   {"abc", "see", "--beside", "secret"},
+		"--beside is only supported for tap":         {"use", "ios", "--as", "x", "--beside", "secret"},
+		"hold takes a ref here":                      {"abc", "hold", "e5", "--contains"},
+		"and for tap and hold in a flow":             {"abc", "taps", "4", "--contains"},
+		"--gone is only supported":                   {"update", "wait", "--gone"},
+		"--gone is only supported for wait":          {"use", "wait", "--gone", "--as", "x"},
 	} {
 		if _, err := parse(args); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%q: %v, want %q", args, err, want)

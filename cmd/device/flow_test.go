@@ -99,6 +99,33 @@ func TestContainsInAFlow(t *testing.T) {
 	}
 }
 
+func TestBesideInAFlow(t *testing.T) {
+	steps, err := parseFlow("tap 0 --beside Vikram\ntype \"0\" \"250\" --beside \"Vikram Rao\"\nhold --beside=Vikram Krrish --contains\ntype 0 --beside Vikram -- --250\ntap 0 --beside Vikram --expect Total", time.Now())
+	want := []protocol.FlowStep{
+		{Line: 1, Request: protocol.Request{Op: "tap", Label: "0", Beside: "Vikram"}},
+		{Line: 2, Request: protocol.Request{Op: "type", Label: "0", Text: "250", Beside: "Vikram Rao"}},
+		{Line: 3, Request: protocol.Request{Op: "hold", Label: "Krrish", Contains: true, Beside: "Vikram"}},
+		{Line: 4, Request: protocol.Request{Op: "type", Label: "0", Text: "--250", Beside: "Vikram"}},
+		{Line: 5, Request: protocol.Request{Op: "tap", Label: "0", Beside: "Vikram", Expect: "Total"}},
+	}
+	if err != nil || !reflect.DeepEqual(steps, want) {
+		t.Errorf("%+v, %v", steps, err)
+	}
+	_, err = parseFlow("tap Save\ntaps 4 5 --beside hunter2\nwait Total --beside hunter2\nback --beside hunter2\ntap 0 --beside\ntap 0 --beside ''\ntype 0 --beside hunter2\ntype 0 hunter2 --contains --beside hunter2\ntap e5 --beside hunter2\ntap 0 --beside hunter2 --beside hunter2", time.Now())
+	if err == nil {
+		t.Fatal("the flow was accepted")
+	}
+	message := err.Error()
+	for _, want := range []string{"line 2: --beside is only supported for tap, hold and type in a flow", "line 3: --beside is only", "line 4: --beside is only", "line 5: --beside needs a value", "line 6: --beside needs a value", "line 7: write it as type <label> <text> [--beside <text>]", "line 8: --contains is only", "line 9: in a flow tap takes labels", "line 10: --beside takes one text"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("missing %q in:\n%s", want, message)
+		}
+	}
+	if strings.Contains(message, "hunter2") || strings.Contains(message, "line 1:") {
+		t.Error(message)
+	}
+}
+
 func TestFlowLimits(t *testing.T) {
 	if _, err := parseFlow(strings.Repeat("back\n", protocol.MaxFlowSteps), time.Now()); err != nil {
 		t.Error(err)
@@ -120,6 +147,7 @@ func TestStepTextHidesWhatIsPrivate(t *testing.T) {
 		`relaunch app://x…`:              {Op: "relaunch", App: "app://x?token=4242", Link: true},
 		`wait Total --contains`:          {Op: "wait", Label: "Total", Contains: true},
 		`tap Krrish --contains`:          {Op: "tap", Label: "Krrish", Contains: true},
+		`type 0 … --beside "Vikram Rao"`: {Op: "type", Label: "0", Text: "4242", Beside: "Vikram Rao"},
 		`set appearance dark`:            {Op: "set", Setting: "appearance", Value: "dark"},
 		`tap Save --expect "Saved here"`: {Op: "tap", Label: "Save", Expect: "Saved here"},
 	} {

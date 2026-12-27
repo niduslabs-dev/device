@@ -72,6 +72,9 @@ device <id> run <file>           run a file of these commands in one call, one o
                                    shot saved.png
                                  tap, hold and type take a label there. tap Krrish --contains is
                                  for the one control with this in its label, and so is hold.
+                                 If several have the same label, --beside is for the one with
+                                 exactly this text in its row, such as the name next to a box:
+                                   type "0" "250" --beside "Vikram"
                                  It stops at the first step that fails. Up to 200 steps and
                                  10 minutes
 device <id> see                  print the whole screen again
@@ -122,6 +125,9 @@ func parse(args []string) (command, error) {
 	if err == nil && parsed.request.Contains && parsed.verb != "wait" {
 		return parsed, usageError(fmt.Sprintf("%s takes a ref here. --contains works for it only in a flow: device <id> run <file>", parsed.verb))
 	}
+	if err == nil && parsed.request.Beside != "" {
+		return parsed, usageError(fmt.Sprintf("%s takes a ref here. --beside works only in a flow: device <id> run <file>", parsed.verb))
+	}
 	return parsed, err
 }
 
@@ -130,7 +136,7 @@ func parseWords(args []string) (command, error) {
 	var words []string
 	var expect, owner, timeout, last, port, trace, keep, wait, gap string
 	var frames, gone, contains bool
-	var hasValue, waitFlag string
+	var hasValue, waitFlag, beside string
 	var hasExpect, hasOwner, hasTimeout, hasLast, hasPort, hasTrace, hasKeep, hasWait, hasGap bool
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
@@ -147,7 +153,7 @@ func parseWords(args []string) (command, error) {
 			gone, waitFlag = true, name
 		case argument == "--contains":
 			contains, waitFlag = true, name
-		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait" || name == "--gap" || name == "--value":
+		case name == "--expect" || name == "--as" || name == "--timeout" || name == "--last" || name == "--port" || name == "--trace" || name == "--keep" || name == "--wait" || name == "--gap" || name == "--value" || name == "--beside":
 			if !inline {
 				if index+1 == len(args) {
 					return parsed, usageError(name + " needs a value")
@@ -177,6 +183,11 @@ func parseWords(args []string) (command, error) {
 				gap, hasGap = value, true
 			case "--value":
 				hasValue, waitFlag = value, name
+			case "--beside":
+				if beside != "" {
+					return parsed, usageError("--beside takes one text, and is there twice")
+				}
+				beside = value
 			default:
 				expect, hasExpect = value, true
 			}
@@ -193,6 +204,12 @@ func parseWords(args []string) (command, error) {
 	}
 	if hasGap && (len(words) < 2 || words[0] == "use" || words[1] != "taps") {
 		return parsed, usageError("--gap is only supported for taps")
+	}
+	if beside != "" {
+		called := len(words) > 1 && !slices.Contains([]string{"use", "update", trail.Name}, words[0])
+		if !called || words[1] != "tap" && words[1] != "hold" && words[1] != "type" {
+			return parsed, usageError("--beside is only supported for tap, hold and type in a flow. Put -- before text that starts with --")
+		}
 	}
 	if waitFlag != "" {
 		called := len(words) > 1 && !slices.Contains([]string{"use", "update", trail.Name}, words[0])
@@ -261,7 +278,7 @@ func parseWords(args []string) (command, error) {
 		}
 		return nil
 	}
-	request := protocol.Request{Op: parsed.verb, Expect: expect, Frames: frames, Trace: trace}
+	request := protocol.Request{Op: parsed.verb, Expect: expect, Beside: beside, Frames: frames, Trace: trace}
 	var err error
 	switch parsed.verb {
 	case "open":
