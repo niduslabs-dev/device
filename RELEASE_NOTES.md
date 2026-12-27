@@ -1,5 +1,40 @@
 # Release notes
 
+## 0.27.1
+
+**On Android, the text of a password field on a web page is now printed as dots. Before, it was printed in plain text.**
+
+### Fixed
+
+- **Android:** `see`, `type` and every other command printed the real text of a password field on a web page, in a browser or inside an app. That includes `--json`, what changed, and the screen that comes with an error. All of them now print one dot for each character.
+- Device now hides this text itself, for every kind of app on Android and iOS. It no longer relies on the system to do it.
+- Text inside a password field that repeats the password is hidden too. The field's name and a "Show" button stay.
+- When an ordinary field turns into a password field, its old text is no longer printed as what it was before.
+
+### If you typed a real password on a web page on Android
+
+This affects every version from 0.1.0 to 0.27.0. Passwords that were already filled in, for example by a password manager, count too.
+
+1. Look at what was kept of the output: an agent's transcript, a terminal's history, CI logs, files you saved it to.
+2. If one of them has the password, change the password. Then delete that output where you can. An agent's transcript may also be stored by the service it runs on.
+
+The sessions that `device trail` keeps on your computer leave password fields out. In our test of 0.27.0 they had none of the passwords.
+
+### Good to know
+
+- An empty field has no dots, and a new length shows that typing worked. If the new text is as long as the old one, the screen reads as unchanged.
+- After a "Show" button is tapped, the page shows the password as ordinary text, and so does Device. Don't tap it if the output is kept. `shot` and `record` show it as well.
+- A page that repeats a password outside its field, such as "You typed ...", is printed as it is.
+- Some pages use an ordinary text field and only draw dots over it. Android doesn't say that this is a password field, so its text is still printed.
+- `logs` and `react` have their own rules, and those haven't changed.
+
+### Tested
+
+- Android 16 emulator, with a small test app: password fields on a web page (empty, filled, read-only, disabled, with a "Show" button, and one that becomes a password field while typing), and native and Compose password fields. The made-up passwords were in no output and no saved session, except the ones we showed with a "Show" button.
+- The same page on 0.27.0 printed them in plain text.
+- iPhone: only automated tests, not on a simulator.
+- Not tested: a browser app such as Chrome, React Native apps, keyboard suggestions, Android 13 and real phones.
+
 ## 0.27.0
 
 **On Android, `type` now focuses the field first, so search suggestions and anything else an app shows on focus appear.**
