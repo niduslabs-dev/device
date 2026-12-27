@@ -19,11 +19,14 @@ const (
 	actionLength   = time.Second
 	// longestLanding is the longest action a restart waits out. A longer one has to end by itself.
 	longestLanding = 20 * time.Second
-	springboard    = "com.apple.springboard"
+	// askTimeout is for a request of the backend's own, of which a restart makes up to two.
+	askTimeout = 4 * time.Second
+	// leastReady is the least time a restart leaves the new runner to start in. It is usually ready in 3 s.
+	leastReady  = 15 * time.Second
+	springboard = "com.apple.springboard"
 )
 
-// lateWait is how long Recover waits for a late answer. With a restart and a read after it, a call
-// still ends well before the session's response timeout.
+// lateWait is how long Recover waits for a late answer. The rest of protocol.RecoverLimit is for a restart.
 var lateWait = 15 * time.Second
 
 var errNoAnswer = errors.New("the app or the iOS runner gave no answer in time")
@@ -94,6 +97,10 @@ func (b *iosBackend) Recover(ctx context.Context, op string) (note string, err e
 	if b.owed == nil || b.failed != nil {
 		return "", b.failed
 	}
+	deadline := time.Now().Add(protocol.RecoverLimit)
+	if limit, limited := ctx.Deadline(); limited {
+		deadline = limit
+	}
 	owed := b.owed
 	if owed.isRead() && (op == "stop" || op == "relaunch") {
 		// Ending the app is what frees a read that waits for it.
@@ -113,7 +120,7 @@ func (b *iosBackend) Recover(ctx context.Context, op string) (note string, err e
 	case owed.length() > longestLanding:
 		return "", fmt.Errorf("the earlier %s may still be going on. Run see again in a moment", owed.name())
 	}
-	if err := b.restart(context.WithoutCancel(ctx)); err != nil {
+	if err := b.restart(deadline); err != nil {
 		b.failed = fmt.Errorf("the iOS runner stopped answering and could not be started again (%w); %w", err, protocol.ErrBackendStopped)
 		return "", b.failed
 	}
@@ -125,16 +132,21 @@ func (b *iosBackend) Recover(ctx context.Context, op string) (note string, err e
 	return note, nil
 }
 
-// restart ends the runner and starts another one in the same session, on the same app.
-func (b *iosBackend) restart(ctx context.Context) error {
+// restart ends the runner and starts another one in the same session, on the same app, by the deadline.
+// It goes on when the caller goes away, because half a restart would lose the session.
+func (b *iosBackend) restart(deadline time.Time) error {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	owed := b.owed
 	if err := b.endRunner(); err != nil {
 		return err
 	}
 	b.owed, b.screen = nil, nil
-	if err := b.launch(); err != nil {
+	b.restarting = true
+	if err := b.launch(time.Until(deadline) - 2*askTimeout); err != nil {
 		return err
 	}
+	b.restarting = false
 	b.showKeyboard()
 	if owed.command.Op == "open" {
 		b.moved(owed.command)
@@ -164,7 +176,7 @@ func (b *iosBackend) attach(ctx context.Context, app string) (front bool, err er
 
 // ask sends the runner a request of the backend's own, which does nothing to the app.
 func (b *iosBackend) ask(ctx context.Context, op, app string) (iosReply, error) {
-	ctx, cancel := context.WithTimeout(ctx, iosStopTimeout)
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	b.sequence++
 	if _, err := fmt.Fprintf(b.conn, "{\"id\":%d,\"op\":%q,\"app\":%q}\n", b.sequence, op, app); err != nil {

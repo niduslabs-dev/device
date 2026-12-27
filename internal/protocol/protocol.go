@@ -18,9 +18,15 @@ const (
 	actionTimeout   = 10 * time.Second
 	snapshotTimeout = 15 * time.Second
 	OpenTimeout     = 60 * time.Second
-	expectTimeout   = 10 * time.Second
-	settleTimeout   = 5 * time.Second
-	DefaultWait     = 10 * time.Second
+	// CallLimit is how long a caller waits for the answer to one call, except a flow.
+	CallLimit = OpenTimeout + 30*time.Second
+	// RecoverLimit is the most that a Recoverer may take of that. A see still fits after it.
+	RecoverLimit = 60 * time.Second
+	// callMargin is left for getting the answer to the caller.
+	callMargin    = 5 * time.Second
+	expectTimeout = 10 * time.Second
+	settleTimeout = 5 * time.Second
+	DefaultWait   = 10 * time.Second
 	// MaxWait leaves room to answer before the session's own response timeout.
 	MaxWait = 60 * time.Second
 	// pollInterval is the pause between reads of a backend that cannot say when its screen changes.
@@ -270,7 +276,7 @@ type Parker interface {
 // Recoverer is a Backend that can go on after an action or a read that it gave no answer to in time.
 type Recoverer interface {
 	// Recover makes sure that nothing of the earlier request can still happen before op is run. The note
-	// says what became of it. It does nothing when no answer is missing.
+	// says what became of it. It does nothing when no answer is missing. It keeps to the deadline of ctx.
 	Recover(ctx context.Context, op string) (note string, err error)
 }
 
@@ -446,6 +452,8 @@ type Executor struct {
 	inFlow bool
 	// loadLimit replaces loadTimeout in tests, and launcherLimit launcherWait.
 	loadLimit, launcherLimit time.Duration
+	// callLimit replaces CallLimit in tests, and quickRecovery the one second below.
+	callLimit, quickRecovery time.Duration
 }
 
 // printed is a published screen: as the backend read it, and the elements shown with refs.
@@ -518,15 +526,22 @@ func failure(code, format string, args ...any) Response {
 // Execute runs one request, after the backend has recovered from an earlier one if it has to.
 func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	e.observed = Observed{Printed: e.view}
-	note := ""
+	note, started := "", time.Now()
 	if recoverer, ok := e.Backend.(Recoverer); ok && e.needsApp(request) {
+		recoverCtx, cancel := context.WithTimeout(ctx, RecoverLimit)
 		var err error
-		if note, err = recoverer.Recover(ctx, request.Op); err != nil {
+		note, err = recoverer.Recover(recoverCtx, request.Op)
+		cancel()
+		if err != nil {
 			e.forget()
 			if request.Op != "see" && request.Op != "wait" {
 				err = fmt.Errorf("%w.\nNothing was sent for this %s", err, request.Op)
 			}
 			return readFailure(err)
+		}
+		if took := time.Since(started); took > cmp.Or(e.quickRecovery, time.Second) && took+longest(request) > cmp.Or(e.callLimit, CallLimit)-callMargin {
+			e.forget()
+			return failure("not_sent", "%s", joinNotes(note, fmt.Sprintf("The app was slow to answer an earlier step. That took %d s and leaves too little time for this %s, so nothing was sent for it. Run see, then try again.", int(took.Seconds()), request.Op)))
 		}
 	}
 	response := e.execute(ctx, request)
@@ -537,6 +552,32 @@ func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	}
 	response.Note = joinNotes(note, response.Note)
 	return response
+}
+
+// longest is the longest that a request can take after a recovery.
+func longest(request Request) time.Duration {
+	switch request.Op {
+	case "see":
+		return snapshotTimeout + dialogCap
+	case "wait":
+		return request.Timeout + dialogCap
+	case "stop":
+		return actionTimeout
+	case "open", "relaunch":
+		if _, link := Scheme(request.App); link {
+			return actionTimeout + OpenTimeout + loadTimeout
+		}
+		return OpenTimeout + loadTimeout
+	case "run":
+		// A flow has its own limit, which has no room for a recovery that took long.
+		return OpenTimeout + loadTimeout
+	}
+	run := time.Duration(0)
+	if request.Op == "taps" {
+		run = MaxTapsLength
+	}
+	// A read before the action, a dialog that has to hold still, the action, and the screen after it.
+	return 2*actionTimeout + dialogCap + actionTimeout + expectTimeout + dialogCap + run
 }
 
 // needsApp reports whether a request reads the app or does something to it. A ref is refused without

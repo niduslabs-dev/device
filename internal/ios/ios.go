@@ -29,7 +29,6 @@ const (
 	iosHeartbeatInterval = 500 * time.Millisecond
 	iosStopTimeout       = 8 * time.Second
 	iosReadyTimeout      = 60 * time.Second
-	iosRestartTimeout    = 25 * time.Second
 	iosLogTailLines      = 6
 	iosLogTailBytes      = 64 << 10
 )
@@ -59,7 +58,9 @@ type iosBackend struct {
 	// stuckApp is set by a restart because of a read, until the next screen that is read.
 	stuckApp bool
 	// launch starts a runner the way that worked for the first one.
-	launch     func() error
+	launch func(readyTimeout time.Duration) error
+	// restarting makes a start that fails return at once, and leaves the cleanup to Close.
+	restarting bool
 	recording  *recorder.Recording
 	recordPath string
 	// app is the bundle id of the app opened in this session.
@@ -118,8 +119,8 @@ func (b *iosBackend) start() error {
 	attempt := func(install func(string) error, fallbackPaths bool) (bool, error) {
 		rewritten, err := b.attempt(install, fallbackPaths, iosReadyTimeout)
 		if err == nil {
-			b.launch = func() error {
-				_, err := b.attempt(install, fallbackPaths, iosRestartTimeout)
+			b.launch = func(readyTimeout time.Duration) error {
+				_, err := b.attempt(install, fallbackPaths, readyTimeout)
 				return err
 			}
 		}
@@ -264,6 +265,9 @@ func (b *iosBackend) attempt(install func(directory string) error, fallbackPaths
 	}
 	b.endHeartbeat()
 	os.WriteFile(filepath.Join(dir, "stop"), nil, 0600)
+	if b.restarting {
+		return rewritten, errors.Join(readyErr, errAttemptAlive)
+	}
 	select {
 	case <-stopped:
 	case <-time.After(iosStopTimeout):

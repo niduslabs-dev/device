@@ -111,7 +111,7 @@ func stuckBackend(t *testing.T, stuckOn string) (*iosBackend, *slowRunner, <-cha
 	t.Cleanup(func() { lock.Close() })
 	backend := &iosBackend{device: "SIM", lock: lock, reservation: lock.Name() + ".ios", app: "com.example.app"}
 	next := make(chan *slowRunner, 4)
-	backend.launch = func() error {
+	backend.launch = func(time.Duration) error {
 		next <- connect(t, backend, "")
 		return nil
 	}
@@ -229,7 +229,7 @@ func TestARestartThatFails(t *testing.T) {
 	shortWait(t, 50*time.Millisecond)
 	backend, _, _ := stuckBackend(t, "tap")
 	starts := 0
-	backend.launch = func() error { starts++; return errors.New("no luck") }
+	backend.launch = func(time.Duration) error { starts++; return errors.New("no luck") }
 	timeOut(t, backend, protocol.Command{Op: "tap"})
 	executor := &protocol.Executor{Backend: backend}
 	for range 2 {
@@ -308,7 +308,7 @@ func TestAReadThatIsStuckRestartsOnlyOnce(t *testing.T) {
 	shortWait(t, 50*time.Millisecond)
 	backend, _, _ := stuckBackend(t, "snapshot")
 	starts := 0
-	backend.launch = func() error { starts++; connect(t, backend, "snapshot"); return nil }
+	backend.launch = func(time.Duration) error { starts++; connect(t, backend, "snapshot"); return nil }
 	timeOut(t, backend, protocol.Command{Op: "snapshot"})
 	if note, err := backend.Recover(context.Background(), "see"); err != nil || !strings.Contains(note, "started again") || strings.Contains(note, "not known") {
 		t.Fatalf("%q, %v", note, err)
@@ -418,4 +418,27 @@ func (b slowTaps) Call(ctx context.Context, command protocol.Command) (protocol.
 		ctx = short
 	}
 	return b.iosBackend.Call(ctx, command)
+}
+
+// The longest recovery has to fit into protocol.RecoverLimit, and a see after it into the caller's wait.
+func TestARecoveryFitsIntoOneCall(t *testing.T) {
+	ending := max(2*iosStopTimeout, longestLanding)
+	if longest := lateWait + ending + leastReady + 2*askTimeout; longest > protocol.RecoverLimit {
+		t.Fatalf("a recovery can take %s, more than %s", longest, protocol.RecoverLimit)
+	}
+	shortWait(t, 20*time.Millisecond)
+	fakeSimctl(t, "exit 0")
+	backend, _, next := stuckBackend(t, "tap")
+	replace := backend.launch
+	given := time.Duration(0)
+	backend.launch = func(ready time.Duration) error { given = ready; return replace(ready) }
+	timeOut(t, backend, protocol.Command{Op: "tap"})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := backend.Recover(ctx, "see"); err != nil || len(next) != 1 {
+		t.Fatal(err)
+	}
+	if given <= 0 || given > 30*time.Second-2*askTimeout {
+		t.Fatalf("the new runner was given %s of a 30 s limit", given)
+	}
 }
