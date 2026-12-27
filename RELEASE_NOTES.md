@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.28.0
+
+**On the iPhone simulator, taps are faster. The more an app has on its screen, the more you gain.**
+
+### Changed
+
+- **iPhone simulator:** `tap` no longer waits while Apple's test tool reads the whole screen once more before each touch. This goes for single taps and for `tap` in a flow.
+
+| | 0.27.1 | 0.28.0 |
+| --- | ---: | ---: |
+| Tap that changes a label | 0.96 s | 0.92 s |
+| Tap that opens a page | 1.18 s | 1.13 s |
+| Tap on General in Settings | 1.54 s | 1.41 s |
+| A flow with 14 taps in a real app | 34.8 s | 32.2 s |
+
+### Good to know
+
+- `tap` still waits until the app is idle, before and after the touch.
+- In landscape, in an app that doesn't fill the screen, or with an Xcode that Device can't do this with, `tap` works as before, at the old speed.
+- `hold`, `back`, `type`, scrolls and swipes work as before. So does everything on Android.
+
+### Tested
+
+- iPhone 18 Pro simulator with Xcode 27.3, judged by what test apps recorded: 104 taps on small and large controls near all edges. Each one landed once, on the right control.
+- Switches, links in text, a text field and its edit menu, a control that also takes double taps, a button in a scrolling area, a segmented control, a menu, a button in a web view, and a page in Safari.
+- A permission dialog, taps with the keyboard up, rows cut off by a list, an app that never stops animating and one that is blocked.
+- Landscape both ways, and a screen that turns between a read and the tap, 24 times. Each touch landed at the point it was sent to, or nothing was sent, the same as in 0.27.1.
+- Not tested: iPad simulators and other versions of Xcode.
+
 ## 0.27.1
 
 **On Android, the text of a password field on a web page is now printed as dots. Before, it was printed in plain text.**

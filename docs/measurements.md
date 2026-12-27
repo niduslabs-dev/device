@@ -209,6 +209,21 @@ Where the time goes, from a temporarily instrumented build:
 - A normal wait ends long before the limit, so this makes nothing faster in a healthy app.
 - In an app with an endless animation: 10 s and a lost session before, 2.7 to 4.5 s after.
 
+## Sending a tap without XCTest's snapshot
+
+2026-12-27, iPhone 18 Pro simulator, Xcode 27.3, 0.27.1 against a tap that sends its own touch (`quickTap`). Four turns of 5 taps for each, in alternating order. Medians, CLI process time included, no failures.
+
+| Command | n | 0.27.1 | Own touch |
+| --- | ---: | ---: | ---: |
+| `tap` that changes a label | 20 | 0.96 s | 0.92 s |
+| `tap` that pushes a page | 20 | 1.18 s | 1.13 s |
+| `tap` General in Settings | 20 | 1.54 s | 1.41 s |
+| Splito's flow of 28 steps, 14 of them `tap` | 3 | 34.8 s | 32.2 s |
+
+- Before each of its events XCTest reads the whole app again: 45 ms in a fixture, 122 ms in Settings, 157 ms in Splito. That read is what is gone, so an app with more on the screen gains more.
+- Both waits for the app to be idle stay.
+- The press is as long as XCTest's: 67 ms from down to up in the app, for both.
+
 ## After the speed work
 
 2026-12-16, same Mac, devices, app and commands as the profile above, at 2c16509. Medians, CLI process time included, 1 s between trials.
