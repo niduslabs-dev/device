@@ -32,6 +32,11 @@ const (
 	// loadTimeout is how long open and relaunch wait for the app's own screen before printing what
 	// is there.
 	loadTimeout = 15 * time.Second
+	// LaunchQuiet is how long the first screen of an app that was just started must hold still.
+	LaunchQuiet = 600 * time.Millisecond
+	// launcherWait is how long Expo's development launcher may show in an app that was just started
+	// before it is printed. It usually makes way for the app within 3 s.
+	launcherWait = 5 * time.Second
 	// bareQuiet is how long the screen of an app that was already running must hold still to be
 	// printed when it has no controls.
 	bareQuiet = 1500 * time.Millisecond
@@ -96,6 +101,9 @@ type Request struct {
 	Contains bool   `json:"contains,omitempty"`
 	Gone     bool   `json:"gone,omitempty"`
 	HasValue string `json:"has_value,omitempty"`
+	// Link says that the App of a relaunch is a link for the opened app. It is a field of its own so
+	// that a runner that doesn't know it refuses the request, and a flow with it, before anything is sent.
+	Link bool `json:"link,omitempty"`
 	// Steps are the lines of a flow, for run.
 	Steps []FlowStep `json:"steps,omitempty"`
 }
@@ -293,6 +301,9 @@ func DecodeRequest(reader io.Reader) (Request, error) {
 
 var urlScheme = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*):`)
 
+// NoAppForLink is why a relaunch with a link is refused when the session has no app.
+const NoAppForLink = "open an app first. A relaunch with a link restarts the app opened in this session."
+
 // Scheme returns the scheme of an open argument that is a URL, in lower case. Bundle ids and
 // package names have none.
 func Scheme(target string) (string, bool) {
@@ -364,6 +375,9 @@ func (r Request) Validate() error {
 	default:
 		return fmt.Errorf("unknown operation %q", r.Op)
 	}
+	if _, link := Scheme(r.App); r.Link != (r.Op == "relaunch" && link) {
+		return errors.New("link goes with a relaunch that has a link, and only with that")
+	}
 	if r.Op != "run" && len(r.Steps) > 0 {
 		return errors.New("steps are only supported for run")
 	}
@@ -418,8 +432,8 @@ type Executor struct {
 	OnStep func(StepDone)
 	// inFlow is set while a flow runs. Its targets are labels only, never refs.
 	inFlow bool
-	// loadLimit replaces loadTimeout in tests.
-	loadLimit time.Duration
+	// loadLimit replaces loadTimeout in tests, and launcherLimit launcherWait.
+	loadLimit, launcherLimit time.Duration
 }
 
 // printed is a published screen: as the backend read it, and the elements shown with refs.
@@ -949,9 +963,43 @@ func appIsUp(screen Result) bool {
 	})
 }
 
+// expoLauncherTexts are both on the home page of Expo's development launcher, on iOS and Android.
+var expoLauncherTexts = []string{"Development Build", "DEVELOPMENT SERVERS"}
+
+// showsExpoLauncher reports whether a screen is the page where a development build made with Expo
+// lets you pick a server. A build that starts by itself shows it for a moment, with controls that work.
+func showsExpoLauncher(screen Result) bool {
+	return !slices.ContainsFunc(expoLauncherTexts, func(text string) bool {
+		return !slices.ContainsFunc(screen.Elements, func(element Element) bool {
+			return element.Role == "text" && element.Label == text
+		})
+	})
+}
+
+const (
+	loadingNote  = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
+	launcherNote = "This is Expo's development launcher. The app may still be loading, or its server may be down. Use wait for a label of the app, or see."
+	// notInFront is what a backend says when it can't read the opened app because it isn't in front.
+	notInFront = "the app opened in this session is not in the foreground"
+)
+
+// startNote says what is wrong with the last screen read after open or relaunch, if it isn't the app's own UI.
+func startNote(screen Result, started bool) string {
+	switch {
+	case started && showsExpoLauncher(screen):
+		return launcherNote
+	case screen.Foreign && !showsDialog(screen) && screen.App != "":
+		return "The app that was opened is not in front, " + screen.App + " is. " + loadingNote
+	case !appIsUp(screen):
+		return loadingNote
+	}
+	return ""
+}
+
 // firstScreen reads the screen after open or relaunch until the app's own UI has held still. launch
 // is how long it must hold still if the app was just started, because a starting app can show a
-// screen of controls that it then replaces. It is zero for an app that was already running.
+// screen of controls that it then replaces. It is zero for an app that was already running. In an app
+// that was just started, Expo's launcher counts as loading until it has been there for launcherWait.
 func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.Duration) Response {
 	limit := loadTimeout
 	if e.loadLimit > 0 {
@@ -959,16 +1007,21 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	launcherLimit := cmp.Or(e.launcherLimit, launcherWait)
 	start := time.Now()
 	quiet := max(launch, settleQuiet)
 	var last Result
-	var sameSince time.Time
+	var sameSince, launcherSince time.Time
 	var readErr error
 	read := false
 	for ctx.Err() == nil {
 		readStart := time.Now()
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
 		need := quiet
+		launcher := err == nil && launch > 0 && showsExpoLauncher(screen)
+		if launcher && launcherSince.IsZero() {
+			launcherSince = readStart
+		}
 		switch {
 		case err == nil:
 			if !read || screen.Foreign != last.Foreign || !sameElements(screen.Elements, last.Elements) {
@@ -976,14 +1029,18 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 				break
 			}
 			held := readStart.Sub(sameSince)
-			up := appIsUp(screen)
+			up := appIsUp(screen) && (!launcher || time.Since(launcherSince) >= launcherLimit)
 			if !up {
 				need = bareQuiet
 			}
 			changed := !sameElements(screen.Elements, before.Elements)
 			bare := launch == 0 && !screen.Foreign
 			if (up || bare) && held >= need && (changed || time.Since(start) >= unchangedWait) {
-				return Response{Result: e.publish(e.holdStill(ctx, screen), printed{}, "")}
+				result := e.publish(e.holdStill(ctx, screen), printed{}, "")
+				if launcher {
+					result.Note = launcherNote
+				}
+				return Response{Result: result}
 			}
 		case ctx.Err() == nil:
 			readErr = err
@@ -999,10 +1056,11 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	}
 	if read {
 		result := e.publish(e.holdStill(context.WithoutCancel(ctx), last), printed{}, "")
-		if !appIsUp(last) {
-			result.Note = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
-		}
+		result.Note = cmp.Or(startNote(last, launch > 0), result.Note)
 		return Response{Result: result}
+	}
+	if readErr != nil && strings.HasSuffix(readErr.Error(), notInFront) {
+		return failure("screen_unread", "The action was sent, but the app is not in front, so its screen could not be read. Another app may have opened, or the app may have closed.\nUse shot to look, or open to go to an app.")
 	}
 	if readErr == nil {
 		readErr = ctx.Err()

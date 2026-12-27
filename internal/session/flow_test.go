@@ -29,11 +29,12 @@ func TestEachStepOfAFlowIsSavedWithoutSecrets(t *testing.T) {
 	id := reserveTrail(t, queueDevice)
 	response := act(t, id, flowOf(
 		protocol.Request{Op: "open", App: "test://host/path?token=" + secretMark},
+		protocol.Request{Op: "relaunch", App: "test://host/path?token=" + secretMark, Link: true},
 		protocol.Request{Op: "tap", Label: "Home"},
 		protocol.Request{Op: "type", Label: "Name", Text: secretMark},
 		protocol.Request{Op: "tap", Label: "Missing " + secretMark},
 	))
-	if response.Failure == nil || len(response.Flow.Steps) != 4 {
+	if response.Failure == nil || len(response.Flow.Steps) != 5 {
 		t.Fatalf("%+v", response)
 	}
 	finish(t, id)
@@ -45,10 +46,10 @@ func TestEachStepOfAFlowIsSavedWithoutSecrets(t *testing.T) {
 			t.Errorf("%s has line %d", step.Op, step.FlowLine)
 		}
 	}
-	if !slices.Equal(ops, []string{"open", "tap", "type", "tap"}) {
+	if !slices.Equal(ops, []string{"open", "relaunch", "tap", "type", "tap"}) {
 		t.Fatalf("saved %q", ops)
 	}
-	tapped, typed := record.Saved[1], record.Saved[2]
+	tapped, typed := record.Saved[2], record.Saved[3]
 	if tapped.Element == nil || tapped.Element.Label != "Home" || !tapped.Sent || len(tapped.Points) != 1 {
 		t.Errorf("%+v", tapped)
 	}

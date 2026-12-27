@@ -472,7 +472,17 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	}
 	// launching is set when the app is started by this call before the runner sees it.
 	launching := false
-	if request.Op == "relaunch" {
+	if scheme, isURL := protocol.Scheme(request.App); request.Op == "relaunch" && isURL {
+		launching = true
+		bundle, err := b.stopForLink(ctx, scheme)
+		if err != nil {
+			return protocol.Result{}, err
+		}
+		if err := b.openLink(ctx, request.App); err != nil {
+			return protocol.Result{}, err
+		}
+		request.Op, request.App = "open", bundle
+	} else if request.Op == "relaunch" {
 		launching = true
 		bundle, _, err := b.terminate(ctx, request.Op, request.App)
 		if err != nil {
@@ -480,14 +490,14 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 		}
 		// The runner starts it again.
 		request.Op, request.App = "open", bundle
-	} else if scheme, isURL := protocol.Scheme(request.App); request.Op == "open" && isURL {
+	} else if request.Op == "open" && isURL {
 		bundle, err := b.appForScheme(ctx, scheme)
 		if err != nil {
 			return protocol.Result{}, fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
 		}
 		launching = !b.running(ctx, bundle)
-		if output, err := b.simctl(ctx, "openurl", b.device, request.App).CombinedOutput(); err != nil {
-			return protocol.Result{}, fmt.Errorf("open the link: %w: %s", err, strings.TrimSpace(string(output)))
+		if err := b.openLink(ctx, request.App); err != nil {
+			return protocol.Result{}, err
 		}
 		// The runner reads the app that took the link.
 		request.App = bundle
@@ -546,7 +556,7 @@ func (b *iosBackend) Call(ctx context.Context, request protocol.Command) (protoc
 	case "open":
 		b.app, b.home, b.appStopped = request.App, false, false
 		if reply.Cold || launching {
-			reply.Launch = launchQuiet
+			reply.Launch = protocol.LaunchQuiet
 		}
 	case "home":
 		b.home, b.appStopped = true, false
@@ -595,9 +605,33 @@ func showsSystemDialog(screen []protocol.Element) bool {
 	return false
 }
 
-// launchQuiet is how long the first screen of an app that was just started must hold still. A dev
-// build's server picker is a screen of controls that stays for over two seconds before the app.
-const launchQuiet = 3 * time.Second
+func (b *iosBackend) openLink(ctx context.Context, link string) error {
+	if output, err := b.simctl(ctx, "openurl", b.device, link).CombinedOutput(); err != nil {
+		return fmt.Errorf("open the link: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+// stopForLink stops the opened app so that a link can start it, and returns its bundle id. It refuses
+// before that if the link would go to another app.
+func (b *iosBackend) stopForLink(ctx context.Context, scheme string) (string, error) {
+	if b.app == "" {
+		return "", fmt.Errorf("%w: %s", protocol.ErrNotSent, protocol.NoAppForLink)
+	}
+	owner, err := b.appForScheme(ctx, scheme)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", protocol.ErrNotSent, err)
+	}
+	if owner != b.app {
+		return "", fmt.Errorf("%w: %s: links open %s, not %s, the app opened in this session. Use open for the link.", protocol.ErrNotSent, scheme, owner, b.app)
+	}
+	if _, _, err := b.terminate(ctx, "relaunch", b.app); err != nil {
+		return "", err
+	}
+	// If the link fails now, nothing may read the app, which would start it.
+	b.appStopped, b.screen = true, nil
+	return b.app, nil
+}
 
 func (b *iosBackend) running(ctx context.Context, bundle string) bool {
 	listed, err := b.simctl(ctx, "spawn", b.device, "launchctl", "list").Output()

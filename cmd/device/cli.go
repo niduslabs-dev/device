@@ -51,6 +51,7 @@ device <id> back
 device <id> home                 press Home; on iOS, open an app to tap again
 device <id> hide-keyboard        close the keyboard without going back or submitting
 device <id> relaunch [app]       stop and start the opened app, or the one named
+device <id> relaunch <link>      stop the opened app and start it with the link, in one go
 device <id> stop [app]           close the opened app, or the one named, and keep its data
 device <id> set appearance light|dark
 device <id> set text-size small|normal|large|accessibility
@@ -314,8 +315,15 @@ func parseWords(args []string) (command, error) {
 		case 0:
 		case 1:
 			request.App = rest[0]
+			if parsed.verb == "relaunch" {
+				_, request.Link = protocol.Scheme(request.App)
+			}
 		default:
-			err = usageError("usage: device <id> " + parsed.verb + " [app]")
+			form := " [app]"
+			if parsed.verb == "relaunch" {
+				form = " [app or link]"
+			}
+			err = usageError("usage: device <id> " + parsed.verb + form)
 		}
 	case "set":
 		if err = want(2, "set appearance light|dark, or set text-size small|normal|large|accessibility"); err == nil {
