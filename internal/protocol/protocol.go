@@ -64,6 +64,8 @@ var (
 	// ErrStoppedDuringAction is for a backend that stopped after an action was handed to it, so the
 	// outcome is unknown and this session can't read the screen to find out.
 	ErrStoppedDuringAction = errors.New("end this session with done and reserve again")
+
+	errNoAnswer = errors.New("the app gave no answer in time")
 )
 
 type Failure struct {
@@ -263,6 +265,13 @@ type Parker interface {
 	Park(context.Context) error
 	// Stopped is closed once the backend has stopped by itself.
 	Stopped() <-chan struct{}
+}
+
+// Recoverer is a Backend that can go on after an action or a read that it gave no answer to in time.
+type Recoverer interface {
+	// Recover makes sure that nothing of the earlier request can still happen before op is run. The note
+	// says what became of it. It does nothing when no answer is missing.
+	Recover(ctx context.Context, op string) (note string, err error)
 }
 
 // Watcher is a Backend that knows when its screen changes.
@@ -506,8 +515,41 @@ func failure(code, format string, args ...any) Response {
 	return Response{Failure: &Failure{Code: code, Message: fmt.Sprintf(format, args...)}}
 }
 
+// Execute runs one request, after the backend has recovered from an earlier one if it has to.
 func (e *Executor) Execute(ctx context.Context, request Request) Response {
 	e.observed = Observed{Printed: e.view}
+	note := ""
+	if recoverer, ok := e.Backend.(Recoverer); ok && e.needsApp(request) {
+		var err error
+		if note, err = recoverer.Recover(ctx, request.Op); err != nil {
+			e.forget()
+			if request.Op != "see" && request.Op != "wait" {
+				err = fmt.Errorf("%w.\nNothing was sent for this %s", err, request.Op)
+			}
+			return readFailure(err)
+		}
+	}
+	response := e.execute(ctx, request)
+	if response.Failure != nil {
+		// A failure is often printed without its note.
+		response.Failure.Message = joinNotes(note, response.Failure.Message)
+		return response
+	}
+	response.Note = joinNotes(note, response.Note)
+	return response
+}
+
+// needsApp reports whether a request reads the app or does something to it. A ref is refused without
+// that when no screen is known.
+func (e *Executor) needsApp(request Request) bool {
+	switch request.Op {
+	case "shot", "logs", "perf", "react", "set", "install", "record-start", "record-stop":
+		return false
+	}
+	return !request.onRef() || len(e.published) > 0
+}
+
+func (e *Executor) execute(ctx context.Context, request Request) Response {
 	command := Command{Op: request.Op, App: request.App, Text: request.Text, Direction: request.Direction, Path: request.Path, Frames: request.Frames, Trace: request.Trace}
 	// gestureRef is the element a swipe starts on, if it has one.
 	var gestureRef Element
@@ -1117,7 +1159,7 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 		return failure("screen_unread", "The action was sent, but the app is not in front, so its screen could not be read. Another app may have opened, or the app may have closed.\nUse shot to look, or open to go to an app.")
 	}
 	if readErr == nil {
-		readErr = ctx.Err()
+		readErr = errNoAnswer
 	}
 	return failure("screen_unread", "The action was sent, but the new screen could not be read: %v\nRun see.", readErr)
 }
@@ -1161,7 +1203,7 @@ func (e *Executor) settle(ctx context.Context, previous printed, scrolled string
 		return Response{Result: e.publish(e.holdStill(context.WithoutCancel(ctx), last), previous, scrolled)}
 	}
 	if readErr == nil {
-		readErr = ctx.Err()
+		readErr = errNoAnswer
 	}
 	return failure("screen_unread", "The action was sent, but the new screen could not be read: %v\nRun see.", readErr)
 }
