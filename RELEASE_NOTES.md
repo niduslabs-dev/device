@@ -1,5 +1,45 @@
 # Release notes
 
+## 0.24.0
+
+**Apps start faster on the iPhone simulator, and you can restart an app straight on the screen a link opens.**
+
+### New
+
+- `relaunch` takes a link. It stops the app you opened in this session and starts it with the link, in one call:
+
+  ```
+  device <id> relaunch myapp://friends
+  ```
+
+- Before, this took `relaunch` and then `open`, and the app could load twice.
+- It works in a flow and with `--json` too. With a bundle id or package name, `relaunch` works as before.
+
+### Changed
+
+- **iOS:** `open` and `relaunch` of an app that wasn't running return about 2 to 3 seconds sooner. The first screen has to hold still for 0.6 seconds, as on Android, instead of 3.
+- Expo's development launcher, the page where you pick a server, now counts as loading while an app starts. If it is still there after 10 seconds it is printed, with a line that says what it is.
+- When another app is in front after a start, the output now says so. On iOS it no longer says that nothing was sent.
+
+### Good to know
+
+- Use `relaunch <link>` when the app has to start fresh. When it can keep running, `open <link>` is faster.
+- `relaunch <link>` needs an app opened in this session, and a link that this app opens. Otherwise nothing is sent and the app keeps running.
+- **iOS:** if two installed apps open the same kind of link, it is refused, as with `open`.
+- An app that shows a screen with buttons for longer than 0.6 seconds and then replaces it, such as a sign-in screen while it checks who you are, can now be printed too early on iOS. Use `wait` for a label of the screen you need.
+- A session started by an older version refuses `relaunch` with a link, and a flow that has one, with nothing sent. Run `done` and `use` again.
+- As with `open`, `device trail` saves a link without its query.
+
+### Tested
+
+- iPhone 18 Pro simulator, a development build of a real app made with Expo: 15 restarts with this version and 15 with the last one. The typical time went from 10.2 to 7.5 seconds. Every screen returned was the real one, compared with the screen 5 seconds later.
+- The same with Settings, 10 each: from 6.5 to 4.2 seconds.
+- On a busy Mac the launcher stayed for longer than usual. The last version returned it 4 times in 15 without saying so. A test build that waited 5 seconds returned it twice, with the line that says what it is, so this version waits 10. That longer wait was not tried again on a Mac that busy.
+- `relaunch <link>` 10 times on each platform, against `relaunch` and then `open`. iPhone: 8.0 seconds against 8.9, always the right screen. Android emulator: 10.0 against 13.4. It returned the right screen 9 times, and once nothing readable after 15 seconds, with the line that the app may still be loading.
+- With no app opened and with links of another app, on both: nothing was sent and the app stayed open. In a flow, on both.
+- With a stand-in app only: a launcher that stays, a first screen that is soon replaced, a system dialog during the start, another app in front, and a session from an older version.
+- Not tested on a real phone.
+
 ## 0.23.0
 
 **A flow can now tap a row by part of its label, so it still works when an amount in the label changes.**
