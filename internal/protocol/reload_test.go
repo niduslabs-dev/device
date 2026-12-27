@@ -31,8 +31,8 @@ func TestOpenIntoARunningApp(t *testing.T) {
 		{"a short blank moment and then only text", friends, []stage{{500 * ms, blankScreen()}, {0, splash}}, "Welcome", loadingNote, 2000 * ms, 2800 * ms},
 		{"an app that is always blank", blankScreen(), []stage{{0, blankScreen()}}, "", loadingNote, bareQuiet, 2200 * ms},
 		{"a new screen with only text", friends, []stage{{0, splash}}, "Welcome", loadingNote, bareQuiet, 2200 * ms},
-		{"the same screen with only text", splash, []stage{{0, splash}}, "Welcome", "", bareQuiet, 2200 * ms},
-		{"a link that changes nothing", friends, []stage{{0, friends}}, "Friends", "", unchangedWait, bareQuiet},
+		{"the same screen with only text", splash, []stage{{0, splash}}, "Welcome", sameNote, bareQuiet, 2200 * ms},
+		{"a link that changes nothing", friends, []stage{{0, friends}}, "Friends", sameNote, unchangedWait, bareQuiet},
 		{"another screen", splash, []stage{{0, friends}}, "Friends", "", 0, unchangedWait},
 	}
 	for _, test := range tests {
@@ -111,5 +111,44 @@ func TestAFlowThatEndsOnABlankScreenSaysSo(t *testing.T) {
 	mustWork(t, response)
 	if len(response.Elements) != 0 || response.Note != loadingNote {
 		t.Fatalf("the flow printed %+v", response)
+	}
+}
+
+func TestOpenByNameSaysNothingAboutTheSameScreen(t *testing.T) {
+	friends := screenOf("button", "Friends", true)
+	executor := &Executor{Backend: &startingBackend{stages: []stage{{0, friends}}}, screen: friends}
+	if response := executor.Execute(t.Context(), Request{Op: "open", App: "com.example.app"}); response.Failure != nil || response.Note != "" {
+		t.Fatalf("open printed %+v", response)
+	}
+}
+
+func TestAFlowSaysOnTheLineOfALinkThatNothingChanged(t *testing.T) {
+	link, name := Request{Op: "open", App: "app://friends"}, Request{Op: "open", App: "com.example.app"}
+	wait := Request{Op: "wait", Label: "Add", Timeout: 8 * time.Second}
+	still := func() *flowApp { return &flowApp{screen: place(button("Friends", "", 100), button("Add", "add", 200))} }
+	for _, test := range []struct {
+		name  string
+		app   *flowApp
+		steps []Request
+		note  string
+	}{
+		{"a link as the last step", still(), []Request{link}, sameNote},
+		{"a link and a wait for what was there", still(), []Request{link, wait}, sameNote},
+		{"an app's name", still(), []Request{name}, ""},
+		{"a link that reloads", reloading(2 * time.Second), []Request{link, wait}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			response := play(t, test.app, test.steps...)
+			mustWork(t, response)
+			if response.Note != "" || response.Flow.Steps[0].Note != test.note || response.Flow.Steps[0].Failed {
+				t.Fatalf("the flow printed %+v with the note %q", response.Flow.Steps, response.Note)
+			}
+			for _, step := range response.Flow.Steps[1:] {
+				if step.Note != "" {
+					t.Fatalf("the note is on another step: %+v", step)
+				}
+			}
+		})
 	}
 }

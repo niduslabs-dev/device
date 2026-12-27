@@ -1002,6 +1002,8 @@ func wasBlank(before, screen Result) bool {
 const (
 	loadingNote  = "The app may still be loading. This is what's on screen now. Use wait for a label of the app, or see."
 	launcherNote = "This is Expo's development launcher. The app may still be loading, or its server may be down. Use wait for a label of the app, or see."
+	// sameNote is for a link into a running app. An app can take seconds to start on a reload.
+	sameNote = "The screen is the same as before the link. If the link reloads the app, wait for a label of the new screen, or use relaunch with the link."
 	// notInFront is what a backend says when it can't read the opened app because it isn't in front.
 	notInFront = "the app opened in this session is not in the foreground"
 )
@@ -1034,7 +1036,7 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 	var last Result
 	var sameSince, launcherSince, blankSince time.Time
 	var readErr error
-	read, shown := false, false
+	read, shown, reacted := false, false, false
 	for ctx.Err() == nil {
 		readStart := time.Now()
 		screen, err := e.Backend.Call(ctx, Command{Op: "snapshot", Idle: true})
@@ -1050,6 +1052,7 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 		if loading && reloads && readStart.Sub(blankSince) >= bareQuiet {
 			launch = max(launch, LaunchQuiet)
 		}
+		reacted = reacted || err == nil && !sameElements(screen.Elements, before.Elements)
 		need := max(launch, settleQuiet)
 		launcher := err == nil && launch > 0 && showsExpoLauncher(screen)
 		if launcher && launcherSince.IsZero() {
@@ -1078,6 +1081,8 @@ func (e *Executor) firstScreen(ctx context.Context, before Result, launch time.D
 					result.Note = launcherNote
 				case !up && (empty || changed):
 					result.Note = loadingNote
+				case reloads && launch == 0 && !reacted:
+					result.Note = sameNote
 				}
 				return Response{Result: result}
 			}

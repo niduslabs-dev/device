@@ -36,6 +36,10 @@ type lastAction struct {
 	// once the app has gone blank for so long that it has reloaded, as in firstScreen.
 	opened   string
 	reloaded bool
+	// reacted is set once a read after the action differs from before.
+	reacted bool
+	// step is the place of the action's step in the flow's report.
+	step int
 }
 
 // flowRun is one run of a flow.
@@ -50,6 +54,7 @@ type flowRun struct {
 	front string
 	// unreadable is set after a stop, which leaves no app to read.
 	unreadable bool
+	report     *Flow
 }
 
 // run runs a flow. ctx stops it before its next step, never in the middle of one.
@@ -62,6 +67,7 @@ func (e *Executor) run(ctx context.Context, request Request) Response {
 	e.inFlow = true
 	defer func() { e.inFlow = false }()
 	report := &Flow{}
+	f.report = report
 	var response Response
 	for _, step := range request.Steps {
 		stepStarted := time.Now()
@@ -215,7 +221,7 @@ func (f *flowRun) untargeted(request Request) Response {
 	}
 	f.pending = &lastAction{before: before, known: known, at: time.Now(), gesture: isGesture(request.Op), inert: acted.Inert}
 	if opens {
-		f.pending.opened = request.App
+		f.pending.opened, f.pending.step = request.App, len(f.report.Steps)
 	}
 	return Response{Result: Result{Note: acted.Note}}
 }
@@ -646,6 +652,7 @@ func (f *flowRun) look(want sought) sight {
 	var sameSince, heldSince, firstFound, awaySince time.Time
 	_, watcher := f.Backend.(Watcher)
 	had := false
+	defer func() { f.noteSameScreen(seen) }()
 	for {
 		if f.stop.Err() != nil {
 			seen.cancelled = true
@@ -673,6 +680,9 @@ func (f *flowRun) look(want sought) sight {
 				sameSince = readEnd
 			}
 			seen.screen, seen.read = screen, true
+			if f.pending != nil && f.pending.known && !sameElements(screen.Elements, f.pending.before.Elements) {
+				f.pending.reacted = true
+			}
 			still := readStart.Sub(sameSince)
 			now, has := want.find(screen)
 			dialog := showsDialog(screen)
@@ -716,6 +726,22 @@ func (f *flowRun) look(want sought) sight {
 			return seen
 		}
 		f.pause(f.ctx, f.nextLook(want, had, heldSince, sameSince))
+	}
+}
+
+// noteSameScreen says on the line of a link's step that the screen didn't change, once a later step or the
+// end of the flow has looked and still saw the old one.
+func (f *flowRun) noteSameScreen(seen sight) {
+	pending := f.pending
+	if seen.cancelled || !seen.read || pending == nil || pending.opened == "" || !pending.known || pending.reacted || isBlank(seen.screen) {
+		return
+	}
+	if _, link := Scheme(pending.opened); !link || pending.step >= len(f.report.Steps) {
+		return
+	}
+	step := &f.report.Steps[pending.step]
+	if !strings.Contains(step.Note, sameNote) {
+		step.Note = joinNotes(step.Note, sameNote)
 	}
 }
 
