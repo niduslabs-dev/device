@@ -137,6 +137,36 @@ func TestBesideNeedsTheTextToHoldStill(t *testing.T) {
 	mustLog(t, s)
 }
 
+// Android lists the screen behind a sheet too. A name there that is level with a box isn't beside it.
+func TestBesideLeavesOutTheScreenBehind(t *testing.T) {
+	t.Parallel()
+	behind := []Element{{Role: "text", Label: "Vikram", X: 20, Y: 105, Width: 100, Height: 20}, {Role: "text", Label: "owes you", X: 300, Y: 160, Width: 60, Height: 20}}
+	sheet := Element{Role: "other", Width: 400, Height: 800, Blocks: true}
+	screen := func(rows ...[]Element) []Element {
+		all := stacked(append([][]Element{behind, {sheet}}, rows...)...)
+		all[len(behind)].End = len(all)
+		return all
+	}
+	both := screen(boxRow("Jatin", "jatin", 100), boxRow("Vikram", "vikram", 160))
+	s := &flowApp{screen: both}
+	mustWork(t, play(t, s, typeBeside("0", "Vikram")))
+	mustLog(t, s, "fill vikram")
+	if message := refusal(t, typeBeside("0", "Vikram"), screen(boxRow("Jatin", "", 100))); !strings.Contains(message, `"0" (beside "Jatin", "₹0.00", "₹")`) {
+		t.Error(message)
+	}
+
+	executor := &Executor{}
+	var details []string
+	for _, element := range executor.publish(Result{Elements: both}, printed{}, "").Elements {
+		if element.Label == "0" {
+			details = append(details, element.Detail)
+		}
+	}
+	if !slices.Equal(details, []string{"Jatin", "Vikram"}) {
+		t.Errorf("the boxes are printed with %q", details)
+	}
+}
+
 // The number pad has a 0 too, which is beside nothing.
 func TestBesideNeverMeansAKey(t *testing.T) {
 	t.Parallel()

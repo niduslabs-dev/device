@@ -176,6 +176,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - `--beside` on a flow's `tap`, `hold` or `type` (`beside.go`) is for the one control with the label that also has exactly this text in its row. A row is what `textsAlong` says: the text's middle is level with the control. So every `Detail` that is printed works, and so does any other text in the row.
   - It is checked also when only one control has the label, or a flow would type into the wrong person's box once the other one is gone. That one prints no `Detail`, so its row is looked at and not what is printed.
   - What can't be told apart: two columns side by side share a row. While both controls are there, a name fits both and the flow stops. If one is gone, the name from its column still fits the other one.
+  - Android lists the screens behind a sheet too, and a name there can be level with a box in the sheet. `behind` in `detail.go` leaves out what lies under something that takes a touch and is painted before the control. That goes for `Detail` as well: in Splito's split sheet the boxes once said the names of friends in the list behind it. A sheet that takes no touch isn't noticed.
   - The text has to hold still like the control, and for `settleQuiet`, so one that slides past in a list can't lend its name.
   - It never means a key or a button of a system dialog. What a password field holds is neither compared nor listed (`hasName`).
   - The text is a field of its own, which older runners refuse. The trail doesn't save it, only the ref of what was found.
