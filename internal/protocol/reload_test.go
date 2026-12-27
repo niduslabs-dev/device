@@ -38,7 +38,7 @@ func TestOpenIntoARunningApp(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			executor := &Executor{Backend: &startingBackend{stages: test.stages}, loadLimit: limit, screen: test.before}
+			executor := &Executor{Backend: &startingBackend{stages: test.stages, before: &test.before}, loadLimit: limit, screen: test.before}
 			start := time.Now()
 			response := executor.Execute(t.Context(), Request{Op: "open", App: "app://friends"})
 			took := time.Since(start)
@@ -150,5 +150,15 @@ func TestAFlowSaysOnTheLineOfALinkThatNothingChanged(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestALinkIsComparedWithTheScreenJustBeforeIt(t *testing.T) {
+	now := screenOf("button", "Friends", true)
+	for _, printed := range []Result{{}, screenOf("button", "Loading", true)} {
+		executor := &Executor{Backend: &startingBackend{stages: []stage{{0, now}}, before: &now}, screen: printed}
+		if response := executor.Execute(t.Context(), Request{Op: "open", App: "app://friends"}); response.Failure != nil || response.Note != sameNote {
+			t.Fatalf("open printed %+v", response)
+		}
 	}
 }
