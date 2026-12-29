@@ -66,6 +66,7 @@ Device is Nidus Labs' local CLI for agents driving the iOS Simulator and Android
 - Recheck `hide-keyboard` on a new Xcode. It calls the private `GSEventSetHardwareKeyboardAttached` from the runner, and the flag belongs to the whole simulator, so the runner clears it when another field gets the focus or none has it, before a `type`, on `open` and on exit. After `hide-keyboard` then `done`, tapping a field in a new session must bring the keyboard up. Within a session, run `.claude/quick-taps/keyboard.py` on the fixture beside it (`build.sh`). With a field's edit menu open (tap the focused, empty field again), `hide-keyboard` must leave no Paste or AutoFill on the printed screen. Don't send it key presses with `typeKey`: after one while the flag is set, the software keyboard can stay away for good.
 
 - Recheck system dialogs on a new Xcode: trigger a permission prompt in any app; `see` must start with a `system-dialog` line. It relies on SpringBoard exposing the prompt as an alert.
+  - To get a prompt back on Android, clear its flags with `pm clear-permission-flags`. On iOS use `simctl privacy` in a throwaway app. An app's iOS notification prompt can't be reset without reinstalling it.
 
 - Recheck on a new Xcode that an element of the app's own prints the value it gives to accessibility: XCTest must list it as `.other` with that value.
 

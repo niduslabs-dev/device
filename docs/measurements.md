@@ -224,6 +224,45 @@ Where the time goes, from a temporarily instrumented build:
 - Both waits for the app to be idle stay.
 - The press is as long as XCTest's: 67 ms from down to up in the app, for both.
 
+## Where a flow's taps spend their time
+
+2026-12-27, iPhone 18 Pro simulator, 0.27.1, the 28-step Splito flow above. Its 14 taps take 19 of its 35 s.
+
+| Part | Time |
+| --- | ---: |
+| Device making sure it taps the new screen | 5.9 s |
+| XCTest | 5.8 s |
+| Animations | 3.6 s |
+| The app loading, and Device's reads | 2.9 s |
+| The touches | 1.0 s |
+
+- XCTest's part includes the read that 0.28.0 leaves out.
+- Not worth skipping: XCTest's fixed 0.2 s pause. The animations are still running then.
+
+## Where a session's time goes
+
+2026-12-26, 57 saved sessions over 3 days, about 17 hours of device time, nearly all in one app.
+
+| Part | Share |
+| --- | ---: |
+| Pauses over 30 s, device held but unused | 44% |
+| Pauses of 2 to 30 s, mostly the agent deciding | 26% |
+| Device working | 20% |
+| Gaps under 2 s | 10% |
+
+- Over a whole session, fewer pauses and fewer steps save the most. In a short, focused check, faster commands count too.
+
+## Keys lost after a field empties
+
+`taps Delete:x3 6 0 0` in a React Native field on Android left 0. When Backspace empties the field, the keyboard restarts and a key pressed then is lost.
+
+| Gap between keys | Runs with a lost key |
+| --- | ---: |
+| 100 ms | 9 of 15 |
+| 200 ms | none |
+
+- The app does this, not Device.
+
 ## After the speed work
 
 2026-12-16, same Mac, devices, app and commands as the profile above, at 2c16509. Medians, CLI process time included, 1 s between trials.
